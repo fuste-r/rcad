@@ -5,7 +5,7 @@ import sys
 
 import numpy as np
 from PySide6.QtCore import QSettings, Qt, QTimer
-from PySide6.QtGui import QAction, QActionGroup, QKeySequence, QShortcut, QSurfaceFormat
+from PySide6.QtGui import QAction, QActionGroup, QColor, QKeySequence, QShortcut, QSurfaceFormat
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -410,12 +410,18 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
         self.features.clear()
         for i, f in enumerate(self.doc.features):
             text = f"{i}: {f.label(self.unit)}"
-            if i in self.doc.errors:
-                text += f"   !! {self.doc.errors[i]}"
+            failed = self.doc.errors.get(i)
+            if failed:
+                text = f"⚠ {text}  — {failed}"
             item = QListWidgetItem(text)
             item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
             item.setCheckState(Qt.Checked if f.visible else Qt.Unchecked)
-            item.setToolTip("Sketch layers show/hide their curves; other layers are suppressed when unchecked")
+            if failed:
+                item.setForeground(QColor(220, 60, 60))
+                item.setToolTip(f"This step failed and is skipped: {failed}\n"
+                                "Double-click to edit it, or uncheck it to switch it off.")
+            else:
+                item.setToolTip("Sketch layers show/hide their curves; other layers are suppressed when unchecked")
             self.features.addItem(item)
         self.features.blockSignals(False)
         if 0 <= row < self.features.count():
@@ -545,7 +551,9 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
         self._refresh_fillet_result_edges()
         if self.doc.errors:
             i, msg = next(iter(self.doc.errors.items()))
-            self.statusBar().showMessage(f"Feature {i} failed: {msg}", 8000)
+            more = len(self.doc.errors) - 1
+            also = f" (and {more} more step{'s' if more > 1 else ''})" if more else ""
+            self.statusBar().showMessage(f"Step {i} failed and is skipped{also}: {msg}", 8000)
 
     def commit(self, feature: Feature) -> bool:
         """Append a feature; drop it again if the kernel rejects it."""

@@ -295,6 +295,7 @@ class Document:
     units: str = "mm"  # display/input units; geometry is always stored in mm
     variables: dict[str, float] = field(default_factory=dict)  # expression variables
     _shapes: list[Shape | None] = field(default_factory=list, repr=False)  # cached shape after each feature
+    _shape_errors: dict = field(default_factory=dict, repr=False)  # why a cached feature failed, by index
     _dirty_from: int = 0  # index from which to recompute; 0 = full rebuild
     _last_versions: list[int] = field(default_factory=list, repr=False)  # feature version at last rebuild
 
@@ -326,7 +327,8 @@ class Document:
         return v
 
     def rebuild(self, dirty_from: int | None = None) -> None:
-        """Replay the history; the first failing feature stops the replay and is reported in `errors`.
+        """Replay the history. A feature that fails is reported in `errors` and skipped: the model
+        carries on from the last good shape, so later features that don't need it still apply.
 
         `dirty_from` (default: auto-detected from feature/sketch versions, or the cached `_dirty_from`)
         is the first index to recompute; features before it reuse their cached shapes.
@@ -342,15 +344,17 @@ class Document:
         start = self._dirty_from
         part, self.errors = None, {}
         for i, f in enumerate(self.features):
-            if i < start and i < len(self._shapes) and self._shapes[i] is not None:
+            if i < start and i < len(self._shapes) and (self._shapes[i] is not None or i in self._shape_errors):
                 part = self._shapes[i]
+                if i in self._shape_errors:  # it failed then, and nothing before it has changed since
+                    self.errors[i] = self._shape_errors[i]
                 continue
+            self._shape_errors = {j: m for j, m in self._shape_errors.items() if j < i}
             try:
                 part = self._apply(part, f)
-            except Exception as e:  # kernel errors are reported per feature
-                self.errors[i] = str(e) or type(e).__name__
-                break
-            # cache this shape (even for sketches/hidden features, part is unchanged)
+            except Exception as e:  # kernel errors are reported per feature, which is then skipped
+                self.errors[i] = self._shape_errors[i] = str(e) or type(e).__name__
+            # cache this shape (even for sketches, hidden and failed features, part is unchanged)
             self._shapes = self._shapes[:i] + [part]
         self._last_versions = [self._feature_version(f) for f in self.features]
         self.part = part
