@@ -338,20 +338,66 @@ class Document:
     _dirty_from: int = 0  # index from which to recompute; 0 = full rebuild
     _last_versions: list[int] = field(default_factory=list, repr=False)  # feature version at last rebuild
 
+    def uses(self, i: int) -> list[int]:
+        """The sketch steps step i is built from (its profile, sweep path, loft sections)."""
+        g = self.features[i]
+        if g.kind == "sketch":
+            return []
+        refs = [g.sketch_ref, g.path_ref] + list(g.section_refs)
+        return sorted({r for r in refs if 0 <= r < len(self.features)})
+
+    def users(self, i: int) -> list[int]:
+        """The steps built from sketch step i."""
+        return [j for j in range(len(self.features)) if i in self.uses(j)]
+
+    def _renumber(self, order: list[int]) -> None:
+        """Put the features in `order` (old indices; any left out are removed) and point every
+        reference at its sketch's new place (-1 when that sketch is gone). Clears the shape cache."""
+        new = {old: k for k, old in enumerate(order)}
+        self.features = [self.features[old] for old in order]
+        for g in self.features:
+            if g.sketch_ref >= 0:
+                g.sketch_ref = new.get(g.sketch_ref, -1)
+            if g.path_ref >= 0:
+                g.path_ref = new.get(g.path_ref, -1)
+            g.section_refs = [new[r] for r in g.section_refs if r in new]
+        self._shapes, self._shape_errors, self._last_versions = [], {}, []
+        self._dirty_from = 0
+
     def delete(self, i: int) -> None:
-        """Remove a feature; deleting a sketch also removes the extrudes that use it."""
+        """Remove a feature; deleting a sketch also removes the steps whose profile or path it is
+        (a loft just loses that section)."""
         drop = {i}
         if self.features[i].kind == "sketch":
-            drop |= {j for j, g in enumerate(self.features) if g.kind == "extrude" and g.sketch_ref == i}
-        keep = [g for j, g in enumerate(self.features) if j not in drop]
-        for g in keep:
-            if g.kind == "extrude":
-                g.sketch_ref -= sum(1 for d in drop if d < g.sketch_ref)
-        self.features = keep
-        # invalidating the whole cache is safe: indices shifted
-        self._shapes = []
-        self._dirty_from = 0
-        self._last_versions = []
+            drop |= {j for j in self.users(i)
+                     if self.features[j].sketch_ref == i or self.features[j].path_ref == i}
+        self._renumber([j for j in range(len(self.features)) if j not in drop])
+
+    def move_check(self, i: int, j: int) -> str | None:
+        """Why step i can't be moved to position j (None if it can): a step must stay after the
+        sketches it is built from."""
+        n = len(self.features)
+        if not (0 <= i < n and 0 <= j < n):
+            return "there is no such step"
+        order = list(range(n))
+        order.insert(j, order.pop(i))
+        at = {old: k for k, old in enumerate(order)}
+        for k in range(n):
+            for r in self.uses(k):
+                if at[r] > at[k]:
+                    step, sketch = self.features[k], self.features[r]
+                    what = step.name or step.kind
+                    return f"{what} (step {k}) is built from {sketch.name} (step {r}), so it has to stay after it"
+        return None
+
+    def move(self, i: int, j: int) -> None:
+        """Move step i to position j, keeping references right. Raises ValueError if it can't go there."""
+        why = self.move_check(i, j)
+        if why:
+            raise ValueError(why)
+        order = list(range(len(self.features)))
+        order.insert(j, order.pop(i))
+        self._renumber(order)
 
     def invalidate_from(self, i: int) -> None:
         """Mark the cache invalid from feature i onward (their inputs changed)."""
@@ -408,10 +454,8 @@ class Document:
             return set(), set()
         f = self.features[i]
         if f.kind == "sketch":
-            users = [j for j, g in enumerate(self.features) if g.kind != "sketch" and
-                     (g.sketch_ref == i or g.path_ref == i or i in g.section_refs)]
             faces, edges = set(), set()
-            for j in users:
+            for j in self.users(i):
                 fj, ej = self.step_outline(j)
                 faces |= fj
                 edges |= ej

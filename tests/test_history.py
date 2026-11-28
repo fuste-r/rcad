@@ -125,3 +125,84 @@ def test_hovering_a_step_in_the_panel_outlines_it(qapp, monkeypatch):
     assert w.view.step_faces == w.doc.step_outline(2)[0] and len(w.view.step_edges) == 4
     QApplication.sendEvent(w.features.viewport(), QEvent(QEvent.Leave))
     assert w.view.step_faces == set() and w.view.step_edges == set()
+
+
+# -- order and names
+
+def test_moving_a_step_keeps_its_sketch_references_right():
+    doc = history(fillet_radius=2.0)
+    doc.rebuild(0)
+    volume = doc.part.volume
+    doc.move(3, 0)  # the peg's sketch to the top
+    assert [f.kind for f in doc.features] == ["sketch", "sketch", "extrude", "fillet", "extrude"]
+    assert doc.features[2].sketch_ref == 1 and doc.features[4].sketch_ref == 0
+    doc.rebuild()
+    assert doc.errors == {} and doc.part.volume == pytest.approx(volume)
+
+
+def test_a_step_cannot_go_above_its_sketch_nor_a_sketch_below_its_step():
+    doc = history()
+    assert "has to stay after" in doc.move_check(1, 0)
+    assert "has to stay after" in doc.move_check(3, 4)
+    with pytest.raises(ValueError):
+        doc.move(4, 2)
+    assert doc.move_check(4, 3) is not None and doc.move_check(2, 4) is None
+
+
+def test_deleting_a_sketch_takes_the_steps_built_on_it_and_renumbers_the_rest():
+    sk = Sketch(standard_plane("XY"))
+    sk.add_rect(0, 0, 10, 10)
+    sk2 = Sketch(standard_plane("XY"))
+    sk2.add_rect(20, 0, 30, 10)
+    doc = Document([Feature("sketch", "A", sketch=sk), Feature("revolve", sketch_ref=0, value=90),
+                    Feature("sketch", "B", sketch=sk2), Feature("revolve", sketch_ref=2, value=90)])
+    doc.delete(0)
+    assert [f.name or f.kind for f in doc.features] == ["B", "revolve"] and doc.features[1].sketch_ref == 0
+
+
+def _panel(qapp, monkeypatch, **kw):
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: None)
+    w = MainWindow()
+    w.show()
+    w.doc = history(**kw)
+    w.rebuild()
+    return w
+
+
+def test_dragging_a_step_in_the_panel_reorders_the_history(qapp, monkeypatch):
+    w = _panel(qapp, monkeypatch, fillet_radius=2.0)
+    peg = w.doc.features[3]
+    w.features.model().moveRow(w.features.model().index(0, 0).parent(), 3, w.features.model().index(0, 0).parent(), 0)
+    assert w.doc.features[0] is peg and w.features.item(0).text().startswith("0: S2")
+    w.undo()
+    assert w.doc.features[3].name == "S2"
+
+
+def test_a_move_that_would_break_a_step_is_refused(qapp, monkeypatch):
+    w = _panel(qapp, monkeypatch, fillet_radius=2.0)
+    n = len(w._undo)
+    assert not w.move_feature(4, 1)  # above its sketch
+    assert "has to stay after" in w.statusBar().currentMessage()
+    assert not w.move_feature(2, 0)  # the fillet before the block: no edge to round
+    assert w.statusBar().currentMessage().startswith("Can't move it there: fillet would fail")
+    assert [f.kind for f in w.doc.features] == ["sketch", "extrude", "fillet", "sketch", "extrude"]
+    assert w.doc.errors == {} and len(w._undo) == n and w.features.item(2).text().startswith("2: Fillet")
+    w.features.setCurrentRow(2)
+    w.move_feature_by(1)  # down, past the peg's sketch: fine
+    assert w.doc.features[3].kind == "fillet" and w.doc.errors == {}
+
+
+def test_renaming_a_step_in_the_panel(qapp, monkeypatch):
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QLineEdit
+    w = _panel(qapp, monkeypatch)
+    w.rename_feature(1)
+    editor = w.features.findChild(QLineEdit)
+    assert editor is not None and editor.text() == "Extrude"
+    editor.setText("Base block")
+    QTest.keyClick(editor, Qt.Key_Return)
+    QApplication.processEvents()  # the item view closes its editor in a queued call
+    assert w.doc.features[1].name == "Base block" and w.doc.features[1].visible
+    assert w.features.item(1).text().startswith("1: Base block — Extrude")
+    w.undo()
+    assert w.doc.features[1].name == ""

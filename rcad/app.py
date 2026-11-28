@@ -7,6 +7,7 @@ import numpy as np
 from PySide6.QtCore import QEvent, QSettings, Qt, QTimer
 from PySide6.QtGui import QAction, QActionGroup, QColor, QKeySequence, QShortcut, QSurfaceFormat
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QApplication,
     QComboBox,
     QDockWidget,
@@ -14,6 +15,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QToolBar,
     QVBoxLayout,
@@ -122,6 +124,25 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
         self.features.setMouseTracking(True)  # hovering a step outlines what it made
         self.features.itemEntered.connect(lambda item: self.show_step(self.features.row(item)))
         self.features.viewport().installEventFilter(self)
+        # drag a step to reorder the history; F2 or the right-click menu renames it
+        self.features.setDragDropMode(QAbstractItemView.InternalMove)
+        self.features.model().rowsMoved.connect(self._rows_moved)
+        self.features.setEditTriggers(QAbstractItemView.NoEditTriggers)  # rename_feature opens the editor
+        self.features.itemDelegate().closeEditor.connect(self._finish_rename)
+        self._renaming = None  # row whose name is being edited in the panel
+        self.step_actions = []
+        for text, key, slot in (("Rename", "F2", lambda: self.rename_feature()),
+                                ("Move up", "Ctrl+Up", lambda: self.move_feature_by(-1)),
+                                ("Move down", "Ctrl+Down", lambda: self.move_feature_by(1)),
+                                ("Delete", "Delete", self.delete_feature)):
+            a = QAction(text, self.features)
+            a.setShortcut(QKeySequence(key))
+            a.setShortcutContext(Qt.WidgetShortcut)
+            a.triggered.connect(slot)
+            self.features.addAction(a)
+            self.step_actions.append(a)
+        self.features.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.features.customContextMenuRequested.connect(self._step_menu)
         dock = QDockWidget("Layers", self)
         dock.setWidget(self.features)
         self.addDockWidget(Qt.RightDockWidgetArea, dock)
@@ -413,6 +434,8 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
         self.features.clear()
         for i, f in enumerate(self.doc.features):
             text = f"{i}: {f.label(self.unit)}"
+            if f.name and f.kind != "sketch":  # a step the user named
+                text = f"{i}: {f.name} — {f.label(self.unit)}"
             failed = self.doc.errors.get(i)
             if failed:
                 text = f"⚠ {text}  — {failed}"
@@ -767,7 +790,87 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
                 f.version += 1
                 self.rebuild()
 
+    # ---- history: order and names
+    def _step_menu(self, pos):
+        item = self.features.itemAt(pos)
+        if item is None:
+            return
+        self.features.setCurrentItem(item)
+        menu = QMenu(self.features)
+        menu.addActions(self.step_actions)
+        menu.exec(self.features.viewport().mapToGlobal(pos))
+
+    def _rows_moved(self, _parent, start, _end, _dest, row):
+        """A step was dragged in the panel: move it in the history (or put it back)."""
+        self.move_feature(start, row if row < start else row - 1)
+
+    def move_feature_by(self, step: int):
+        i = self.features.currentRow()
+        if i >= 0 and 0 <= i + step < len(self.doc.features):
+            self.move_feature(i, i + step)
+
+    def move_feature(self, i: int, j: int) -> bool:
+        """Move history step i to position j. Refused (the panel put back as it was) when a step would
+        come before a sketch it is built from, or the move would make a step fail that didn't."""
+        self._settle_session()
+        if self.mode != "model" or i == j:
+            self.refresh()
+            return False
+        why = self.doc.move_check(i, j)
+        if why:
+            self.refresh()
+            self.statusBar().showMessage(f"Can't move it there: {why}.", 8000)
+            return False
+        failing = {id(self.doc.features[k]) for k in self.doc.errors}
+        self._push_undo()
+        self.doc.move(i, j)
+        self._clear_sketch_history()
+        self.rebuild()
+        broken = [k for k in self.doc.errors if id(self.doc.features[k]) not in failing]
+        if broken:
+            k = broken[0]
+            msg, f = self.doc.errors[k], self.doc.features[k]
+            self.doc.move(j, i)
+            self._undo.pop()
+            self.rebuild()
+            self.statusBar().showMessage(
+                f"Can't move it there: {f.name or f.kind} would fail ({msg}). Left as it was.", 8000)
+            return False
+        self.features.setCurrentRow(j)
+        self.statusBar().showMessage(f"Moved step {i} to {j}.", 4000)
+        return True
+
+    def rename_feature(self, i: int | None = None):
+        """Edit step i's name in place in the panel."""
+        i = self.features.currentRow() if i is None else i
+        if not 0 <= i < len(self.doc.features):
+            return
+        f, item = self.doc.features[i], self.features.item(i)
+        self._renaming = i
+        self.features.blockSignals(True)
+        item.setText(f.name or f.kind.capitalize())
+        item.setFlags(item.flags() | Qt.ItemIsEditable)
+        self.features.blockSignals(False)
+        self.features.setCurrentItem(item)
+        self.features.editItem(item)
+
+    def _finish_rename(self, *_):
+        i, self._renaming = self._renaming, None
+        if i is None or i >= len(self.doc.features):
+            return
+        f = self.doc.features[i]
+        name = self.features.item(i).text().strip()
+        if name == (f.name or f.kind.capitalize()) or (not name and f.kind == "sketch"):
+            self.refresh()  # unchanged (a sketch always keeps a name)
+            return
+        self._push_undo()
+        f.name = name
+        self.mark_dirty()
+        self.refresh()
+
     def toggle_layer(self, item):
+        if self._renaming is not None:
+            return  # the name being typed, not the check box
         i = self.features.row(item)
         f = self.doc.features[i]
         self._push_undo()
