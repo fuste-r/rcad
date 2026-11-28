@@ -186,6 +186,21 @@ def resolve_face(topo: Topology, sig: dict, what: str = "its face"):
     return _pick(scored, what)
 
 
+def resolve_any_face(topo: Topology, sig: dict, what: str = "its face"):
+    """The face in `topo` that `sig` refers to, flat or curved; raises RefError. Flat faces are found
+    as in resolve_face; a curved one is the nearest of its type whose size is about the same."""
+    if sig.get("type", "PLANE") == "PLANE":
+        return resolve_face(topo, sig, what)
+    c0 = np.asarray(sig["center"], float)
+    same = [f for f in topo.faces if f.geom_type.name == sig["type"]]
+    for f in same:
+        if float(np.linalg.norm(_vec(f.center()) - c0)) < EXACT_TOL:
+            return f
+    scored = [(float(np.linalg.norm(_vec(f.center()) - c0)) / topo.scale + 0.5 * _ratio(f.area, sig.get("area")), f)
+              for f in same]
+    return _pick(scored, what)
+
+
 def resolve_edge(topo: Topology, sig: dict, what: str = "its edge"):
     """The edge in `topo` that `sig` refers to; raises RefError."""
     m0 = np.asarray(sig["mid"], float)

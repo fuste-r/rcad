@@ -102,14 +102,22 @@ class SelectionMixin:
             tools = [("◐ Fillet", self.fillet, "Round the selected edges"),
                      ("◺ Chamfer", self.chamfer, "Bevel the selected edges")]
             return ("edges", tuple(edges)), np.asarray(mesh.edges[edges[0]].mid, float), tools, [], delete
+        shell = [("◫ Shell", self.shell, "Hollow the body out, leaving the selected faces open"),
+                 ("⇡ Thicken", self.thicken, "Grow the selected faces outward (or inward) by a thickness")]
         if len(v.sel_faces) == 1 and not v.sel_edges and mesh is not None:
             face = next(iter(v.sel_faces))
-            if not (0 <= face < len(mesh.faces)) or mesh.faces[face].normal is None:
+            if not 0 <= face < len(mesh.faces):
                 return None
+            if mesh.faces[face].normal is None:  # curved: no sketch, push/pull or hole
+                return ("face", face), np.asarray(mesh.faces[face].center, float), shell, [], None
             tools = [("✏️ Sketch", self._sketch_on_selected_face, "Start a sketch on this face"),
                      ("↕️ Push/Pull", self.pushpull, "Move this face along its normal")]
-            more = [("⊚ Hole", self.hole, "A screw hole where you clicked on this face (ISO M2 to M12)")]
+            more = [("⊚ Hole", self.hole, "A screw hole where you clicked on this face (ISO M2 to M12)")] + shell
             return ("face", face), np.asarray(mesh.faces[face].center, float), tools, more, None
+        if len(v.sel_faces) > 1 and not v.sel_edges and mesh is not None:
+            faces = sorted(f for f in v.sel_faces if 0 <= f < len(mesh.faces))
+            if faces:
+                return ("faces", tuple(faces)), np.asarray(mesh.faces[faces[0]].center, float), shell, [], None
         feats = self.doc.features
         if (not v.sel_faces and not v.sel_edges and 0 <= self.region_sketch < len(feats)
                 and feats[self.region_sketch].kind == "sketch"

@@ -109,6 +109,7 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
         self._trim_stroke = []  # trim tool: sketch points along the current drag
         self._last_offset = 2.0  # offset distance used last (mm)
         self._last_hole = ("M3", "plain")  # hole size and type used last
+        self._last_shell = 2.0  # shell wall / thicken thickness used last (mm)
         self._face_click = None  # (face, world point) of the last click on a model face
         self._arc_sweep = 0.0  # arc tool: degrees swept by the pointer from the start (+ counter-clockwise)
         self._arc_angle = 0.0  # arc tool: the pointer's last angle around the centre (degrees)
@@ -263,6 +264,8 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
         line.add_group("model", "Modify", [
             act("↕️ Push/Pull", self.pushpull, "Move the selected planar face along its normal"),
             act("⊚ Hole", self.hole, "A screw hole (ISO M2 to M12) where you clicked on the selected face"),
+            act("◫ Shell", self.shell, "Hollow the body out, leaving the selected faces open"),
+            act("⇡ Thicken", self.thicken, "Grow the selected faces (flat or curved) by a thickness"),
             act("◐ Fillet", self.fillet, "Round the selected edges"),
             act("◺ Chamfer", self.chamfer, "Bevel the selected edges"),
             act("✥ Move body", self.move_bodies, "Move or rotate the selected bodies (double-click selects one)"),
@@ -791,6 +794,9 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
             return
         if f.kind == "hole":
             self._hole_session(f, "Edit hole", new=False)
+            return
+        if f.kind in ("shell", "thicken"):
+            self._shell_session(f, f"Edit {f.kind}", new=False)
             return
         self._push_undo()
         if f.kind == "sweep":

@@ -9,7 +9,8 @@ import tempfile
 from dataclasses import dataclass, field
 
 import numpy as np
-from build123d import Axis, Compound, Edge, GeomType, Plane, Shape, Solid, Vector, Wire, export_step, export_stl, loft
+from build123d import (Axis, Compound, Edge, GeomType, Kind, Plane, Shape, Solid, Vector, Wire, export_step,
+                       export_stl, loft, offset)
 
 from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
 from OCP.BRepExtrema import BRepExtrema_DistShapeShape
@@ -20,7 +21,8 @@ from .sketch import Sketch
 from .units import MM, UNITS, Unit
 
 FORMAT_VERSION = 1
-KINDS = ("sketch", "extrude", "revolve", "sweep", "loft", "pushpull", "fillet", "chamfer", "move", "mirror", "hole")
+KINDS = ("sketch", "extrude", "revolve", "sweep", "loft", "pushpull", "fillet", "chamfer", "move", "mirror", "hole",
+         "shell", "thicken")
 
 
 @dataclass
@@ -78,6 +80,12 @@ class Feature:
             return " ".join(parts) + f" x{len(self.ref_sigs)}"
         if self.kind == "hole" and self.hole:
             return holes.describe(self.hole)
+        if self.kind == "shell":
+            side = "inside" if self.value > 0 else "outside"
+            return f"Shell {unit.fmt(abs(self.value))} {side}, {len(self.ref_sigs)} open face(s)"
+        if self.kind == "thicken":
+            way = "out" if self.value > 0 else "in"
+            return f"Thicken {way} {unit.fmt(abs(self.value))} x{len(self.ref_sigs)}"
         if self.kind == "mirror":
             keep = " (copy)" if self.copy else ""
             return f"Mirror {self.plane} at {unit.fmt(self.value)}{keep} x{len(self.ref_sigs)}"
@@ -589,6 +597,8 @@ class Document:
             return self._combine(part, solid, f.value < 0)
         if f.kind == "hole":
             return self._hole(part, f)
+        if f.kind in ("shell", "thicken"):
+            return self._shell(part, f)
         if f.kind in ("fillet", "chamfer"):
             if part is None:
                 raise ValueError("nothing to modify")
@@ -681,6 +691,53 @@ class Document:
         sketch = self.features[index].sketch
         sketch.variables = self.variables
         return sketch
+
+    @staticmethod
+    def _shell(part, f: Feature):
+        """Shell: hollow the body the picked faces are on, leaving them open, with walls `value`
+        thick (> 0: inside the old outline, < 0: outside it). Thicken: grow each picked face (flat
+        or curved) out by `value` (< 0: into the body)."""
+        if part is None:
+            raise ValueError(f"nothing to {f.kind}")
+        if abs(f.value) < 1e-9:
+            raise ValueError("the thickness must not be zero")
+        if not f.ref_sigs:
+            raise ValueError("no faces picked")
+        topo = refs.Topology(part)
+        faces = []
+        for k, sig in enumerate(f.ref_sigs):
+            what = "its face" if len(f.ref_sigs) == 1 else f"face {k + 1} of {len(f.ref_sigs)}"
+            face = refs.resolve_any_face(topo, sig, what)
+            if any(face.wrapped.IsSame(g.wrapped) for g in faces):
+                raise refs.RefError(f"{what} now matches the same face as another picked face")
+            faces.append(face)
+        f.ref_sigs = [refs.face_signature(topo, face) for face in faces]  # follow the faces
+        if f.kind == "thicken":
+            try:
+                grown = [Solid.thicken(face, f.value) for face in faces]
+            except Exception as e:
+                raise ValueError("can't thicken that face by that much") from e
+            tool = grown[0] if len(grown) == 1 else grown[0].fuse(*grown[1:])
+            return (part.fuse(tool) if f.value > 0 else part.cut(tool)).clean()
+        solids = part.solids()
+        owner = {next((k for k, s in enumerate(solids) if any(face.wrapped.IsSame(g.wrapped) for g in s.faces())),
+                      None) for face in faces}
+        if len(owner) != 1 or None in owner:
+            raise ValueError("the open faces must all be on one body")
+        k = owner.pop()
+        body = solids[k]
+        try:
+            shelled = offset(body, -f.value, openings=faces, kind=Kind.INTERSECTION)
+            ok = shelled.is_valid and shelled.volume > 1e-9
+        except Exception:
+            ok = False
+        if not ok:
+            raise ValueError(f"can't shell this body with {abs(f.value):g} mm walls (try thinner walls, "
+                             "or open other faces)")
+        if f.value > 0 and shelled.volume >= body.volume - 1e-9:
+            raise ValueError("the walls are too thick for this body")
+        rest = [s for j, s in enumerate(solids) if j != k]
+        return shelled if not rest else shelled.fuse(*rest).clean()
 
     @staticmethod
     def _hole(part, f: Feature):

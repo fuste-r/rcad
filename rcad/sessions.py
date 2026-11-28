@@ -29,6 +29,27 @@ class SessionsMixin:
 
         self._begin_session(title, items, f, new, apply, done, validate)
 
+    def _shell_session(self, f: Feature, title: str, new: bool):
+        """Shell (wall thickness, inside or outside the old outline) or thicken (out adds, in cuts)."""
+        if f.kind == "shell":
+            sides = [("in", "Inside"), ("out", "Outside")]
+            label = "Walls"
+        else:
+            sides = [("out", "Out (add)"), ("in", "In (cut)")]
+            label = "Thickness"
+        positive = "in" if f.kind == "shell" else "out"  # the side a positive value means
+        negative = "out" if positive == "in" else "in"
+        items = [Number("t", label, abs(f.value), lo=1e-4, hi=1e5),
+                 Choice("side", "Side", sides, positive if f.value > 0 else negative)]
+
+        def apply(f, v):
+            f.value = v["t"] if v["side"] == positive else -v["t"]
+
+        def done(f):
+            self._last_shell = abs(f.value)
+
+        self._begin_session(title, items, f, new, apply, done)
+
     def _hole_session(self, f: Feature, title: str, new: bool):
         """A screw hole: size preset, plain / counterbore / countersink, through or to a depth, its
         sizes, and where it is (distances from the face's nearest edges), all previewed live."""

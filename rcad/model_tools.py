@@ -311,6 +311,31 @@ class ModelToolsMixin:
         f = Feature("hole", face=(at, tuple(map(float, info.normal))), hole=h)
         self._hole_session(f, "Hole", new=True)
 
+    def _picked_face_sigs(self) -> list | None:
+        """Signatures of the selected model faces (to find them again on rebuild), or None."""
+        m = self.doc.mesh
+        faces = sorted(f for f in self.view.sel_faces if m is not None and 0 <= f < len(m._face_shapes))
+        if not faces:
+            return None
+        topo = refs.Topology(self.doc.part)
+        return [refs.face_signature(topo, m._face_shapes[f]) for f in faces]
+
+    def shell(self):
+        """Hollow out the body the selected faces are on, leaving them open."""
+        sigs = self._picked_face_sigs()
+        if not sigs:
+            QMessageBox.information(self, "Shell", "Select the faces to leave open (Ctrl+click for more).")
+            return
+        self._shell_session(Feature("shell", value=self._last_shell, ref_sigs=sigs), "Shell", new=True)
+
+    def thicken(self):
+        """Grow the selected faces (flat or curved) by a thickness."""
+        sigs = self._picked_face_sigs()
+        if not sigs:
+            QMessageBox.information(self, "Thicken", "Select the faces to thicken (Ctrl+click for more).")
+            return
+        self._shell_session(Feature("thicken", value=self._last_shell, ref_sigs=sigs), "Thicken", new=True)
+
     def pushpull(self):
         if len(self.view.sel_faces) != 1:
             QMessageBox.information(self, "↕️", "Select exactly one planar face.")
