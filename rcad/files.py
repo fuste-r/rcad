@@ -82,6 +82,7 @@ class FilesMixin:
         self._redo.clear()
         self._clear_sketch_history()
         self.set_mode("model")
+        self._run_rebuild()
         self.mark_dirty(False)
         self._apply_units()
         self.view.frame_all()
@@ -97,7 +98,7 @@ class FilesMixin:
         path, _ = QFileDialog.getOpenFileName(self, "Open project", "", FILE_FILTER)
         if path:
             try:
-                self._load(Document.load(path), path)
+                self._load(Document.load(path, rebuild=False), path)
             except (OSError, ValueError, KeyError) as e:
                 QMessageBox.warning(self, "Open failed", str(e))
 
@@ -129,6 +130,8 @@ class FilesMixin:
         if not self._confirm_discard():
             e.ignore()
             return
+        self.stop_rebuild()
         self.autosave_timer.stop()
         self.autosaver.clear()  # closed on purpose: nothing to recover
+        self._worker.close()
         e.accept()

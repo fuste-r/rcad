@@ -241,11 +241,13 @@ def _body_index(shape: Shape, kind: str):
     return body
 
 
-def build_mesh(shape: Shape, tol: float = 0.05) -> MeshData:
-    verts, tris, owner, faces, face_body, face_shapes = [], [], [], [], [], []
+def mesh_arrays(shape: Shape, tol: float = 0.05) -> dict:
+    """The display mesh of a shape as plain data (numbers and lists only, so it can be sent between
+    processes): mesh_from_arrays turns it back into MeshData for the same shape."""
+    verts, tris, owner, faces, face_ids, face_body = [], [], [], [], [], []
     base = 0
     face_of = _body_index(shape, "faces")
-    for face in shape.faces():
+    for k, face in enumerate(shape.faces()):
         v, t = face.tessellate(tol)
         if not t:
             continue
@@ -254,20 +256,32 @@ def build_mesh(shape: Shape, tol: float = 0.05) -> MeshData:
         owner += [len(faces)] * len(t)
         base += len(v)
         planar = face.geom_type == GeomType.PLANE
-        faces.append(FaceInfo(_vec(face.center()), _vec(face.normal_at()) if planar else None))
+        faces.append((_vec(face.center()), _vec(face.normal_at()) if planar else None))
+        face_ids.append(k)
         face_body.append(face_of(face))
-        face_shapes.append(face)
-    edges, edge_shapes, edge_body = [], [], []
+    edges, edge_body = [], []
     edge_of = _body_index(shape, "edges")
     for e in shape.edges():
         n = 2 if e.geom_type == GeomType.LINE else 32
         pts = np.array([_vec(e @ (i / (n - 1))) for i in range(n)])
-        edges.append(EdgeInfo(_vec(e @ 0.5), pts))
-        edge_shapes.append(e)
+        edges.append((_vec(e @ 0.5), pts))
         edge_body.append(edge_of(e))
-    return MeshData(np.array(verts, np.float32).reshape(-1, 3), np.array(tris, np.uint32).reshape(-1, 3),
-                    np.array(owner, np.int32), faces, edges, shape, face_body=face_body, edge_body=edge_body,
-                    _edge_shapes=edge_shapes, _face_shapes=face_shapes)
+    return {"verts": np.array(verts, np.float32).reshape(-1, 3), "tris": np.array(tris, np.uint32).reshape(-1, 3),
+            "owner": np.array(owner, np.int32), "faces": faces, "face_ids": face_ids, "face_body": face_body,
+            "edges": edges, "edge_body": edge_body}
+
+
+def mesh_from_arrays(a: dict, shape: Shape) -> MeshData:
+    """MeshData from mesh_arrays(shape) (made here or in another process from the same shape)."""
+    all_faces = shape.faces()
+    return MeshData(a["verts"], a["tris"], a["owner"], [FaceInfo(c, n) for c, n in a["faces"]],
+                    [EdgeInfo(m, p) for m, p in a["edges"]], shape, face_body=list(a["face_body"]),
+                    edge_body=list(a["edge_body"]), _edge_shapes=list(shape.edges()),
+                    _face_shapes=[all_faces[k] for k in a["face_ids"]])
+
+
+def build_mesh(shape: Shape, tol: float = 0.05) -> MeshData:
+    return mesh_from_arrays(mesh_arrays(shape, tol), shape)
 
 
 def atomic_write(path: str, text: str, backup: bool = False) -> None:
@@ -348,6 +362,7 @@ class Document:
     variables: dict[str, float] = field(default_factory=dict)  # expression variables
     _shapes: list[Shape | None] = field(default_factory=list, repr=False)  # cached shape after each feature
     rollback: int | None = None  # the rollback marker: only this many steps are applied (None: all)
+    shape_source: object = field(default=None, repr=False, compare=False)  # see step_shapes
     _shape_errors: dict = field(default_factory=dict, repr=False)  # why a cached feature failed, by index
     _outlines: dict = field(default_factory=dict, repr=False)  # step_outline results for the latest mesh
     _dirty_from: int = 0  # index from which to recompute; 0 = full rebuild
@@ -494,7 +509,7 @@ class Document:
         the shape that step produced but not on the shape before it (and their edges). For a sketch,
         what the steps using it made. Empty for hidden and failed steps, or when it left nothing."""
         m = self.mesh
-        if m is None or not (0 <= i < self.applied) or i >= len(self._shapes):
+        if m is None or not (0 <= i < self.applied):
             return set(), set()
         f = self.features[i]
         if f.kind == "sketch":
@@ -507,9 +522,9 @@ class Document:
         key = (id(m), i, self._feature_version(f))
         cache = self._outlines
         if key not in cache:
-            after, before = self._shapes[i], self._shapes[i - 1] if i > 0 else None
+            before, after = self.step_shapes(i)
             faces = set()
-            if after is not None and after is not before and i not in self.errors:
+            if after is not None and i not in self.errors:
                 after_skin = Compound(after.faces())
                 before_skin = Compound(before.faces()) if before is not None else None
                 for k in range(len(m.faces)):
@@ -523,6 +538,17 @@ class Document:
             cache.clear()  # only the latest model's outlines are kept
             cache[key] = (faces, edges)
         return cache[key]
+
+    def step_shapes(self, i: int) -> tuple:
+        """(shape before step i, shape after it); after is None when step i changed nothing (a sketch,
+        a hidden or failed step) or isn't built. Rebuilds made elsewhere (the app's worker process)
+        set `shape_source` to fetch them instead."""
+        if self.shape_source is not None:
+            return self.shape_source(i)
+        if i >= len(self._shapes):
+            return None, None
+        after, before = self._shapes[i], self._shapes[i - 1] if i > 0 else None
+        return before, (None if after is before else after)
 
     def _apply(self, part: Shape | None, f: Feature) -> Shape | None:
         if f.kind == "sketch" or not f.visible:
@@ -789,13 +815,13 @@ class Document:
         atomic_write(path, json.dumps(self.to_dict(), indent=1), backup=backup)
 
     @staticmethod
-    def load(path: str) -> "Document":
+    def load(path: str, rebuild: bool = True) -> "Document":
         with open(path, encoding="utf-8") as fh:
-            return Document.from_dict(json.load(fh))
+            return Document.from_dict(json.load(fh), rebuild)
 
     @staticmethod
-    def from_dict(d: dict) -> "Document":
-        """A document from its saved form (a project file's contents), rebuilt."""
+    def from_dict(d: dict, rebuild: bool = True) -> "Document":
+        """A document from its saved form (a project file's contents), rebuilt unless told not to."""
         if d.get("format") != "rcad" or d.get("version", 0) > FORMAT_VERSION:
             raise ValueError("not an rCad project (or saved by a newer version)")
         doc = Document([Feature.from_dict(f) for f in d["features"]], units=d.get("units", "mm"))
@@ -809,7 +835,8 @@ class Document:
         for f in doc.features:
             if f.kind == "sketch" and f.sketch is not None:
                 f.sketch.variables = doc.variables
-        doc.rebuild()
+        if rebuild:
+            doc.rebuild()
         return doc
 
     def export(self, path: str) -> None:

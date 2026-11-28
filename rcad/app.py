@@ -37,6 +37,7 @@ from .theme import apply_choice, CHOICES
 from .tool_bar import ToolSettingsBar
 from .tool_line import ToolLine
 from .units import MM, UNITS
+from .rebuilding import RebuildMixin
 from .value_box import FieldSet, NumberField
 from .viewport import Viewport
 
@@ -44,10 +45,12 @@ from .viewport import Viewport
 __all__ = ['MainWindow', 'main', 'Document', 'SweepDialog', 'LoftDialog', 'ExpressionDialog', 'VariablesDialog']
 
 
-class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin, ModelToolsMixin, SessionsMixin, QMainWindow):
+class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin, ModelToolsMixin, SessionsMixin,
+                 RebuildMixin, QMainWindow):
     def __init__(self):
         super().__init__()
         self.doc = Document()
+        self._init_rebuilding()
         self.path: str | None = None
         self.autosaver = Autosaver()
         self.autosave_timer = QTimer(self)
@@ -581,7 +584,7 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
         self._clear_sketch_history()
         self.sketch_index = -1
         self.set_mode("model")
-        self.doc.rebuild()
+        self._run_rebuild()
         self.mark_dirty()
         self._apply_units()
         self.refresh()
@@ -602,7 +605,7 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
         self._clear_sketch_history()
         self.sketch_index = -1
         self.set_mode("model")
-        self.doc.rebuild()
+        self._run_rebuild()
         self.mark_dirty()
         self._apply_units()
         self.refresh()
@@ -622,22 +625,27 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
             self.show_step(None)
         return super().eventFilter(obj, event)
 
-    def rebuild(self):
-        self.doc.rebuild()
+    def rebuild(self) -> bool:
+        """Rebuild the model and show it. False if the rebuild was stopped (the change is undone)."""
+        if not self._run_rebuild():
+            return False
         self.mark_dirty()
         self.refresh()
         self._refresh_fillet_result_edges()
+        self._settled()
         if self.doc.errors:
             i, msg = next(iter(self.doc.errors.items()))
             more = len(self.doc.errors) - 1
             also = f" (and {more} more step{'s' if more > 1 else ''})" if more else ""
             self.statusBar().showMessage(f"Step {i} failed and is skipped{also}: {msg}", 8000)
+        return True
 
     def commit(self, feature: Feature) -> bool:
         """Add a feature (at the rollback marker); drop it again if the kernel rejects it."""
         self._push_undo()
         idx = self.doc.add(feature)
-        self.rebuild()
+        if not self.rebuild():
+            return False  # stopped: it is undone
         if idx in self.doc.errors:
             msg = self.doc.errors[idx]
             self.doc.delete(idx)
@@ -679,7 +687,7 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
 
     def finish_sketch(self):
         self.set_mode("model")
-        self.doc.rebuild()
+        self._run_rebuild()
         self.mark_dirty()
         self.refresh()
 
@@ -922,7 +930,8 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
         self._push_undo()
         self.doc.move(i, j)
         self._clear_sketch_history()
-        self.rebuild()
+        if not self.rebuild():
+            return False
         broken = [k for k in self.doc.errors if id(self.doc.features[k]) not in failing]
         if broken:
             k = broken[0]

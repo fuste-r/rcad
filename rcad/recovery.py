@@ -39,7 +39,7 @@ class Recovery:
         return os.path.basename(self.project) if self.project else "an untitled project"
 
     def document(self) -> Document:
-        return Document.from_dict(self.data)
+        return Document.from_dict(self.data, rebuild=False)  # rebuilt when it is opened
 
     def discard(self):
         try:
