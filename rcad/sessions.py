@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import copy
 
-from . import holes
+from . import holes, patterns
 from .kernel import Feature
 from .tool_bar import Choice, Number
 
@@ -49,6 +49,40 @@ class SessionsMixin:
             self._last_shell = abs(f.value)
 
         self._begin_session(title, items, f, new, apply, done)
+
+    def _pattern_session(self, f: Feature, title: str, new: bool):
+        """A row or grid (one or two directions: count and spacing each), or copies around an axis
+        (count, over a total angle: 360° spreads them evenly round)."""
+        p = f.pattern
+        axes = [("z", "Z"), ("x", "X"), ("y", "Y")] + ([("picked", "Picked")] if p["axis"] == "picked" else [])
+        items = [Choice("type", "Pattern", [("linear", "In a row"), ("circular", "Around")], p["type"]),
+                 Choice("dir", "Along", patterns.DIRECTIONS, p["dir"]),
+                 Number("count", "Count", p["count"], quantity="count", lo=2, hi=1000),
+                 Number("spacing", "Spacing", p["spacing"], lo=1e-4, hi=1e5),
+                 Choice("dir2", "And along", [("none", "—")] + patterns.DIRECTIONS, p["dir2"]),
+                 Number("count2", "Count", p["count2"], quantity="count", lo=2, hi=1000),
+                 Number("spacing2", "Spacing", p["spacing2"], lo=1e-4, hi=1e5),
+                 Choice("axis", "Axis", axes, p["axis"]),
+                 Number("count_c", "Count", p["count_c"], quantity="count", lo=2, hi=1000),
+                 Number("angle", "Over", p["angle"], quantity="angle", lo=1e-3, hi=360)]
+
+        def apply(f, v):
+            p = f.pattern
+            for k in ("type", "dir", "dir2", "axis"):
+                p[k] = v[k]
+            for k in ("count", "count2", "count_c"):
+                p[k] = int(v[k])
+            for k in ("spacing", "spacing2", "angle"):
+                p[k] = v[k]
+            row, round_ = p["type"] == "linear", p["type"] == "circular"
+            for k in ("dir", "count", "spacing", "dir2"):
+                self.tool_bar.show_item(k, row)
+            for k in ("count2", "spacing2"):
+                self.tool_bar.show_item(k, row and p["dir2"] != "none")
+            for k in ("axis", "count_c", "angle"):
+                self.tool_bar.show_item(k, round_)
+
+        self._begin_session(title, items, f, new, apply)
 
     def _hole_session(self, f: Feature, title: str, new: bool):
         """A screw hole: size preset, plain / counterbore / countersink, through or to a depth, its
@@ -105,7 +139,7 @@ class SessionsMixin:
         self._settle_session()
         self._push_undo()
         snapshot = {k: copy.deepcopy(getattr(f, k)) for k in ("value", "cut", "auto", "axis", "offset", "angle",
-                                                              "rot_axis", "plane", "copy", "hole", "face")}
+                                                              "rot_axis", "plane", "copy", "hole", "face", "pattern")}
         if new:
             self.doc.add(f)
 

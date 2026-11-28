@@ -16,13 +16,13 @@ from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
 from OCP.BRepExtrema import BRepExtrema_DistShapeShape
 from OCP.gp import gp_Pnt
 
-from . import holes, refs
+from . import holes, patterns, refs
 from .sketch import Sketch
 from .units import MM, UNITS, Unit
 
 FORMAT_VERSION = 1
 KINDS = ("sketch", "extrude", "revolve", "sweep", "loft", "pushpull", "fillet", "chamfer", "move", "mirror", "hole",
-         "shell", "thicken")
+         "shell", "thicken", "pattern")
 
 
 @dataclass
@@ -54,6 +54,7 @@ class Feature:
     plane: str = "YZ"  # mirror: "YZ" | "XZ" | "XY"; `value` is the plane's offset along its normal
     copy: bool = False  # move/mirror: keep the original body too
     hole: dict | None = None  # hole: its settings (see holes.new_hole); `face` is (centre, normal) on its face
+    pattern: dict | None = None  # pattern: its settings (see patterns.new_pattern); section_refs: the steps it repeats
 
     def label(self, unit: Unit = MM) -> str:
         if self.kind == "sketch":
@@ -80,6 +81,8 @@ class Feature:
             return " ".join(parts) + f" x{len(self.ref_sigs)}"
         if self.kind == "hole" and self.hole:
             return holes.describe(self.hole)
+        if self.kind == "pattern" and self.pattern:
+            return patterns.describe(self.pattern, self.section_refs, unit)
         if self.kind == "shell":
             side = "inside" if self.value > 0 else "outside"
             return f"Shell {unit.fmt(abs(self.value))} {side}, {len(self.ref_sigs)} open face(s)"
@@ -104,6 +107,8 @@ class Feature:
              "rot_axis": self.rot_axis, "plane": self.plane, "copy": self.copy}
         if self.hole is not None:
             d["hole"] = self.hole
+        if self.pattern is not None:
+            d["pattern"] = self.pattern
         if self.sketch:
             d["sketch"] = self.sketch.to_dict()
         return d
@@ -125,7 +130,7 @@ class Feature:
                        ref_sigs=list(d.get("ref_sigs", [])),
                        offset=tuple(map(float, d.get("offset", (0.0, 0.0, 0.0)))), angle=d.get("angle", 0.0),
                        rot_axis=d.get("rot_axis", "z"), plane=d.get("plane", "YZ"), copy=d.get("copy", False),
-                       hole=d.get("hole"))
+                       hole=d.get("hole"), pattern=d.get("pattern"))
 
 
 @dataclass
@@ -188,6 +193,15 @@ class MeshData:
 
 def _vec(v) -> np.ndarray:
     return np.array([v.X, v.Y, v.Z], dtype=float)
+
+
+def _volume(shapes) -> float:
+    """Volume of a shape, or of a list of shapes (what a boolean gives back), 0 for nothing."""
+    if shapes is None:
+        return 0.0
+    if hasattr(shapes, "volume"):
+        return float(shapes.volume)
+    return float(sum(_volume(x) for x in shapes))
 
 
 def _distance(p, shape) -> tuple[float, np.ndarray]:
@@ -444,9 +458,9 @@ class Document:
         for k in range(n):
             for r in self.uses(k):
                 if at[r] > at[k]:
-                    step, sketch = self.features[k], self.features[r]
-                    what = step.name or step.kind
-                    return f"{what} (step {k}) is built from {sketch.name} (step {r}), so it has to stay after it"
+                    step, source = self.features[k], self.features[r]
+                    what, src = step.name or step.kind, source.name or source.kind
+                    return f"{what} (step {k}) is built from {src} (step {r}), so it has to stay after it"
         return None
 
     def move(self, i: int, j: int) -> None:
@@ -625,6 +639,8 @@ class Document:
             return self._hole(part, f)
         if f.kind in ("shell", "thicken"):
             return self._shell(part, f)
+        if f.kind == "pattern":
+            return self._pattern(part, f)
         if f.kind in ("fillet", "chamfer"):
             if part is None:
                 raise ValueError("nothing to modify")
@@ -717,6 +733,45 @@ class Document:
         sketch = self.features[index].sketch
         sketch.variables = self.variables
         return sketch
+
+    def _pattern(self, part, f: Feature):
+        """Repeat what the source steps did to the part (material added, material taken away) at
+        each place of the pattern. The steps' shapes before and after come from the rebuild."""
+        if part is None:
+            raise ValueError("nothing to pattern")
+        if not f.section_refs:
+            raise ValueError("the step it repeats is gone")
+        me = next(k for k, g in enumerate(self.features) if g is f)
+        added, removed = [], []
+        for s in f.section_refs:
+            if not 0 <= s < me or s >= len(self._shapes):
+                raise ValueError(f"step {s} must come before the pattern")
+            if s in self.errors:
+                raise ValueError(f"step {s}, which it repeats, failed")
+            before, after = (self._shapes[s - 1] if s > 0 else None), self._shapes[s]
+            if after is before or after is None:
+                raise ValueError(f"step {s} changed nothing to repeat")
+            plus = after if before is None else after.cut(before)
+            minus = None if before is None else before.cut(after)
+            if plus is not None and plus.volume > 1e-9:
+                added.append(plus)
+            if minus is not None and minus.volume > 1e-9:
+                removed.append(minus)
+        if not added and not removed:
+            raise ValueError("the steps it repeats changed nothing to repeat")
+        places = patterns.places(f.pattern)
+        if not places:
+            raise ValueError("the pattern has only the original")
+        grow = [patterns.place(x, p) for p in places for x in added]
+        cut = [patterns.place(x, p) for p in places for x in removed]
+        if grow:
+            part = part.fuse(*grow)
+        if cut:
+            for k, c in enumerate(cut):
+                if _volume(part.intersect(c)) < 1e-9:
+                    raise ValueError(f"copy {k // len(removed) + 2} lands off the part")
+            part = part.cut(*cut)
+        return part.clean()
 
     @staticmethod
     def _shell(part, f: Feature):

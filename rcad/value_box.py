@@ -60,6 +60,17 @@ def parse_angle(text: str, variables: dict[str, float] | None = None) -> float:
     return _evaluate(text, expr, {k: float(v) for k, v in (variables or {}).items()})
 
 
+def parse_count(text: str, variables: dict[str, float] | None = None) -> float:
+    """Evaluate typed text that must come to a whole number (how many of something)."""
+    text = text.strip()
+    if not text:
+        raise ValueError("Empty value")
+    v = _evaluate(text, text, {k: float(val) for k, val in (variables or {}).items()})
+    if abs(v - round(v)) > 1e-9:
+        raise ValueError("Needs a whole number")
+    return float(round(v))
+
+
 def format_angle(deg: float) -> str:
     return f"{round(deg, 2):g}°"
 
@@ -429,7 +440,16 @@ class NumberField(QLineEdit):
         self.set_value(value)
 
     def format(self, value: float) -> str:
+        if self.quantity == "count":
+            return str(int(round(value)))
         return format_angle(value) if self.quantity == "angle" else self.unit.fmt(value)
+
+    def _parse(self, text: str) -> float:
+        if self.quantity == "count":
+            return parse_count(text, self.variables)
+        if self.quantity == "angle":
+            return parse_angle(text, self.variables)
+        return parse_length(text, self.unit, self.variables)
 
     def set_value(self, value: float | None):
         self._orig = value
@@ -451,8 +471,7 @@ class NumberField(QLineEdit):
         if self.allow_empty and not text.strip():
             return None
         try:
-            v = (parse_angle(text, self.variables) if self.quantity == "angle"
-                 else parse_length(text, self.unit, self.variables))
+            v = self._parse(text)
         except ValueError as error:
             return str(error)
         if self.lo is not None and v < self.lo - 1e-9:
@@ -469,9 +488,7 @@ class NumberField(QLineEdit):
             return self._orig
         if not text.strip():
             return None
-        if self.quantity == "angle":
-            return parse_angle(text, self.variables)
-        return parse_length(text, self.unit, self.variables)
+        return self._parse(text)
 
     def is_valid(self) -> bool:
         return self.error() is None

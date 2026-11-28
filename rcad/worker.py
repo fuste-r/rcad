@@ -15,7 +15,7 @@ import json
 import multiprocessing as mp
 import time
 
-OUTPUTS = ("ref_sigs", "face", "edges", "edge_dirs", "edge_refs", "hole")  # fields a rebuild updates
+OUTPUTS = ("ref_sigs", "face", "edges", "edge_dirs", "edge_refs", "hole", "pattern")  # fields a rebuild updates
 
 
 # -- shapes as bytes
@@ -61,6 +61,7 @@ class Builder:
         doc = Document.from_dict(d, rebuild=False)
         chain = _key("rcad", doc.variables)
         part, errors, posts, extras, keys, changed, used = None, {}, [], [], [], [], set()
+        doc.errors, doc._shapes = errors, []  # a pattern reads the steps before it from these
         self.applied = 0
         for i, f in enumerate(doc.features[:doc.applied]):
             pre = _key(chain, f.to_dict())
@@ -79,6 +80,7 @@ class Builder:
             if e["error"]:
                 errors[i] = e["error"]
             part, chain = e["part"], e["id"]
+            doc._shapes.append(part)
             posts.append(e["post"])
             extras.append(e["extra"])
             keys.append(e["id"])

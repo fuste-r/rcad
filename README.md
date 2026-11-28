@@ -5,7 +5,7 @@ A small parametric 3D CAD app for Linux, built on [build123d](https://github.com
 - Sketch on the XY/XZ/YZ planes or on any planar face (line, rectangle, circle, arc), with construction geometry for reference
 - Curves split each other where they cross: overlapping shapes and lines drawn across a shape make separate regions, each of which can be picked, extruded, or revolved on its own
 - Geometric and dimensional constraints solved by libslvs
-- Extrude, revolve, sweep, and loft (add or cut), face push/pull, fillet, chamfer, shell (hollow a body, leaving picked faces open), thicken (flat or curved faces), screw holes (ISO M2 to M12: plain, counterbore or countersink, through or to a depth, placed by their distances from the face's edges)
+- Extrude, revolve, sweep, and loft (add or cut), face push/pull, fillet, chamfer, shell (hollow a body, leaving picked faces open), thicken (flat or curved faces), patterns (repeat a hole, cut or boss in a row, a grid or around an axis), screw holes (ISO M2 to M12: plain, counterbore or countersink, through or to a depth, placed by their distances from the face's edges)
 - Feature history that rebuilds on edit (a step that fails is shown in red with the reason and skipped, so the steps after it still apply; hovering a step outlines the faces and edges it made; drag steps to reorder them, F2 to rename; drag the rollback bar up to see the model at an earlier step and add steps there; rebuilds run in a background process, so the view can still be turned, and a slow one can be stopped with Stop or Esc, undoing the change that started it); save/load `.rcad` projects (JSON); export STEP and STL
 
 ## Install
@@ -54,6 +54,7 @@ On Wayland with NVIDIA, if the OpenGL context fails to create, try `QT_QPA_PLATF
 | Push/pull a face | select it, then drag it |
 | Drill a hole | click a flat face where the hole goes, then ⋯ → ⊚ Hole; pick the size and type in the settings bar |
 | Hollow a body | select the faces to leave open (Ctrl+click for more), then ⋯ → ◫ Shell; set the wall thickness and whether walls go inside or outside |
+| Repeat a hole, cut or boss | select a face it made (e.g. the hole's wall), then ⋯ → ▦ Pattern; also select a round edge to turn copies about its axis |
 | Extrude a sketch region | click it (an arrow appears on it), then drag the region or the arrow; type a size while dragging as with push/pull. While regions are picked, a plain click on another region of the same sketch adds it and clicking a picked one drops it. The result adds or cuts depending on where it goes |
 | Fillet or chamfer an edge | drag the edge across itself: toward the body (push) rounds it, away from the body (pull) bevels it; you can switch direction mid-drag. Dragging a fillet's rounded edge resizes it, and pulling it turns it into a chamfer. If the body side can't be seen (the edge faces you), dragging up the screen counts as a pull |
 | Exact size while dragging a face or edge | type a value (units, maths and variables work: `2in + 5mm`, `wall * 2`), then Enter or click; Esc cancels |

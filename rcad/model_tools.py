@@ -6,7 +6,7 @@ import numpy as np
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QMessageBox
 
-from . import datum, holes, refs
+from . import datum, holes, patterns, refs
 from .dialogs import LoftDialog, SweepDialog
 from .kernel import Feature
 from .tool_bar import Choice, Number
@@ -310,6 +310,37 @@ class ModelToolsMixin:
         h["from"] = holes.measure(self.doc.part, at, info.normal)
         f = Feature("hole", face=(at, tuple(map(float, info.normal))), hole=h)
         self._hole_session(f, "Hole", new=True)
+
+    def _step_of_face(self, face: int) -> int | None:
+        """The latest step that made this face of the model (None: none found)."""
+        for i in range(self.doc.applied - 1, -1, -1):
+            if self.doc.features[i].kind != "sketch" and face in self.doc.step_outline(i)[0]:
+                return i
+        return None
+
+    def pattern(self, step: int | None = None):
+        """Repeat a step's change (a hole, a cut, a boss…) in a row, a grid or around an axis. The step
+        is the one that made the selected face, or the one picked in the Layers panel. A selected
+        round edge is the axis to turn about."""
+        if step is None:
+            faces = sorted(self.view.sel_faces)
+            step = self._step_of_face(faces[0]) if faces else self._current_step()
+        if step is None or not 0 <= step < len(self.doc.features) or self.doc.features[step].kind == "sketch":
+            QMessageBox.information(self, "Pattern", "Select a face of the hole, cut or boss to repeat (or pick "
+                                    "its step in the Layers panel).")
+            return
+        if step >= self.doc.applied:
+            QMessageBox.information(self, "Pattern", "That step is rolled back: roll forward past it first.")
+            return
+        point = direction = None
+        m = self.doc.mesh
+        for e in sorted(self.view.sel_edges):
+            circle = refs._circle(m._edge_shapes[e]) if m is not None and e < len(m._edge_shapes) else None
+            if circle is not None:
+                point, direction = tuple(map(float, circle[0])), tuple(map(float, circle[1]))
+                break
+        p = patterns.new_pattern("circular" if direction is not None else "linear", point, direction)
+        self._pattern_session(Feature("pattern", section_refs=[step], pattern=p), "Pattern", new=True)
 
     def _picked_face_sigs(self) -> list | None:
         """Signatures of the selected model faces (to find them again on rebuild), or None."""

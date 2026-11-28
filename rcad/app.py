@@ -140,6 +140,7 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
         for text, key, slot in (("Rename", "F2", lambda: self.rename_feature()),
                                 ("Move up", "Ctrl+Up", lambda: self.move_feature_by(-1)),
                                 ("Move down", "Ctrl+Down", lambda: self.move_feature_by(1)),
+                                ("Pattern this step…", "", lambda: self.pattern(self._current_step())),
                                 ("Roll back to here", "", self.roll_to_current),
                                 ("Roll to end", "", lambda: self.roll_to(None)),
                                 ("Delete", "Delete", self.delete_feature)):
@@ -268,6 +269,8 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
             act("↕️ Push/Pull", self.pushpull, "Move the selected planar face along its normal"),
             act("⊚ Hole", self.hole, "A screw hole (ISO M2 to M12) where you clicked on the selected face"),
             act("◫ Shell", self.shell, "Hollow the body out, leaving the selected faces open"),
+            act("▦ Pattern", lambda: self.pattern(), "Repeat a step (the one that made the selected face, or "
+                "the one picked in Layers) in a row, a grid or around an axis"),
             act("⇡ Thicken", self.thicken, "Grow the selected faces (flat or curved) by a thickness"),
             act("◐ Fillet", self.fillet, "Round the selected edges"),
             act("◺ Chamfer", self.chamfer, "Bevel the selected edges"),
@@ -805,6 +808,9 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
             return
         if f.kind in ("shell", "thicken"):
             self._shell_session(f, f"Edit {f.kind}", new=False)
+            return
+        if f.kind == "pattern":
+            self._pattern_session(f, "Edit pattern", new=False)
             return
         self._push_undo()
         if f.kind == "sweep":
