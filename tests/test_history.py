@@ -82,3 +82,46 @@ def test_the_panel_shows_failed_steps_in_red(qapp, monkeypatch):
     assert w.statusBar().currentMessage().startswith("Step 2 failed and is skipped")
     item.setCheckState(Qt.Unchecked)  # switch it off from the panel
     assert w.doc.errors == {} and not w.features.item(2).text().startswith("⚠")
+
+
+# -- hover outlines
+
+def test_each_step_outlines_the_faces_it_made():
+    doc = history(fillet_radius=2.0)
+    doc.rebuild(0)
+    m = doc.mesh
+    block, fillet, peg = (doc.step_outline(i)[0] for i in (1, 2, 4))
+    assert len(block) == 6 and len(peg) == 6 and len(fillet) == 1  # the block's rounded edge is the fillet's
+    assert not block & fillet and not block & peg
+    (f,) = fillet
+    assert m.faces[f].normal is None  # the curved one
+    assert len(doc.step_outline(2)[1]) == 4  # its edges
+    assert doc.step_outline(0) == doc.step_outline(1)  # a sketch: what was made from it
+    assert doc.step_outline(3)[0] == peg
+
+
+def test_a_cut_outlines_its_pocket_and_a_failed_step_nothing():
+    sk = Sketch(standard_plane("XY"))
+    sk.add_rect(0, 0, 40, 30)
+    hole = Sketch(standard_plane("XY"))
+    hole.add_rect(10, 10, 20, 20)
+    doc = Document([Feature("sketch", "S", sketch=sk), Feature("extrude", sketch_ref=0, value=10),
+                    Feature("sketch", "H", sketch=hole), Feature("extrude", sketch_ref=2, value=10, cut=True)])
+    doc.rebuild(0)
+    pocket = doc.step_outline(3)[0]
+    assert len(pocket) == 4 and all(doc.mesh.faces[f].normal[2] == pytest.approx(0) for f in pocket)  # its walls
+    doc = history()  # the fillet fails
+    doc.rebuild(0)
+    assert doc.step_outline(2) == (set(), set())
+
+
+def test_hovering_a_step_in_the_panel_outlines_it(qapp, monkeypatch):
+    from PySide6.QtCore import QEvent
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: None)
+    w = MainWindow()
+    w.doc = history(fillet_radius=2.0)
+    w.rebuild()
+    w.features.itemEntered.emit(w.features.item(2))
+    assert w.view.step_faces == w.doc.step_outline(2)[0] and len(w.view.step_edges) == 4
+    QApplication.sendEvent(w.features.viewport(), QEvent(QEvent.Leave))
+    assert w.view.step_faces == set() and w.view.step_edges == set()

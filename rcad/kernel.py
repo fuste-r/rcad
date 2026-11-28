@@ -2,13 +2,18 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import shutil
 import tempfile
 from dataclasses import dataclass, field
 
 import numpy as np
-from build123d import Axis, Edge, GeomType, Plane, Shape, Solid, Vector, Wire, export_step, export_stl, loft
+from build123d import Axis, Compound, Edge, GeomType, Plane, Shape, Solid, Vector, Wire, export_step, export_stl, loft
+
+from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
+from OCP.BRepExtrema import BRepExtrema_DistShapeShape
+from OCP.gp import gp_Pnt
 
 from . import refs
 from .sketch import Sketch
@@ -132,6 +137,26 @@ class MeshData:
     face_body: list = field(default_factory=list)  # body (solid) index of each face
     edge_body: list = field(default_factory=list)  # body (solid) index of each edge
     _edge_shapes: list = field(default_factory=list, repr=False)  # build123d edge for each EdgeInfo
+    _face_shapes: list = field(default_factory=list, repr=False)  # build123d face for each FaceInfo
+    _face_points: dict = field(default_factory=dict, repr=False)
+
+    def face_point(self, f: int) -> np.ndarray:
+        """A point well inside face f, on its exact surface: of the middles of its larger mesh
+        triangles, the one farthest from the face's edges, moved onto the face. (Near an edge, a
+        point could also lie on the neighbouring face, e.g. where a fillet meets it.) Cached."""
+        if f not in self._face_points:
+            a, b = np.searchsorted(self.tri_face, f, "left"), np.searchsorted(self.tri_face, f, "right")
+            tri = self.verts[self.tris[a:b]].astype(float)  # (k, 3, 3)
+            area = np.linalg.norm(np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]), axis=1)
+            mids = tri[np.argsort(-area)[:24]].mean(1)
+            if f < len(self._face_shapes):
+                face = self._face_shapes[f]
+                border = Compound(face.edges())
+                p = max(mids, key=lambda q: _distance(q, border)[0])
+                self._face_points[f] = _distance(p, face)[1]
+            else:
+                self._face_points[f] = mids[0]
+        return self._face_points[f]
     _away: dict = field(default_factory=dict, repr=False)
 
     def edge_away(self, i: int) -> np.ndarray | None:
@@ -149,6 +174,18 @@ class MeshData:
 
 def _vec(v) -> np.ndarray:
     return np.array([v.X, v.Y, v.Z], dtype=float)
+
+
+def _distance(p, shape) -> tuple[float, np.ndarray]:
+    """Distance from point p to a shape, and the nearest point on it. (A point inside a solid is at
+    distance 0 from it: to measure to its skin, pass Compound(solid.faces()).)"""
+    v = BRepBuilderAPI_MakeVertex(gp_Pnt(*map(float, p))).Vertex()
+    d = BRepExtrema_DistShapeShape(v, shape.wrapped)
+    d.Perform()
+    if not d.IsDone() or d.NbSolution() == 0:
+        return math.inf, np.asarray(p, float)
+    q = d.PointOnShape2(1)
+    return d.Value(), np.array([q.X(), q.Y(), q.Z()])
 
 
 def _main_solid(shape: Shape) -> Solid:
@@ -191,7 +228,7 @@ def _body_index(shape: Shape, kind: str):
 
 
 def build_mesh(shape: Shape, tol: float = 0.05) -> MeshData:
-    verts, tris, owner, faces, face_body = [], [], [], [], []
+    verts, tris, owner, faces, face_body, face_shapes = [], [], [], [], [], []
     base = 0
     face_of = _body_index(shape, "faces")
     for face in shape.faces():
@@ -205,6 +242,7 @@ def build_mesh(shape: Shape, tol: float = 0.05) -> MeshData:
         planar = face.geom_type == GeomType.PLANE
         faces.append(FaceInfo(_vec(face.center()), _vec(face.normal_at()) if planar else None))
         face_body.append(face_of(face))
+        face_shapes.append(face)
     edges, edge_shapes, edge_body = [], [], []
     edge_of = _body_index(shape, "edges")
     for e in shape.edges():
@@ -215,7 +253,7 @@ def build_mesh(shape: Shape, tol: float = 0.05) -> MeshData:
         edge_body.append(edge_of(e))
     return MeshData(np.array(verts, np.float32).reshape(-1, 3), np.array(tris, np.uint32).reshape(-1, 3),
                     np.array(owner, np.int32), faces, edges, shape, face_body=face_body, edge_body=edge_body,
-                    _edge_shapes=edge_shapes)
+                    _edge_shapes=edge_shapes, _face_shapes=face_shapes)
 
 
 def atomic_write(path: str, text: str, backup: bool = False) -> None:
@@ -295,7 +333,8 @@ class Document:
     units: str = "mm"  # display/input units; geometry is always stored in mm
     variables: dict[str, float] = field(default_factory=dict)  # expression variables
     _shapes: list[Shape | None] = field(default_factory=list, repr=False)  # cached shape after each feature
-    _shape_errors: dict = field(default_factory=dict, repr=False)  # why a cached feature failed, by index
+    _shape_errors: dict = field(default_factory=dict, repr=False)
+    _outlines: dict = field(default_factory=dict, repr=False)  # step_outline results for the latest mesh  # why a cached feature failed, by index
     _dirty_from: int = 0  # index from which to recompute; 0 = full rebuild
     _last_versions: list[int] = field(default_factory=list, repr=False)  # feature version at last rebuild
 
@@ -359,6 +398,43 @@ class Document:
         self._last_versions = [self._feature_version(f) for f in self.features]
         self.part = part
         self.mesh = build_mesh(part) if part is not None else None
+
+    def step_outline(self, i: int) -> tuple[set[int], set[int]]:
+        """The faces and edges of the current model that step i made, as mesh indices: faces lying on
+        the shape that step produced but not on the shape before it (and their edges). For a sketch,
+        what the steps using it made. Empty for hidden and failed steps, or when it left nothing."""
+        m = self.mesh
+        if m is None or not (0 <= i < len(self.features)) or i >= len(self._shapes):
+            return set(), set()
+        f = self.features[i]
+        if f.kind == "sketch":
+            users = [j for j, g in enumerate(self.features) if g.kind != "sketch" and
+                     (g.sketch_ref == i or g.path_ref == i or i in g.section_refs)]
+            faces, edges = set(), set()
+            for j in users:
+                fj, ej = self.step_outline(j)
+                faces |= fj
+                edges |= ej
+            return faces, edges
+        key = (id(m), i, self._feature_version(f))
+        cache = self._outlines
+        if key not in cache:
+            after, before = self._shapes[i], self._shapes[i - 1] if i > 0 else None
+            faces = set()
+            if after is not None and after is not before and i not in self.errors:
+                after_skin = Compound(after.faces())
+                before_skin = Compound(before.faces()) if before is not None else None
+                for k in range(len(m.faces)):
+                    p = m.face_point(k)
+                    if _distance(p, after_skin)[0] < 1e-4 and (
+                            before_skin is None or _distance(p, before_skin)[0] > 1e-4):
+                        faces.add(k)
+            mine = [m._face_shapes[k] for k in faces]
+            edges = {j for j, e in enumerate(m._edge_shapes)
+                     if any(fe.wrapped.IsSame(e.wrapped) for face in mine for fe in face.edges())}
+            cache.clear()  # only the latest model's outlines are kept
+            cache[key] = (faces, edges)
+        return cache[key]
 
     def _apply(self, part: Shape | None, f: Feature) -> Shape | None:
         if f.kind == "sketch" or not f.visible:

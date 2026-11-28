@@ -4,7 +4,7 @@ from __future__ import annotations
 import sys
 
 import numpy as np
-from PySide6.QtCore import QSettings, Qt, QTimer
+from PySide6.QtCore import QEvent, QSettings, Qt, QTimer
 from PySide6.QtGui import QAction, QActionGroup, QColor, QKeySequence, QShortcut, QSurfaceFormat
 from PySide6.QtWidgets import (
     QApplication,
@@ -119,6 +119,9 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
         self.features = QListWidget()
         self.features.itemDoubleClicked.connect(self.edit_feature)
         self.features.itemChanged.connect(self.toggle_layer)
+        self.features.setMouseTracking(True)  # hovering a step outlines what it made
+        self.features.itemEntered.connect(lambda item: self.show_step(self.features.row(item)))
+        self.features.viewport().installEventFilter(self)
         dock = QDockWidget("Layers", self)
         dock.setWidget(self.features)
         self.addDockWidget(Qt.RightDockWidgetArea, dock)
@@ -543,6 +546,20 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
         self._apply_units()
         self.refresh()
         self._restoring = False
+
+    def show_step(self, i: int | None):
+        """Outline in the model the faces and edges history step i made (None: clear it)."""
+        faces, edges = set(), set()
+        if i is not None and self.mode == "model" and self.doc.mesh is not None:
+            faces, edges = self.doc.step_outline(i)
+        if (faces, edges) != (self.view.step_faces, self.view.step_edges):
+            self.view.step_faces, self.view.step_edges = faces, edges
+            self.view.update()
+
+    def eventFilter(self, obj, event):
+        if obj is self.features.viewport() and event.type() == QEvent.Leave:
+            self.show_step(None)
+        return super().eventFilter(obj, event)
 
     def rebuild(self):
         self.doc.rebuild()

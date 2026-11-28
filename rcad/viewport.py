@@ -137,6 +137,8 @@ class Viewport(QOpenGLWidget):
         self.sel_edges: set[int] = set()
         self.hover_face: int | None = None
         self.hover_edge: int | None = None
+        self.step_faces: set[int] = set()  # what the history step under the mouse in the panel made
+        self.step_edges: set[int] = set()
         self.left_orbits = True
         self._box_origin = None  # screen point a selection box is drawn from, while one may start
         self._double = False  # the current press is the second press of a double-click
@@ -176,6 +178,7 @@ class Viewport(QOpenGLWidget):
         self.sel_faces.clear()
         self.sel_edges.clear()
         self.hover_face = self.hover_edge = None
+        self.step_faces, self.step_edges = set(), set()
         if mesh is None or not len(mesh.tris):
             self._tri = np.zeros((0, 3, 3))
             self._verts = np.zeros((0, 3), np.float32)
@@ -402,7 +405,8 @@ class Viewport(QOpenGLWidget):
         GL.glNormalPointer(GL.GL_FLOAT, 0, self._norms)
         GL.glColor3f(*self.theme.model)
         GL.glDrawArrays(GL.GL_TRIANGLES, 0, len(self._verts))
-        for faces, col in (({self.hover_face} - {None}, self.theme.face_hover), (self.sel_faces, self.theme.face_select)):
+        for faces, col in ((self.step_faces | ({self.hover_face} - {None}), self.theme.face_hover),
+                           (self.sel_faces, self.theme.face_select)):
             GL.glColor3f(*col)
             for f in faces:
                 a, b = self._tri_range(f)
@@ -414,7 +418,7 @@ class Viewport(QOpenGLWidget):
         GL.glDisable(GL.GL_LIGHTING)
         t = self.theme
         for i, e in enumerate(self.mesh.edges):
-            sel, hov = i in self.sel_edges, i == self.hover_edge
+            sel, hov = i in self.sel_edges, i == self.hover_edge or i in self.step_edges
             GL.glLineWidth(3 if sel or hov else 1.5)
             GL.glColor3f(*(t.edge_select if sel else t.edge_hover if hov else t.edge))
             GL.glBegin(GL.GL_LINE_STRIP)

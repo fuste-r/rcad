@@ -6,7 +6,7 @@ A small parametric 3D CAD app for Linux, built on [build123d](https://github.com
 - Curves split each other where they cross: overlapping shapes and lines drawn across a shape make separate regions, each of which can be picked, extruded, or revolved on its own
 - Geometric and dimensional constraints solved by libslvs
 - Extrude, revolve, sweep, and loft (add or cut), face push/pull, fillet, chamfer
-- Feature history that rebuilds on edit (a step that fails is shown in red with the reason and skipped, so the steps after it still apply); save/load `.rcad` projects (JSON); export STEP and STL
+- Feature history that rebuilds on edit (a step that fails is shown in red with the reason and skipped, so the steps after it still apply; hovering a step outlines the faces and edges it made); save/load `.rcad` projects (JSON); export STEP and STL
 
 ## Install
 
