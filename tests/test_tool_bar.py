@@ -66,7 +66,7 @@ def test_esc_cancels_and_restores_edited_feature(qapp, monkeypatch):
     w.extrude()
     w.tool_bar.finish()
     f = w.doc.features[-1]
-    w.edit_feature(w.features.item(w.features.count() - 1))
+    w.edit_feature(w.features.item(len(w.doc.features) - 1))
     assert w.tool_bar.values()["distance"] == pytest.approx(10.0)
     w.tool_bar.fields["distance"].setText("30")
     assert w.doc.part.volume == pytest.approx(40 * 30 * 30)
@@ -208,7 +208,7 @@ def test_fillet_and_chamfer_in_bar(qapp, monkeypatch):
     w.tool_bar.finish()
     assert f.result_edges  # recorded on ✓ so the fillet can be dragged later
     # editing it from the history opens the bar with its radius; ✕ restores it
-    w.edit_feature(w.features.item(w.features.count() - 1))
+    w.edit_feature(w.features.item(len(w.doc.features) - 1))
     assert w.tool_bar.values() == {"value": pytest.approx(3.0)}
     w.tool_bar.fields["value"].setText("5")
     assert f.value == pytest.approx(5.0)

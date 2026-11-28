@@ -122,7 +122,7 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
         self.features.itemDoubleClicked.connect(self.edit_feature)
         self.features.itemChanged.connect(self.toggle_layer)
         self.features.setMouseTracking(True)  # hovering a step outlines what it made
-        self.features.itemEntered.connect(lambda item: self.show_step(self.features.row(item)))
+        self.features.itemEntered.connect(lambda item: self.show_step(self._step_of(item)))
         self.features.viewport().installEventFilter(self)
         # drag a step to reorder the history; F2 or the right-click menu renames it
         self.features.setDragDropMode(QAbstractItemView.InternalMove)
@@ -134,6 +134,8 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
         for text, key, slot in (("Rename", "F2", lambda: self.rename_feature()),
                                 ("Move up", "Ctrl+Up", lambda: self.move_feature_by(-1)),
                                 ("Move down", "Ctrl+Down", lambda: self.move_feature_by(1)),
+                                ("Roll back to here", "", self.roll_to_current),
+                                ("Roll to end", "", lambda: self.roll_to(None)),
                                 ("Delete", "Delete", self.delete_feature)):
             a = QAction(text, self.features)
             a.setShortcut(QKeySequence(key))
@@ -428,11 +430,29 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
         name = self.path or "untitled"
         self.setWindowTitle(f"rCad - {name}{' *' if dirty else ''}")
 
+    # the Layers panel: one row per step, plus the rollback marker row after the applied steps.
+    # Each step's row holds its index (Qt.UserRole); the marker's holds None.
+    def _step_of(self, item) -> int | None:
+        return None if item is None else item.data(Qt.UserRole)
+
+    def _current_step(self) -> int | None:
+        return self._step_of(self.features.currentItem())
+
+    def _row_of(self, i: int) -> int:
+        return i if i < self.doc.applied else i + 1
+
+    def _shown_sketches(self):
+        """The sketches drawn over the model: switched on, and above the rollback bar."""
+        return [f.sketch for f in self.doc.features[:self.doc.applied] if f.kind == "sketch" and f.visible]
+
     def refresh(self):
         row = self.features.currentRow()
         self.features.blockSignals(True)
         self.features.clear()
+        applied = self.doc.applied
         for i, f in enumerate(self.doc.features):
+            if i == applied:
+                self.features.addItem(self._marker_item())
             text = f"{i}: {f.label(self.unit)}"
             if f.name and f.kind != "sketch":  # a step the user named
                 text = f"{i}: {f.name} — {f.label(self.unit)}"
@@ -440,19 +460,29 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
             if failed:
                 text = f"⚠ {text}  — {failed}"
             item = QListWidgetItem(text)
+            item.setData(Qt.UserRole, i)
             item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
             item.setCheckState(Qt.Checked if f.visible else Qt.Unchecked)
-            if failed:
+            if i >= applied:
+                item.setForeground(QColor(140, 140, 140))
+                font = item.font()
+                font.setItalic(True)
+                item.setFont(font)
+                item.setToolTip("Rolled back: not applied. Drag the rollback bar below it (or right-click "
+                                "→ Roll to end) to apply it.")
+            elif failed:
                 item.setForeground(QColor(220, 60, 60))
                 item.setToolTip(f"This step failed and is skipped: {failed}\n"
                                 "Double-click to edit it, or uncheck it to switch it off.")
             else:
                 item.setToolTip("Sketch layers show/hide their curves; other layers are suppressed when unchecked")
             self.features.addItem(item)
+        if applied == len(self.doc.features):
+            self.features.addItem(self._marker_item())
         self.features.blockSignals(False)
         if 0 <= row < self.features.count():
             self.features.setCurrentRow(row)
-        self.view.overlay_sketches = [f.sketch for f in self.doc.features if f.kind == "sketch" and f.visible]
+        self.view.overlay_sketches = self._shown_sketches()
         self.view.set_mesh(self.doc.mesh)
         self.refresh_constraints()
         self.hover_region = None  # the geometry under the cursor may have changed
@@ -541,6 +571,7 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
         d = self._undo.pop()
         self.doc = Document([Feature.from_dict(f) for f in d["features"]], units=d.get("units", "mm"))
         self.doc.variables = d.get("variables", {})
+        self.doc.set_rollback(d.get("rollback"))
         self._clear_sketch_history()
         self.sketch_index = -1
         self.set_mode("model")
@@ -561,6 +592,7 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
         d = self._redo.pop()
         self.doc = Document([Feature.from_dict(f) for f in d["features"]], units=d.get("units", "mm"))
         self.doc.variables = d.get("variables", {})
+        self.doc.set_rollback(d.get("rollback"))
         self._clear_sketch_history()
         self.sketch_index = -1
         self.set_mode("model")
@@ -596,15 +628,13 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
             self.statusBar().showMessage(f"Step {i} failed and is skipped{also}: {msg}", 8000)
 
     def commit(self, feature: Feature) -> bool:
-        """Append a feature; drop it again if the kernel rejects it."""
+        """Add a feature (at the rollback marker); drop it again if the kernel rejects it."""
         self._push_undo()
-        had_errors = set(self.doc.errors)
-        self.doc.features.append(feature)
+        idx = self.doc.add(feature)
         self.rebuild()
-        idx = len(self.doc.features) - 1
-        if idx in self.doc.errors and idx not in had_errors:
+        if idx in self.doc.errors:
             msg = self.doc.errors[idx]
-            self.doc.features.pop()
+            self.doc.delete(idx)
             self.rebuild()
             QMessageBox.warning(self, "Operation failed", msg)
             return False
@@ -630,8 +660,7 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
             plane = standard_plane(choice)
         self._push_undo()
         n_sketch = sum(1 for f in self.doc.features if f.kind == "sketch") + 1
-        self.doc.features.append(Feature("sketch", f"Sketch {n_sketch}", sketch=Sketch(plane)))
-        self.enter_sketch(len(self.doc.features) - 1)
+        self.enter_sketch(self.doc.add(Feature("sketch", f"Sketch {n_sketch}", sketch=Sketch(plane))))
 
     def enter_sketch(self, index):
         self._push_undo()
@@ -729,8 +758,12 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
         self.rebuild()
 
     def edit_feature(self, item):
-        i = self.features.row(item)
+        i = self._step_of(item)
+        if i is None:
+            return  # the rollback bar
         f = self.doc.features[i]
+        if i >= self.doc.applied and f.kind != "sketch":
+            self.roll_to(i + 1)  # a rolled-back step: roll forward to it, to see what is edited
         if f.kind == "sketch":
             self.enter_sketch(i)
             return
@@ -790,23 +823,75 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
                 f.version += 1
                 self.rebuild()
 
-    # ---- history: order and names
+    # ---- history: order, names and the rollback marker
+    def _marker_item(self) -> QListWidgetItem:
+        n = self.doc.applied
+        item = QListWidgetItem("━━━━ rollback ━━━━" if n == len(self.doc.features)
+                               else f"━━━━ rolled back: {len(self.doc.features) - n} step(s) below ━━━━")
+        item.setData(Qt.UserRole, None)
+        item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsDragEnabled)
+        item.setForeground(QColor(70, 130, 220))
+        item.setTextAlignment(Qt.AlignCenter)
+        item.setToolTip("Drag this bar up to see the model as it was at that step; new steps are added "
+                        "here. Right-click a step → Roll to end to apply everything again.")
+        return item
+
     def _step_menu(self, pos):
         item = self.features.itemAt(pos)
         if item is None:
             return
         self.features.setCurrentItem(item)
         menu = QMenu(self.features)
-        menu.addActions(self.step_actions)
+        marker = self._step_of(item) is None
+        for a in self.step_actions:
+            if not marker or a.text() == "Roll to end":
+                menu.addAction(a)
         menu.exec(self.features.viewport().mapToGlobal(pos))
 
-    def _rows_moved(self, _parent, start, _end, _dest, row):
-        """A step was dragged in the panel: move it in the history (or put it back)."""
-        self.move_feature(start, row if row < start else row - 1)
+    def _rows_moved(self, *_):
+        """A row was dragged in the panel. Acted on once the drop has finished (the panel is rebuilt)."""
+        order = [self._step_of(self.features.item(r)) for r in range(self.features.count())]
+        QTimer.singleShot(0, lambda: self._apply_drag(order))
+
+    def _apply_drag(self, order: list):
+        """The panel's rows are now in `order` (step indices; None is the rollback bar): the bar
+        sets how many steps apply, and a step that moved moves in the history."""
+        marker = order.index(None)
+        steps = [k for k in order if k is not None]
+        n = len(steps)
+        moved = next(((i, j) for j, i in enumerate(steps) if i != j and
+                      [k for k in range(n) if k != i][:j] + [i] + [k for k in range(n) if k != i][j:] == steps),
+                     None)
+        if moved and not self.move_feature(*moved):
+            return
+        if marker != self.doc.applied:
+            self.roll_to(marker)
+        elif not moved:
+            self.refresh()
+
+    def roll_to(self, n: int | None):
+        """Put the rollback marker after the first n steps (None: the end): the model is shown as it
+        was then, and new steps are added there. One undo step."""
+        self._settle_session()
+        if self.mode != "model":
+            self.refresh()
+            return
+        self._push_undo()
+        self.doc.set_rollback(n)
+        self.rebuild()
+        left = len(self.doc.features) - self.doc.applied
+        self.statusBar().showMessage(
+            f"Rolled back: {left} step{'s' if left != 1 else ''} not applied. New steps are added at the bar."
+            if left else "All steps applied.", 6000)
+
+    def roll_to_current(self):
+        i = self._current_step()
+        if i is not None:
+            self.roll_to(i + 1)
 
     def move_feature_by(self, step: int):
-        i = self.features.currentRow()
-        if i >= 0 and 0 <= i + step < len(self.doc.features):
+        i = self._current_step()
+        if i is not None and 0 <= i + step < len(self.doc.features):
             self.move_feature(i, i + step)
 
     def move_feature(self, i: int, j: int) -> bool:
@@ -836,16 +921,16 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
             self.statusBar().showMessage(
                 f"Can't move it there: {f.name or f.kind} would fail ({msg}). Left as it was.", 8000)
             return False
-        self.features.setCurrentRow(j)
+        self.features.setCurrentRow(self._row_of(j))
         self.statusBar().showMessage(f"Moved step {i} to {j}.", 4000)
         return True
 
     def rename_feature(self, i: int | None = None):
         """Edit step i's name in place in the panel."""
-        i = self.features.currentRow() if i is None else i
-        if not 0 <= i < len(self.doc.features):
+        i = self._current_step() if i is None else i
+        if i is None or not 0 <= i < len(self.doc.features):
             return
-        f, item = self.doc.features[i], self.features.item(i)
+        f, item = self.doc.features[i], self.features.item(self._row_of(i))
         self._renaming = i
         self.features.blockSignals(True)
         item.setText(f.name or f.kind.capitalize())
@@ -859,7 +944,7 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
         if i is None or i >= len(self.doc.features):
             return
         f = self.doc.features[i]
-        name = self.features.item(i).text().strip()
+        name = self.features.item(self._row_of(i)).text().strip()
         if name == (f.name or f.kind.capitalize()) or (not name and f.kind == "sketch"):
             self.refresh()  # unchanged (a sketch always keeps a name)
             return
@@ -871,12 +956,14 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
     def toggle_layer(self, item):
         if self._renaming is not None:
             return  # the name being typed, not the check box
-        i = self.features.row(item)
+        i = self._step_of(item)
+        if i is None:
+            return
         f = self.doc.features[i]
         self._push_undo()
         f.visible = item.checkState() == Qt.Checked
         if f.kind == "sketch":
-            self.view.overlay_sketches = [g.sketch for g in self.doc.features if g.kind == "sketch" and g.visible]
+            self.view.overlay_sketches = self._shown_sketches()
             self.mark_dirty()
             self._update_regions()
         else:
@@ -884,8 +971,8 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
             self.rebuild()
 
     def delete_feature(self):
-        i = self.features.currentRow()
-        if i < 0:
+        i = self._current_step()
+        if i is None:
             return
         self._push_undo()
         self.doc.delete(i)

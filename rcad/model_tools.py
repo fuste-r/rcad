@@ -103,8 +103,8 @@ class ModelToolsMixin:
             edge = sorted(self.view.sel_edges)[0]
         feat_i = self._feature_for_edge(edge)
         if feat_i is None:
-            row = self.features.currentRow()
-            if 0 <= row < len(self.doc.features) and self.doc.features[row].kind in ("fillet", "chamfer"):
+            row = self._current_step()
+            if row is not None and self.doc.features[row].kind in ("fillet", "chamfer"):
                 feat_i = row
             else:
                 candidates = [i for i, f in enumerate(self.doc.features) if f.kind in ("fillet", "chamfer")]
@@ -124,8 +124,8 @@ class ModelToolsMixin:
         if 0 <= self.region_sketch < len(feats) and feats[self.region_sketch].kind == "sketch" \
                 and feats[self.region_sketch].sketch.selected_regions():
             return self.region_sketch
-        row = self.features.currentRow()
-        if 0 <= row < len(feats) and feats[row].kind == "sketch":
+        row = self._current_step()
+        if row is not None and feats[row].kind == "sketch":
             return row
         idx = [i for i, f in enumerate(feats) if f.kind == "sketch"]
         return idx[-1] if idx else None
@@ -381,7 +381,7 @@ class ModelToolsMixin:
             f.kind = self._fillet_mod_prev_kind or "fillet"
             f.version += 1
         else:
-            self.doc.features.pop(idx)
+            self.doc.delete(idx)
         if self._undo:
             self._undo.pop()  # the snapshot pushed when the live preview started
         self._fillet_live_idx = None
@@ -568,7 +568,7 @@ class ModelToolsMixin:
                         f.result_edges = self._fillet_result_edges(f)
                 else:
                     # Dragged to ~0: remove the fillet.
-                    self.doc.features.pop(idx)
+                    self.doc.delete(idx)
                     self.rebuild()
             else:
                 if radius > 1e-4:
@@ -577,12 +577,12 @@ class ModelToolsMixin:
                     f.version += 1
                     self.rebuild()
                     if idx in self.doc.errors:
-                        self.doc.features.pop(idx)
+                        self.doc.delete(idx)
                         self.rebuild()
                     else:
                         f.result_edges = self._fillet_result_edges(f)
                 else:
-                    self.doc.features.pop(idx)
+                    self.doc.delete(idx)
                     self.rebuild()
             self._fillet_live_idx = None
             self._fillet_preview_r = None
@@ -621,10 +621,9 @@ class ModelToolsMixin:
                 self._fillet_mod_prev = self.doc.features[mod_idx].value
                 self._fillet_mod_prev_kind = self.doc.features[mod_idx].kind
             else:
-                self.doc.features.append(Feature(kind, value=float(radius), edges=mids,
-                                                 edge_dirs=self._fillet_edge_dirs(mids),
-                                                 edge_refs=self._fillet_edge_refs(mids)))
-                self._fillet_live_idx = len(self.doc.features) - 1
+                self._fillet_live_idx = self.doc.add(Feature(kind, value=float(radius), edges=mids,
+                                                             edge_dirs=self._fillet_edge_dirs(mids),
+                                                             edge_refs=self._fillet_edge_refs(mids)))
             self._fillet_preview_r = None
         elif (self._fillet_preview_r is not None and abs(radius - self._fillet_preview_r) < 0.05
               and kind == self._fillet_preview_kind):

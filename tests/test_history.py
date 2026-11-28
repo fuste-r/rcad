@@ -169,10 +169,17 @@ def _panel(qapp, monkeypatch, **kw):
     return w
 
 
+def _drag(w, row, to):
+    """Drag a panel row to before row `to`, the way a drop does it (then let the panel catch up)."""
+    model = w.features.model()
+    model.moveRow(model.index(0, 0).parent(), row, model.index(0, 0).parent(), to)
+    QApplication.processEvents()
+
+
 def test_dragging_a_step_in_the_panel_reorders_the_history(qapp, monkeypatch):
     w = _panel(qapp, monkeypatch, fillet_radius=2.0)
     peg = w.doc.features[3]
-    w.features.model().moveRow(w.features.model().index(0, 0).parent(), 3, w.features.model().index(0, 0).parent(), 0)
+    _drag(w, 3, 0)
     assert w.doc.features[0] is peg and w.features.item(0).text().startswith("0: S2")
     w.undo()
     assert w.doc.features[3].name == "S2"
@@ -206,3 +213,75 @@ def test_renaming_a_step_in_the_panel(qapp, monkeypatch):
     assert w.features.item(1).text().startswith("1: Base block — Extrude")
     w.undo()
     assert w.doc.features[1].name == ""
+
+
+# -- the rollback marker
+
+def test_rolled_back_steps_are_not_applied_and_rolling_forward_brings_them_back():
+    doc = history()  # the fillet at 2 fails
+    doc.set_rollback(2)
+    doc.rebuild()
+    assert doc.applied == 2 and doc.errors == {} and doc.part.volume == pytest.approx(BLOCK)
+    assert doc.step_outline(4) == (set(), set())  # not there to outline
+    doc.features[4].value = 7  # edited while rolled back
+    doc.features[4].version += 1
+    doc.rebuild()
+    doc.set_rollback(None)
+    doc.rebuild()
+    assert list(doc.errors) == [2] and doc.part.volume == pytest.approx(BLOCK + 10 * 10 * 7)
+
+
+def test_new_steps_go_in_at_the_marker_and_it_moves_past_them():
+    doc = history(fillet_radius=2.0)
+    doc.rebuild(0)
+    doc.set_rollback(2)
+    sk = Sketch(standard_plane("XY"))
+    sk.add_rect(0, 40, 10, 50)
+    assert doc.add(Feature("sketch", "S3", sketch=sk)) == 2
+    assert doc.add(Feature("extrude", sketch_ref=2, value=3)) == 3
+    assert doc.applied == 4 and doc.features[6].sketch_ref == 5  # the peg still finds its sketch
+    doc.rebuild()
+    assert doc.part.volume == pytest.approx(BLOCK + 10 * 10 * 3)
+    doc.set_rollback(None)
+    doc.rebuild()
+    assert doc.errors == {} and doc.rollback is None
+    assert doc._shapes[3].volume == pytest.approx(BLOCK + 10 * 10 * 3)  # the new block, then the fillet
+    assert doc.part.volume == pytest.approx(doc._shapes[4].volume + PEG)
+
+
+def test_the_marker_is_saved():
+    doc = history()
+    doc.set_rollback(2)
+    again = Document.from_dict(doc.to_dict())
+    assert again.rollback == 2 and again.errors == {} and again.part.volume == pytest.approx(BLOCK)
+    doc.delete(0)  # the sketch and its extrude, both above the marker: it stays above the fillet
+    assert doc.rollback == 0 and doc.features[0].kind == "fillet"
+
+
+def test_dragging_the_rollback_bar(qapp, monkeypatch):
+    w = _panel(qapp, monkeypatch, fillet_radius=2.0)
+    bar = w.features.item(5)
+    assert w._step_of(bar) is None and "rollback" in bar.text()
+    _drag(w, 5, 2)  # up, to just after the block
+    assert w.doc.applied == 2 and w.doc.part.volume == pytest.approx(BLOCK)
+    assert "2 step" not in w.features.item(2).text() and w._step_of(w.features.item(2)) is None
+    assert w.features.item(3).font().italic() and "Rolled back" in w.features.item(3).toolTip()
+    assert w.view.overlay_sketches == [w.doc.features[0].sketch]  # the peg's sketch is rolled back too
+    w.show_step(4)
+    assert w.view.step_faces == set()
+    w.commit(Feature("pushpull", value=2.0, face=((20.0, 15.0, 10.0), (0.0, 0.0, 1.0))))
+    assert w.doc.features[2].kind == "pushpull" and w.doc.applied == 3  # added at the bar
+    w.undo()
+    assert w.doc.applied == 2 and len(w.doc.features) == 5
+    w.edit_feature(w.features.item(w._row_of(4)))  # editing a rolled-back step rolls forward to it
+    assert w.doc.rollback is None
+    w.cancel()
+    w.roll_to(None)
+    assert w.statusBar().currentMessage() == "All steps applied."
+
+
+def test_dragging_a_step_below_the_bar_rolls_it_back(qapp, monkeypatch):
+    w = _panel(qapp, monkeypatch, fillet_radius=2.0)
+    _drag(w, 2, 6)  # the fillet, to the very bottom (after the bar)
+    assert w.doc.features[4].kind == "fillet" and w.doc.applied == 4
+    assert w.doc.part.volume == pytest.approx(BLOCK + PEG)

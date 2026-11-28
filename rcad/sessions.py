@@ -34,7 +34,7 @@ class SessionsMixin:
         snapshot = {k: getattr(f, k) for k in ("value", "cut", "auto", "axis", "offset", "angle", "rot_axis",
                                                "plane", "copy")}
         if new:
-            self.doc.features.append(f)
+            self.doc.add(f)
 
         def index():
             return next((i for i, x in enumerate(self.doc.features) if x is f), None)
@@ -56,7 +56,9 @@ class SessionsMixin:
 
         def restore():
             if new:
-                self.doc.features[:] = [x for x in self.doc.features if x is not f]
+                i = index()
+                if i is not None:
+                    self.doc.delete(i)
             else:
                 for k, v in snapshot.items():
                     setattr(f, k, v)

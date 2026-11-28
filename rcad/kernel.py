@@ -333,8 +333,9 @@ class Document:
     units: str = "mm"  # display/input units; geometry is always stored in mm
     variables: dict[str, float] = field(default_factory=dict)  # expression variables
     _shapes: list[Shape | None] = field(default_factory=list, repr=False)  # cached shape after each feature
-    _shape_errors: dict = field(default_factory=dict, repr=False)
-    _outlines: dict = field(default_factory=dict, repr=False)  # step_outline results for the latest mesh  # why a cached feature failed, by index
+    rollback: int | None = None  # the rollback marker: only this many steps are applied (None: all)
+    _shape_errors: dict = field(default_factory=dict, repr=False)  # why a cached feature failed, by index
+    _outlines: dict = field(default_factory=dict, repr=False)  # step_outline results for the latest mesh
     _dirty_from: int = 0  # index from which to recompute; 0 = full rebuild
     _last_versions: list[int] = field(default_factory=list, repr=False)  # feature version at last rebuild
 
@@ -350,9 +351,37 @@ class Document:
         """The steps built from sketch step i."""
         return [j for j in range(len(self.features)) if i in self.uses(j)]
 
+    @property
+    def applied(self) -> int:
+        """How many steps are applied: those above the rollback marker."""
+        n = len(self.features)
+        return n if self.rollback is None else max(0, min(self.rollback, n))
+
+    def set_rollback(self, n: int | None) -> None:
+        """Put the rollback marker after the first n steps (None or the end: everything applies)."""
+        self.rollback = None if n is None or n >= len(self.features) else max(0, n)
+
+    def add(self, f: Feature) -> int:
+        """Add a step at the rollback marker (the end, when not rolled back); the marker moves past
+        it. Returns its index."""
+        pos = self.applied
+        self.features.append(f)
+        order = list(range(len(self.features) - 1))
+        order.insert(pos, len(self.features) - 1)
+        self._renumber(order)
+        if self.rollback is not None:
+            self.set_rollback(pos + 1)
+        return pos
+
     def _renumber(self, order: list[int]) -> None:
         """Put the features in `order` (old indices; any left out are removed) and point every
-        reference at its sketch's new place (-1 when that sketch is gone). Clears the shape cache."""
+        reference at its sketch's new place (-1 when that sketch is gone). Cached shapes are kept
+        for the steps before the first one that changed place."""
+        same = next((k for k, old in enumerate(order) if old != k), len(order))
+        same = min(same, len(self.features))
+        self._shapes, self._last_versions = self._shapes[:same], self._last_versions[:same]
+        self._shape_errors = {j: m for j, m in self._shape_errors.items() if j < same}
+        self._dirty_from = min(self._dirty_from, same)
         new = {old: k for k, old in enumerate(order)}
         self.features = [self.features[old] for old in order]
         for g in self.features:
@@ -361,8 +390,6 @@ class Document:
             if g.path_ref >= 0:
                 g.path_ref = new.get(g.path_ref, -1)
             g.section_refs = [new[r] for r in g.section_refs if r in new]
-        self._shapes, self._shape_errors, self._last_versions = [], {}, []
-        self._dirty_from = 0
 
     def delete(self, i: int) -> None:
         """Remove a feature; deleting a sketch also removes the steps whose profile or path it is
@@ -371,7 +398,10 @@ class Document:
         if self.features[i].kind == "sketch":
             drop |= {j for j in self.users(i)
                      if self.features[j].sketch_ref == i or self.features[j].path_ref == i}
+        if self.rollback is not None:
+            self.rollback -= sum(1 for j in drop if j < self.rollback)
         self._renumber([j for j in range(len(self.features)) if j not in drop])
+        self.set_rollback(self.rollback)
 
     def move_check(self, i: int, j: int) -> str | None:
         """Why step i can't be moved to position j (None if it can): a step must stay after the
@@ -428,7 +458,7 @@ class Document:
             self._dirty_from = dirty_from
         start = self._dirty_from
         part, self.errors = None, {}
-        for i, f in enumerate(self.features):
+        for i, f in enumerate(self.features[:self.applied]):  # the steps after the marker are rolled back
             if i < start and i < len(self._shapes) and (self._shapes[i] is not None or i in self._shape_errors):
                 part = self._shapes[i]
                 if i in self._shape_errors:  # it failed then, and nothing before it has changed since
@@ -441,7 +471,7 @@ class Document:
                 self.errors[i] = self._shape_errors[i] = str(e) or type(e).__name__
             # cache this shape (even for sketches, hidden and failed features, part is unchanged)
             self._shapes = self._shapes[:i] + [part]
-        self._last_versions = [self._feature_version(f) for f in self.features]
+        self._last_versions = [self._feature_version(f) for f in self.features[:self.applied]]
         self.part = part
         self.mesh = build_mesh(part) if part is not None else None
 
@@ -450,7 +480,7 @@ class Document:
         the shape that step produced but not on the shape before it (and their edges). For a sketch,
         what the steps using it made. Empty for hidden and failed steps, or when it left nothing."""
         m = self.mesh
-        if m is None or not (0 <= i < len(self.features)) or i >= len(self._shapes):
+        if m is None or not (0 <= i < self.applied) or i >= len(self._shapes):
             return set(), set()
         f = self.features[i]
         if f.kind == "sketch":
@@ -656,7 +686,7 @@ class Document:
     def to_dict(self) -> dict:
         return {"format": "rcad", "version": FORMAT_VERSION, "units": self.units,
                 "features": [f.to_dict() for f in self.features],
-                "variables": self.variables}
+                "variables": self.variables, "rollback": self.rollback}
 
     def save(self, path: str, backup: bool = True) -> None:
         """Write the project so a crash or a full disk can never leave a half-written file: the
@@ -677,6 +707,8 @@ class Document:
         if doc.units not in UNITS:
             raise ValueError(f"unknown units {doc.units!r}")
         doc.variables = d.get("variables", {})
+        rollback = d.get("rollback")
+        doc.set_rollback(rollback if isinstance(rollback, int) else None)
         if not isinstance(doc.variables, dict):
             doc.variables = {}
         for f in doc.features:

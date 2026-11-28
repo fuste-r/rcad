@@ -274,7 +274,7 @@ def test_revolve_workflow_and_edit(qapp, monkeypatch):
     assert not w.doc.errors, w.doc.errors
     assert w.doc.part.volume == pytest.approx(expected, rel=1e-6)
 
-    feature_item = w.features.item(w.features.count() - 1)
+    feature_item = w.features.item(len(w.doc.features) - 1)
     w.edit_feature(feature_item)
     bar.fields["angle"].setText("180")
     assert feature.value == pytest.approx(180.0)  # previews live
