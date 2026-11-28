@@ -6,7 +6,7 @@ import numpy as np
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QMessageBox
 
-from . import datum, refs
+from . import datum, holes, refs
 from .dialogs import LoftDialog, SweepDialog
 from .kernel import Feature
 from .tool_bar import Choice, Number
@@ -292,6 +292,24 @@ class ModelToolsMixin:
                 QMessageBox.information(self, "Loft", "Select at least two section sketches.")
                 return
             self.commit(Feature("loft", section_refs=refs, cut=dialog.cut))
+
+    def hole(self):
+        """A screw hole in the selected planar face, where it was clicked (else its middle)."""
+        if len(self.view.sel_faces) != 1:
+            QMessageBox.information(self, "Hole", "Select one flat face, clicking where the hole goes.")
+            return
+        face = next(iter(self.view.sel_faces))
+        info = self.doc.mesh.faces[face]
+        if info.normal is None:
+            QMessageBox.information(self, "Hole", "Holes go in flat faces.")
+            return
+        click = getattr(self, "_face_click", None)
+        at = click[1] if click and click[0] == face else tuple(map(float, info.center))
+        size, kind = self._last_hole
+        h = holes.new_hole(size, kind)
+        h["from"] = holes.measure(self.doc.part, at, info.normal)
+        f = Feature("hole", face=(at, tuple(map(float, info.normal))), hole=h)
+        self._hole_session(f, "Hole", new=True)
 
     def pushpull(self):
         if len(self.view.sel_faces) != 1:

@@ -110,6 +110,7 @@ class ToolSettingsBar(QFrame):
         self._layout.setSpacing(6)
         self.fields: dict[str, ScrubField] = {}
         self.choices: dict[str, tuple[QPushButton, Choice]] = {}
+        self._labels: dict[str, QLabel] = {}
         self._on_change = self._on_finish = self._on_cancel = None
         self._error = None
         self.active = False
@@ -127,11 +128,13 @@ class ToolSettingsBar(QFrame):
         self._layout.addWidget(lbl)
         first = None
         for item in items:
+            label = QLabel(item.label, self)
+            self._labels[item.key] = label
             if isinstance(item, Number):
-                self._layout.addWidget(QLabel(item.label, self))
+                self._layout.addWidget(label)
                 f = ScrubField(item.value, item.quantity, self._unit_fn(), self._variables_fn(),
                                item.lo, item.hi, parent=self)
-                f.setFixedWidth(100)
+                f.setFixedWidth(84)
                 f.textChanged.connect(self._changed)
                 f.validity_changed.connect(self._update_tick)
                 f.returnPressed.connect(self.finish)
@@ -139,7 +142,7 @@ class ToolSettingsBar(QFrame):
                 self._layout.addWidget(f)
                 first = first or f
             else:
-                self._layout.addWidget(QLabel(item.label, self))
+                self._layout.addWidget(label)
                 b = QPushButton(self)
                 b.setToolTip("Click to switch: " + " / ".join(word for _v, word in item.options))
                 b.clicked.connect(lambda _=False, k=item.key: self._cycle(k))
@@ -191,6 +194,15 @@ class ToolSettingsBar(QFrame):
             out[key] = item.current
         return out
 
+    def show_item(self, key: str, visible: bool):
+        """Show or hide one setting (and its label), e.g. one that doesn't apply to the choice made."""
+        widget = self.fields.get(key) or (self.choices[key][0] if key in self.choices else None)
+        if widget is None or widget.isVisibleTo(self) == visible:
+            return
+        widget.setVisible(visible)
+        self._labels[key].setVisible(visible)
+        self._place()
+
     def set_error(self, message: str | None):
         """Show why the current settings fail; ✓ stays off until they work."""
         self._error = message
@@ -237,7 +249,7 @@ class ToolSettingsBar(QFrame):
             if w is not None:
                 w.hide()
                 w.deleteLater()
-        self.fields, self.choices = {}, {}
+        self.fields, self.choices, self._labels = {}, {}, {}
 
     def _place(self):
         p = self.parentWidget()

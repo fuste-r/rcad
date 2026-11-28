@@ -2,8 +2,11 @@
 keeps it, ✕ puts everything back."""
 from __future__ import annotations
 
+import copy
+
+from . import holes
 from .kernel import Feature
-from .tool_bar import Number
+from .tool_bar import Choice, Number
 
 
 class SessionsMixin:
@@ -26,13 +29,62 @@ class SessionsMixin:
 
         self._begin_session(title, items, f, new, apply, done, validate)
 
+    def _hole_session(self, f: Feature, title: str, new: bool):
+        """A screw hole: size preset, plain / counterbore / countersink, through or to a depth, its
+        sizes, and where it is (distances from the face's nearest edges), all previewed live."""
+        h = f.hole
+        head = "cs_d" if h["type"] == "csink" else "cb_d"
+        items = [Choice("size", "Size", [(s, s) for s in holes.ISO], h["size"]),
+                 Choice("type", "Type", list(holes.KINDS.items()), h["type"]),
+                 Choice("end", "End", [("through", "Through"), ("depth", "Depth")],
+                        "through" if h["through"] else "depth"),
+                 Number("depth", "Depth", h["depth"], lo=1e-4, hi=1e5),
+                 Number("d", "Ø", h["d"], lo=1e-4, hi=1e4),
+                 Number("head_d", "Head Ø", h[head], lo=1e-4, hi=1e4),
+                 Number("head_depth", "Head depth", h["cb_depth"], lo=1e-4, hi=1e4)]
+        for k, r in enumerate(h.get("from") or []):
+            items.append(Number(f"from{k}", "From edge" if k == 0 else "and", r["dist"], lo=0, hi=1e5))
+
+        def show(key, value):
+            field = self.tool_bar.fields.get(key)
+            if field is not None:
+                field.blockSignals(True)
+                field.set_value(value)
+                field.blockSignals(False)
+
+        def apply(f, v):
+            h = f.hole
+            if v["size"] != h["size"]:  # another size: its standard hole and head
+                h.update(holes.preset(v["size"]), size=v["size"], type=v["type"])
+                show("d", h["d"])
+                show("head_d", h["cs_d" if h["type"] == "csink" else "cb_d"])
+                show("head_depth", h["cb_depth"])
+            elif v["type"] != h["type"]:  # the head field now means the other head
+                h["type"] = v["type"]
+                show("head_d", h["cs_d" if h["type"] == "csink" else "cb_d"])
+            else:
+                h["d"], h["cb_depth"] = v["d"], v["head_depth"]
+                h["cs_d" if h["type"] == "csink" else "cb_d"] = v["head_d"]
+            h["through"], h["depth"] = v["end"] == "through", v["depth"]
+            for k, r in enumerate(h.get("from") or []):
+                r["dist"] = v[f"from{k}"]
+            bar = self.tool_bar  # only the settings that apply
+            bar.show_item("depth", not h["through"])
+            bar.show_item("head_d", h["type"] != "plain")
+            bar.show_item("head_depth", h["type"] == "cbore")
+
+        def done(f):
+            self._last_hole = (f.hole["size"], f.hole["type"])
+
+        self._begin_session(title, items, f, new, apply, done)
+
     def _begin_session(self, title, items, f: Feature, new: bool, apply, done=None, validate=None):
         """Open the settings bar on a feature: new ones are added to the history right away and
         every change rebuilds the model; ✓ keeps it, ✕ puts the history back. One undo step."""
         self._settle_session()
         self._push_undo()
-        snapshot = {k: getattr(f, k) for k in ("value", "cut", "auto", "axis", "offset", "angle", "rot_axis",
-                                               "plane", "copy")}
+        snapshot = {k: copy.deepcopy(getattr(f, k)) for k in ("value", "cut", "auto", "axis", "offset", "angle",
+                                                              "rot_axis", "plane", "copy", "hole", "face")}
         if new:
             self.doc.add(f)
 

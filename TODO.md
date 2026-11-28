@@ -56,7 +56,7 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 - [ ] Extend push/pull beyond planar faces where the geometry kernel supports a predictable result. Otherwise, make unsupported face types explicit in the UI and error messages.
 - [ ] Extrude taper: a far-end scale percentage, so a pyramid or cone takes one step.
 - [ ] Revolve with travel along the axis for threads and springs (angles above 360°).
-- [ ] Hole tool with ISO screw presets (M2 to M12; plain, counterbore, countersink), through or to a depth, with editable sizes and positions measured from the nearest edges.
+- [x] Hole tool with ISO screw presets (M2 to M12; plain, counterbore, countersink), through or to a depth, with editable sizes and positions measured from the nearest edges.
 - [ ] Thread tool for round faces and holes, using the ISO coarse pitch by default, with a left-hand option and a lead-in at free ends.
 - [ ] Move/rotate gimbals for bodies (with a Copy option) and for faces. Delete or replace a face, fillet, or chamfer so the neighbouring faces extend until they meet.
 - [ ] More sketch tools: splines (including freehand strokes cleaned up into a few lines, arcs, and curves), ellipses, polygons, sketch fillet and chamfer, sketch move/rotate/scale, and linear and circular sketch patterns.

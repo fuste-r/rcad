@@ -108,7 +108,8 @@ class SelectionMixin:
                 return None
             tools = [("✏️ Sketch", self._sketch_on_selected_face, "Start a sketch on this face"),
                      ("↕️ Push/Pull", self.pushpull, "Move this face along its normal")]
-            return ("face", face), np.asarray(mesh.faces[face].center, float), tools, [], None
+            more = [("⊚ Hole", self.hole, "A screw hole where you clicked on this face (ISO M2 to M12)")]
+            return ("face", face), np.asarray(mesh.faces[face].center, float), tools, more, None
         feats = self.doc.features
         if (not v.sel_faces and not v.sel_edges and 0 <= self.region_sketch < len(feats)
                 and feats[self.region_sketch].kind == "sketch"
@@ -191,7 +192,10 @@ class SelectionMixin:
         multi = bool(mods & Qt.ControlModifier)
         edge = v.pick_edge(x, y)
         hit = None if edge is not None else self._pick_region(x, y)
-        face = None if edge is not None or hit is not None else v.pick_face(x, y)
+        face, t = (None, None) if edge is not None or hit is not None else v.pick_face_hit(x, y)
+        if face is not None:  # where on the face: a hole goes there
+            o, d = v.camera.ray(x, y, v.width(), v.height())
+            self._face_click = (face, tuple(map(float, np.asarray(o) + t * np.asarray(d))))
         adding = hit is not None and self._picking_regions_of(hit[0])  # more regions for the same extrude
         plane = None if edge is not None or hit is not None or face is not None else v.pick_plane(x, y)
         if plane is not None:  # a plane is picked on its own; clicking it again drops it

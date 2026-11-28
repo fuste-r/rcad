@@ -15,12 +15,12 @@ from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
 from OCP.BRepExtrema import BRepExtrema_DistShapeShape
 from OCP.gp import gp_Pnt
 
-from . import refs
+from . import holes, refs
 from .sketch import Sketch
 from .units import MM, UNITS, Unit
 
 FORMAT_VERSION = 1
-KINDS = ("sketch", "extrude", "revolve", "sweep", "loft", "pushpull", "fillet", "chamfer", "move", "mirror")
+KINDS = ("sketch", "extrude", "revolve", "sweep", "loft", "pushpull", "fillet", "chamfer", "move", "mirror", "hole")
 
 
 @dataclass
@@ -51,6 +51,7 @@ class Feature:
     rot_axis: str = "z"  # move: "x" | "y" | "z"
     plane: str = "YZ"  # mirror: "YZ" | "XZ" | "XY"; `value` is the plane's offset along its normal
     copy: bool = False  # move/mirror: keep the original body too
+    hole: dict | None = None  # hole: its settings (see holes.new_hole); `face` is (centre, normal) on its face
 
     def label(self, unit: Unit = MM) -> str:
         if self.kind == "sketch":
@@ -75,6 +76,8 @@ class Feature:
             if self.angle:
                 parts.append(f"{self.angle:g} deg about {self.rot_axis.upper()}")
             return " ".join(parts) + f" x{len(self.ref_sigs)}"
+        if self.kind == "hole" and self.hole:
+            return holes.describe(self.hole)
         if self.kind == "mirror":
             keep = " (copy)" if self.copy else ""
             return f"Mirror {self.plane} at {unit.fmt(self.value)}{keep} x{len(self.ref_sigs)}"
@@ -91,6 +94,8 @@ class Feature:
                            for path in self.edge_refs],
              "ref_sigs": self.ref_sigs, "offset": list(self.offset), "angle": self.angle,
              "rot_axis": self.rot_axis, "plane": self.plane, "copy": self.copy}
+        if self.hole is not None:
+            d["hole"] = self.hole
         if self.sketch:
             d["sketch"] = self.sketch.to_dict()
         return d
@@ -111,7 +116,8 @@ class Feature:
                        path_ref=d.get("path_ref", -1), section_refs=list(d.get("section_refs", [])),
                        ref_sigs=list(d.get("ref_sigs", [])),
                        offset=tuple(map(float, d.get("offset", (0.0, 0.0, 0.0)))), angle=d.get("angle", 0.0),
-                       rot_axis=d.get("rot_axis", "z"), plane=d.get("plane", "YZ"), copy=d.get("copy", False))
+                       rot_axis=d.get("rot_axis", "z"), plane=d.get("plane", "YZ"), copy=d.get("copy", False),
+                       hole=d.get("hole"))
 
 
 @dataclass
@@ -581,6 +587,8 @@ class Document:
             n = np.asarray(f.face[1], float) * f.value
             solid = Solid.extrude(face, Vector(float(n[0]), float(n[1]), float(n[2])))
             return self._combine(part, solid, f.value < 0)
+        if f.kind == "hole":
+            return self._hole(part, f)
         if f.kind in ("fillet", "chamfer"):
             if part is None:
                 raise ValueError("nothing to modify")
@@ -673,6 +681,36 @@ class Document:
         sketch = self.features[index].sketch
         sketch.variables = self.variables
         return sketch
+
+    @staticmethod
+    def _hole(part, f: Feature):
+        """Cut a hole into its face, placed by its distances from the face's edges (which are
+        measured the first time: from the nearest edge and the nearest one across it)."""
+        if part is None:
+            raise ValueError("a hole needs a body to go into")
+        h = f.hole
+        topo = refs.Topology(part)
+        centre0, n0 = np.asarray(f.face[0], float), np.asarray(f.face[1], float)
+        sig = f.ref_sigs[0] if f.ref_sigs else {"kind": "face", "center": centre0.tolist(), "normal": n0.tolist()}
+        face = refs.resolve_face(topo, sig, "its face")
+        n = _vec(face.normal_at())
+        if h.get("from") is None:
+            h["from"] = holes.measure(part, centre0, n) or []
+        edges = [refs.resolve_edge(topo, r["edge"], "the edge it is measured from") for r in h["from"]]
+        centre = holes.place(edges, [r["dist"] for r in h["from"]], centre0, _vec(face.center()), n)
+        if not refs._on_plane_face(face, centre, topo.tol):
+            raise ValueError("the hole is off its face")
+        # follow the face and edges: store where they are now
+        f.ref_sigs = [refs.face_signature(topo, face)]
+        f.face = (tuple(map(float, centre)), tuple(map(float, n)))
+        for r, e in zip(h["from"], edges):
+            r["edge"] = refs.edge_signature(topo, e)
+        bb = part.bounding_box()
+        through = 2 * float(np.linalg.norm(_vec(bb.max) - _vec(bb.min))) + 1.0
+        result = part.cut(holes.cutter(h, centre, n, through)).clean()
+        if abs(result.volume - part.volume) < 1e-9:
+            raise ValueError("the hole doesn't cut into anything")
+        return result
 
     @staticmethod
     def _combine(part, solid, cut):

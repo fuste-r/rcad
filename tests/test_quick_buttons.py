@@ -44,7 +44,7 @@ def test_face_offers_sketch_and_pushpull_beside_it(qapp, monkeypatch):
     assert not w.quick.buttons  # nothing selected
     w.on_click(*_px(w, (20, 15, 10)), Qt.LeftButton, Qt.NoModifier)  # the top face
     assert len(w.view.sel_faces) == 1
-    assert w.quick.labels() == ["✏️ Sketch", "↕️ Push/Pull"]
+    assert w.quick.labels() == ["✏️ Sketch", "↕️ Push/Pull", "⋯"]  # ⋯: Hole
     ax, ay = _px(w, w.quick.anchor)
     assert w.quick.x() > ax and abs(w.quick.y() + w.quick.height() / 2 - ay) <= w.quick.height()
     _click_button(w, "↕️ Push/Pull")
