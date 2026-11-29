@@ -598,7 +598,61 @@ class Document:
         after, before = self._shapes[i], self._shapes[i - 1] if i > 0 else None
         return before, (None if after is before else after)
 
+    def step_inputs(self, i: int) -> dict:
+        """What step i was picked on, found on the shape before it: {"lines": polylines (world points
+        of the picked faces' edges, the picked edges, the picked bodies' edges), "points": picked
+        corners}. Whatever can't be found (the step is rolled back, or the model changed under it)
+        is left out. A fillet's edges are gone from the finished model, so they come from here."""
+        out = {"lines": [], "points": []}
+        if not 0 <= i < self.applied:
+            return out
+        f = self.features[i]
+        if f.kind == "sketch" or not f.ref_sigs:
+            return out
+        key = ("in", id(self.mesh), i, self._feature_version(f))
+        if key in self._outlines:
+            return self._outlines[key]
+        before, _ = self.step_shapes(i)
+        if before is not None:
+            topo = refs.Topology(before)
+            for sig in f.ref_sigs:
+                try:
+                    kind = sig.get("kind")
+                    if kind == "face":
+                        out["lines"] += [refs.edge_path(e) for e in refs.resolve_any_face(topo, sig).edges()
+                                         if len(topo.faces_of(e)) > 1]  # not a seam
+                    elif kind == "edge":
+                        out["lines"].append(refs.edge_path(refs.resolve_edge(topo, sig)))
+                    elif kind == "vertex":
+                        out["points"].append(tuple(map(float, _vec(refs.resolve_vertex(topo, sig)))))
+                    elif kind == "body":
+                        solids = before.solids()
+                        scale = max(float(before.bounding_box().diagonal), 1e-6)
+                        body = solids[refs.resolve_body(solids, sig, scale)]
+                        out["lines"] += [refs.edge_path(e) for e in body.edges() if len(topo.faces_of(e)) > 1]
+                except Exception:  # not found: nothing to show for it
+                    continue
+        for k in [k for k in self._outlines if k[0] == "in" and k[1] != id(self.mesh)]:
+            del self._outlines[k]  # only the latest model's are kept
+        self._outlines[key] = out
+        return out
+
+    def _switched_off_input(self, f: Feature) -> None:
+        """Raise if step f is built from a step that is switched off (a sketch being hidden only
+        hides its curves, so it doesn't count)."""
+        me = next((k for k, g in enumerate(self.features) if g is f), None)
+        if me is None:
+            return
+        for r in self.uses(me):
+            g = self.features[r]
+            if g.kind != "sketch" and not g.visible:
+                raise ValueError(f"it is built from step {r} ({g.name or g.kind}), which is switched off")
+            if g.kind == "sketch" and r in self.errors:  # its curves aren't where they should be
+                raise ValueError(f"its sketch, step {r} ({g.name}), failed")
+
     def _apply(self, part: Shape | None, f: Feature) -> Shape | None:
+        if f.visible:
+            self._switched_off_input(f)
         if f.kind == "sketch" and f.datum_ref >= 0:  # on a construction plane: it goes where the plane is
             o, x, n = construction.plane_frame(self._datum_at(f.datum_ref, "plane", "the plane it is on"))
             f.sketch.plane = SketchPlane(*(tuple(map(float, v)) for v in (o, x, n)))

@@ -33,6 +33,7 @@ class Theme:
     datum_hover: RGB = (0.85, 0.85, 0.85)  # outline of the plane under the pointer
     datum_text: RGB = (1.0, 1.0, 1.0)  # plane names
     origin: RGB = (1.0, 1.0, 1.0)  # the origin dot and ring
+    uses: RGB = (0.1, 0.62, 0.3)  # what the history step under the pointer is built from
 
 
 LIGHT = Theme("light", background=(0.93, 0.94, 0.96), grid=(0.78, 0.8, 0.83), model=(0.62, 0.72, 0.86),
@@ -48,7 +49,7 @@ DARK = Theme("dark", background=(0.169, 0.169, 0.169), grid=(0.25, 0.27, 0.32), 
              edge_hover=(0.3, 0.7, 1.0), edge_select=(1.0, 0.3, 0.3), sketch=(0.45, 0.7, 1.0),
              sketch_faded=(0.3, 0.4, 0.55), sketch_select=(1.0, 0.55, 0.2), preview=(0.7, 0.7, 0.7),
              cube_face=(0.3, 0.32, 0.38), cube_hover=(0.75, 0.5, 0.2), cube_edge=(0.7, 0.72, 0.78),
-             cube_text=(0.95, 0.96, 0.98))
+             cube_text=(0.95, 0.96, 0.98), uses=(0.35, 0.88, 0.5))
 
 THEMES = {t.name: t for t in (LIGHT, DARK)}
 CHOICES = ["system", "light", "dark"]

@@ -491,8 +491,11 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
             if f.name and f.kind != "sketch":  # a step the user named
                 text = f"{i}: {f.name} — {f.label(self.unit)}"
             failed = self.doc.errors.get(i)
+            off = not f.visible and f.kind != "sketch"  # switched off (a sketch only hides its curves)
             if failed:
                 text = f"⚠ {text}  — {failed}"
+            elif off:
+                text = f"{text}  (off)"
             item = QListWidgetItem(text)
             item.setData(Qt.UserRole, i)
             item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
@@ -508,8 +511,16 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
                 item.setForeground(QColor(220, 60, 60))
                 item.setToolTip(f"This step failed and is skipped: {failed}\n"
                                 "Double-click to edit it, or uncheck it to switch it off.")
+            elif off:
+                item.setForeground(QColor(140, 140, 140))
+                item.setToolTip("Switched off: the model is built without this step, and steps built "
+                                "from it fail. Check it to switch it back on.")
+            elif f.kind == "sketch":
+                item.setToolTip("Unchecked, the sketch's curves are hidden. Hover to see what was made "
+                                "from it.")
             else:
-                item.setToolTip("Sketch layers show/hide their curves; other layers are suppressed when unchecked")
+                item.setToolTip("Hover to see what this step made (highlighted) and what it is built "
+                                "from (green). Uncheck it to switch it off.")
             self.features.addItem(item)
         if applied == len(self.doc.features):
             self.features.addItem(self._marker_item())
@@ -638,13 +649,45 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
         self._restoring = False
 
     def show_step(self, i: int | None):
-        """Outline in the model the faces and edges history step i made (None: clear it)."""
-        faces, edges = set(), set()
-        if i is not None and self.mode == "model" and self.doc.mesh is not None:
-            faces, edges = self.doc.step_outline(i)
-        if (faces, edges) != (self.view.step_faces, self.view.step_edges):
-            self.view.step_faces, self.view.step_edges = faces, edges
-            self.view.update()
+        """Outline in the model the faces and edges history step i made, and (green, dashed) what it
+        is built from (None: clear both)."""
+        faces, edges, uses = set(), set(), {}
+        if i is not None and self.mode == "model":
+            if self.doc.mesh is not None:
+                faces, edges = self.doc.step_outline(i)
+            uses = self.step_uses(i)
+        v = self.view
+        if (faces, edges) != (v.step_faces, v.step_edges) or uses or v.step_uses:
+            v.step_faces, v.step_edges, v.step_uses = faces, edges, uses
+            v.update()
+
+    def step_uses(self, i: int) -> dict:
+        """What history step i is built from, for the view to draw: the faces, edges, corners and
+        bodies picked for it, its sketches, the construction planes and axes it uses, and the
+        steps a pattern repeats. Empty when it is built from nothing shown."""
+        doc, v = self.doc, self.view
+        if not 0 <= i < doc.applied:
+            return {}
+        picked = doc.step_inputs(i)
+        lines, points, sketches = list(picked["lines"]), list(picked["points"]), []
+        for r in doc.uses(i):
+            g = doc.features[r]
+            at = (g.datum or {}).get("at")
+            if g.kind == "sketch":
+                sketches.append(g.sketch)
+            elif g.kind == "plane" and f"#{r}" in v.construction_planes:
+                c = v._corners(f"#{r}")
+                lines.append([tuple(p) for p in c] + [tuple(c[0])])
+            elif g.kind == "axis" and at is not None and g.visible and r not in doc.errors:
+                p, d = np.asarray(at["point"], float), np.asarray(at["dir"], float)
+                half = v._datum_half * 0.8
+                lines.append([tuple(p - d * half), tuple(p + d * half)])
+            elif doc.mesh is not None:  # a step a pattern repeats: what it made
+                m = doc.mesh
+                lines += [[tuple(q) for q in m.edges[e].polyline] for e in sorted(doc.step_outline(r)[1])]
+        if not (lines or points or sketches):
+            return {}
+        return {"lines": lines, "points": points, "sketches": sketches}
 
     def eventFilter(self, obj, event):
         if obj is self.features.viewport() and event.type() == QEvent.Leave:

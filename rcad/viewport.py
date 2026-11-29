@@ -145,6 +145,7 @@ class Viewport(QOpenGLWidget):
         self.hover_vertex: int | None = None
         self.step_faces: set[int] = set()  # what the history step under the mouse in the panel made
         self.step_edges: set[int] = set()
+        self.step_uses: dict = {}  # what that step is built from: {"lines", "points", "sketches"} (drawn green)
         self.left_orbits = True
         self._box_origin = None  # screen point a selection box is drawn from, while one may start
         self._double = False  # the current press is the second press of a double-click
@@ -187,7 +188,7 @@ class Viewport(QOpenGLWidget):
         self.sel_edges.clear()
         self.sel_verts.clear()
         self.hover_face = self.hover_edge = self.hover_vertex = None
-        self.step_faces, self.step_edges = set(), set()
+        self.step_faces, self.step_edges, self.step_uses = set(), set(), {}
         if mesh is None or not len(mesh.tris):
             self._tri = np.zeros((0, 3, 3))
             self._verts = np.zeros((0, 3), np.float32)
@@ -414,6 +415,7 @@ class Viewport(QOpenGLWidget):
         self._draw_extrude_preview()
         self._draw_region_arrow()
         self._draw_sketch()
+        self._draw_step_uses()
         self._draw_origin()
         self._draw_cube()
 
@@ -485,6 +487,40 @@ class Viewport(QOpenGLWidget):
             GL.glEnd()
         GL.glLineWidth(1)
         self._draw_corners()
+        GL.glEnable(GL.GL_LIGHTING)
+
+    def _draw_step_uses(self):
+        """What the history step under the pointer is built from (its picked faces, edges, corners
+        and bodies, its sketches, planes and axes), dashed on top: a fillet's edges are gone from
+        the finished model, and a face can be hidden behind the rest."""
+        u = self.step_uses
+        if not u or self.sketch is not None:
+            return
+        GL.glDisable(GL.GL_LIGHTING)
+        GL.glDisable(GL.GL_DEPTH_TEST)
+        for sk in u.get("sketches", ()):
+            self._draw_sketch_geometry(sk, set(), self.theme.uses)
+        GL.glColor3f(*self.theme.uses)
+        GL.glEnable(GL.GL_LINE_STIPPLE)
+        GL.glLineStipple(1, 0x3F3F)
+        GL.glLineWidth(2.5)
+        for poly in u.get("lines", ()):
+            GL.glBegin(GL.GL_LINE_STRIP)
+            for p in poly:
+                GL.glVertex3f(*p)
+            GL.glEnd()
+        GL.glDisable(GL.GL_LINE_STIPPLE)
+        GL.glLineWidth(1)
+        if u.get("points"):
+            GL.glEnable(GL.GL_POINT_SMOOTH)
+            GL.glPointSize(9)
+            GL.glBegin(GL.GL_POINTS)
+            for p in u["points"]:
+                GL.glVertex3f(*p)
+            GL.glEnd()
+            GL.glPointSize(1)
+            GL.glDisable(GL.GL_POINT_SMOOTH)
+        GL.glEnable(GL.GL_DEPTH_TEST)
         GL.glEnable(GL.GL_LIGHTING)
 
     def _draw_corners(self):

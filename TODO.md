@@ -42,7 +42,8 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 - [x] Strict constraints: refuse a constraint or typed value that contradicts the existing ones, with a message, instead of distorting the sketch. Draw constraint marks small, faint, and colour-coded by kind, and keep them from catching clicks meant for geometry.
 - [x] Grid snapping whose step follows the zoom level (for example 1, 5, or 10 mm).
 - [ ] Variable tags on the model: show where each variable acts, and let a tag be clicked to type a value or dragged to change it with the model following live.
-- [ ] History panel: hovering a step outlines the faces and edges it uses, steps can be grouped and folded, an eye suppresses a step, and a failed step turns red and says why.
+- [x] History panel: hovering a step outlines the faces and edges it uses, a check box switches a step off (the steps built from it fail and say why), and a failed step turns red and says why.
+- [ ] History panel: group steps into folders that fold.
 - [x] Run rebuilds off the UI thread, with a "Working…" indicator and a Stop button that cancels the rebuild and reverts the change that started it.
 - [x] A keyboard shortcut set for the model and the sketch, with a cheat sheet (? or F1).
 - [ ] A short built-in tutorial that walks through a first part.
