@@ -100,10 +100,32 @@ def bodies(solids: list, unit: Unit = MM) -> list[str]:
     return [f"Volume {_cube(unit, vol)}", f"Area {_sq(unit, area)}", f"Size {size} {unit.name}"]
 
 
-def selection(faces: list, edges: list, solids: list | None, unit: Unit = MM) -> list[str]:
-    """Measurements for a selection of B-rep faces and edges (or whole bodies), or []."""
+def _num(unit: Unit, mm: float) -> str:
+    return f"{round(mm / unit.mm, unit.decimals):g}"
+
+
+def points(vs: list, others: list, unit: Unit = MM) -> list[str]:
+    """One corner: where it is. Two: the distance and its X, Y, Z parts. A corner and a face or
+    edge: the distance between them."""
+    ps = [refs._vec(v) for v in vs]
+    if len(ps) == 1 and not others:
+        x, y, z = (_num(unit, c) for c in ps[0])
+        return [f"X {x} · Y {y} · Z {z} {unit.name}"]
+    if len(ps) == 2 and not others:
+        d = ps[1] - ps[0]
+        parts = " ".join(f"Δ{k} {_num(unit, abs(c))}" for k, c in zip("XYZ", d))
+        return [f"Distance {unit.fmt(float(np.linalg.norm(d)))}", f"{parts} {unit.name}"]
+    if len(ps) == 1 and len(others) == 1:
+        return [f"Distance {unit.fmt(distance(vs[0], others[0]))}"]
+    return []
+
+
+def selection(faces: list, edges: list, solids: list | None, unit: Unit = MM, vertices: list = ()) -> list[str]:
+    """Measurements for a selection of B-rep faces, edges and vertices (or whole bodies), or []."""
     if solids:
         return bodies(solids, unit)
+    if vertices:
+        return points(list(vertices), list(faces) + list(edges), unit)
     shapes = list(faces) + list(edges)
     if len(shapes) == 1:
         return one(shapes[0], unit)

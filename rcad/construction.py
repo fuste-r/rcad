@@ -84,6 +84,13 @@ def build(part, d: dict, sigs: list, base_at: dict | None) -> list:
         found.append(refs.face_signature(topo, f))
         return f
 
+    def point(k, what):
+        if topo is None or k >= len(sigs):
+            raise ValueError(f"{what} is missing")
+        v = refs.resolve_vertex(topo, sigs[k], what)
+        found.append(refs.vertex_signature(topo, v))
+        return refs._vec(v)
+
     def edge(k, what):
         if topo is None or k >= len(sigs):
             raise ValueError(f"{what} is missing")
@@ -91,6 +98,17 @@ def build(part, d: dict, sigs: list, base_at: dict | None) -> list:
         found.append(refs.edge_signature(topo, e))
         return e
 
+    if d["what"] == "plane" and d["type"] == "points":  # through three corners
+        a, b, c = (point(k, f"point {k + 1} of 3") for k in range(3))
+        n = np.cross(b - a, c - a)
+        if np.linalg.norm(n) < 1e-9:
+            raise ValueError("the three points are in a line")
+        normal = _unit(n)
+        if d.get("flip"):
+            normal = -normal
+        d["at"] = {"origin": ((a + b + c) / 3).tolist(), "xdir": x_dir(normal, b - a).tolist(),
+                   "normal": normal.tolist()}
+        return found
     if d["what"] == "plane":
         if d["base"] == "step":
             if base_at is None:
@@ -159,6 +177,13 @@ def build(part, d: dict, sigs: list, base_at: dict | None) -> list:
         a = np.array([n1, n2, direction])
         b = np.array([np.dot(n1, c1), np.dot(n2, c2), np.dot(direction, (c1 + c2) / 2)])
         point = np.linalg.solve(a, b)
+    elif d["type"] == "points":
+        a, b = (point(k, f"point {k + 1} of 2") for k in range(2))
+        if np.linalg.norm(b - a) < 1e-9:
+            raise ValueError("the two points are the same")
+        point_, direction = (a + b) / 2, _unit(b - a)
+        d["at"] = {"point": point_.tolist(), "dir": (-direction if d.get("flip") else direction).tolist()}
+        return found
     elif d["type"] == "centres":
         cs = []
         for k in (0, 1):
@@ -188,7 +213,9 @@ def _round_axis(face):
 def describe(d: dict, unit) -> str:
     if d["what"] == "axis":
         return {"round": "Axis of a round face", "edge": "Axis along an edge", "faces": "Axis where 2 faces meet",
-                "centres": "Axis through 2 centres"}.get(d["type"], "Axis")
+                "centres": "Axis through 2 centres", "points": "Axis through 2 points"}.get(d["type"], "Axis")
+    if d["type"] == "points":
+        return "Plane through 3 points"
     base = {"face": "a face", "step": "a plane"}.get(d["base"], d["base"])
     if d["type"] == "offset":
         return f"Plane {unit.fmt(d['dist'])} from {base}"

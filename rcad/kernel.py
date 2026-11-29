@@ -169,6 +169,8 @@ class MeshData:
     edge_body: list = field(default_factory=list)  # body (solid) index of each edge
     _edge_shapes: list = field(default_factory=list, repr=False)  # build123d edge for each EdgeInfo
     _face_shapes: list = field(default_factory=list, repr=False)  # build123d face for each FaceInfo
+    points: np.ndarray = field(default_factory=lambda: np.zeros((0, 3)))  # (K,3) the corners (B-rep vertices)
+    _vertex_shapes: list = field(default_factory=list, repr=False)  # build123d vertex for each point
     _face_points: dict = field(default_factory=dict, repr=False)
 
     def face_point(self, f: int) -> np.ndarray:
@@ -294,16 +296,28 @@ def mesh_arrays(shape: Shape, tol: float = 0.05) -> dict:
         edge_body.append(edge_of(e))
     return {"verts": np.array(verts, np.float32).reshape(-1, 3), "tris": np.array(tris, np.uint32).reshape(-1, 3),
             "owner": np.array(owner, np.int32), "faces": faces, "face_ids": face_ids, "face_body": face_body,
-            "edges": edges, "edge_body": edge_body}
+            "edges": edges, "edge_body": edge_body,
+            **_corners(shape)}
+
+
+def _corners(shape: Shape) -> dict:
+    """The shape's corners: its vertices, less those only on closed edges (a circle's seam point is
+    no corner), as positions and indices into shape.vertices()."""
+    closed = [v for e in shape.edges() if e.is_closed for v in e.vertices()]
+    ids = [k for k, v in enumerate(shape.vertices()) if not any(v.wrapped.IsSame(c.wrapped) for c in closed)]
+    vs = shape.vertices()
+    return {"points": np.array([_vec(vs[k]) for k in ids], float).reshape(-1, 3), "point_ids": ids}
 
 
 def mesh_from_arrays(a: dict, shape: Shape) -> MeshData:
     """MeshData from mesh_arrays(shape) (made here or in another process from the same shape)."""
-    all_faces = shape.faces()
+    all_faces, all_vertices = shape.faces(), shape.vertices()
     return MeshData(a["verts"], a["tris"], a["owner"], [FaceInfo(c, n) for c, n in a["faces"]],
                     [EdgeInfo(m, p) for m, p in a["edges"]], shape, face_body=list(a["face_body"]),
                     edge_body=list(a["edge_body"]), _edge_shapes=list(shape.edges()),
-                    _face_shapes=[all_faces[k] for k in a["face_ids"]])
+                    _face_shapes=[all_faces[k] for k in a["face_ids"]],
+                    points=np.asarray(a.get("points", np.zeros((0, 3))), float).reshape(-1, 3),
+                    _vertex_shapes=[all_vertices[k] for k in a.get("point_ids", [])])
 
 
 def build_mesh(shape: Shape, tol: float = 0.05) -> MeshData:

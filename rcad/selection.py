@@ -90,6 +90,16 @@ class SelectionMixin:
                      ("▱ Plane", self.construct_plane, f"A construction plane offset from the {name} plane")]
             return ("plane", name), anchor, tools, [], None
         mesh = self.doc.mesh
+        if v.sel_verts and mesh is not None:  # corners: build planes and axes through them
+            pts = sorted(k for k in v.sel_verts if 0 <= k < len(mesh.points))
+            if not pts:
+                return None
+            tools = []
+            if len(pts) == 3 and not (v.sel_faces or v.sel_edges):
+                tools.append(("▱ Plane", self.construct_plane, "A construction plane through these three points"))
+            if len(pts) == 2 and not (v.sel_faces or v.sel_edges):
+                tools.append(("⟋ Axis", self.construct_axis, "A construction axis through these two points"))
+            return ("points", tuple(pts)), np.asarray(mesh.points[pts[0]], float), tools, [], None
         bodies = self._selected_bodies()
         if bodies:
             faces = sorted(set().union(*(self._body_faces(b) for b in bodies)))
@@ -222,7 +232,14 @@ class SelectionMixin:
             return
         v = self.view
         multi = bool(mods & Qt.ControlModifier)
-        edge = v.pick_edge(x, y)
+        vertex, edge = v.pick_corner_or_edge(x, y)
+        if vertex is not None:  # a corner: picked on its own, or added to the selection with Ctrl
+            if not multi:
+                self._clear_model_selection()
+            v.sel_plane = None
+            v.sel_verts.symmetric_difference_update({vertex})
+            self._update_regions()
+            return
         hit = None if edge is not None else self._pick_region(x, y)
         face, t = (None, None) if edge is not None or hit is not None else v.pick_face_hit(x, y)
         if face is not None:  # where on the face: a hole goes there
@@ -241,6 +258,7 @@ class SelectionMixin:
         if not multi:
             v.sel_faces.clear()
             v.sel_edges.clear()
+            v.sel_verts.clear()
             for j, f in enumerate(self.doc.features):
                 if f.kind == "sketch" and (hit is None or j != hit[0]):
                     f.sketch.selection = []
@@ -259,6 +277,7 @@ class SelectionMixin:
     def _clear_model_selection(self):
         self.view.sel_faces.clear()
         self.view.sel_edges.clear()
+        self.view.sel_verts.clear()
         self.view.sel_plane = None
         for f in self.doc.features:
             if f.kind == "sketch":
@@ -271,7 +290,7 @@ class SelectionMixin:
     def _selected_bodies(self) -> list[int] | None:
         """The bodies whose every face is selected, when the selection is exactly those; else None."""
         v, mesh = self.view, self.doc.mesh
-        if mesh is None or not v.sel_faces or v.sel_edges or self.mode != "model":
+        if mesh is None or not v.sel_faces or v.sel_edges or v.sel_verts or self.mode != "model":
             return None
         faces = {f for f in v.sel_faces if 0 <= f < len(mesh.faces)}
         bodies = sorted({mesh.face_body[f] for f in faces})
@@ -393,6 +412,8 @@ class SelectionMixin:
             return name if self.plane_step(v.sel_plane) is not None else f"{name} plane"
         mesh = self.doc.mesh
         parts = []
+        if v.sel_verts and mesh is not None:
+            parts.append("Point" if len(v.sel_verts) == 1 else count(len(v.sel_verts), "point"))
         if v.sel_faces and mesh is not None:
             faces = {f for f in v.sel_faces if 0 <= f < len(mesh.faces)}
             bodies = self._selected_bodies()
@@ -407,7 +428,7 @@ class SelectionMixin:
             owner = self._edge_owner(edges[0]) if len(edges) == 1 else None
             if owner is not None:
                 parts.append(f"{self.doc.features[owner].kind.title()} edge")
-            elif len(edges) == 1 and not parts:
+            elif len(edges) == 1 and not parts:  # (after a point: "Point, 1 edge")
                 parts.append("Edge")
             else:
                 parts.append(count(len(edges), "edge"))
@@ -424,7 +445,8 @@ class SelectionMixin:
     def _measurements(self) -> list[str]:
         """Measurements of the model selection (lengths, Ø, areas, volume, distance, angle), or []."""
         v, mesh = self.view, self.doc.mesh
-        if self.mode != "model" or mesh is None or v.sel_plane is not None or not (v.sel_faces or v.sel_edges):
+        if (self.mode != "model" or mesh is None or v.sel_plane is not None
+                or not (v.sel_faces or v.sel_edges or v.sel_verts)):
             return []
         bodies = self._selected_bodies()
         try:
@@ -433,7 +455,8 @@ class SelectionMixin:
                 return measure.bodies([solids[b] for b in bodies if b < len(solids)], self.unit)
             faces = [mesh._face_shapes[f] for f in sorted(v.sel_faces) if 0 <= f < len(mesh._face_shapes)]
             edges = [mesh._edge_shapes[e] for e in sorted(v.sel_edges) if 0 <= e < len(mesh._edge_shapes)]
-            return measure.selection(faces, edges, None, self.unit)
+            verts = [mesh._vertex_shapes[k] for k in sorted(v.sel_verts) if 0 <= k < len(mesh._vertex_shapes)]
+            return measure.selection(faces, edges, None, self.unit, verts)
         except Exception:  # a measurement never gets in the way of selecting
             return []
 
@@ -555,13 +578,17 @@ class SelectionMixin:
                 self.hover_region = region
                 self._update_regions()
             return
-        edge = self.view.pick_edge(x, y)
-        hit = None if edge is not None else self._pick_region(x, y)
+        vertex, edge = self.view.pick_corner_or_edge(x, y)  # a corner wins over its edges, near it
+        near = vertex is not None or edge is not None
+        hit = None if near else self._pick_region(x, y)
         region = None if hit is None else hit[:2]
-        face = None if edge is not None or hit is not None else self.view.pick_face(x, y)
-        plane = None if edge is not None or hit is not None or face is not None else self.view.pick_plane(x, y)
+        face = None if near or hit is not None else self.view.pick_face(x, y)
+        plane = None if near or hit is not None or face is not None else self.view.pick_plane(x, y)
         if plane != self.view.hover_plane:
             self.view.hover_plane = plane
+            self.view.update()
+        if vertex != self.view.hover_vertex:
+            self.view.hover_vertex = vertex
             self.view.update()
         if (edge, face) != (self.view.hover_edge, self.view.hover_face) or region != self.hover_region:
             self.view.hover_edge, self.view.hover_face = edge, face

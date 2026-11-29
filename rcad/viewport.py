@@ -141,6 +141,8 @@ class Viewport(QOpenGLWidget):
         self.sel_edges: set[int] = set()
         self.hover_face: int | None = None
         self.hover_edge: int | None = None
+        self.sel_verts: set[int] = set()  # model corners (mesh.points)
+        self.hover_vertex: int | None = None
         self.step_faces: set[int] = set()  # what the history step under the mouse in the panel made
         self.step_edges: set[int] = set()
         self.left_orbits = True
@@ -181,7 +183,8 @@ class Viewport(QOpenGLWidget):
         self._datum_half = datum.plane_half(None if mesh is None else mesh.verts)
         self.sel_faces.clear()
         self.sel_edges.clear()
-        self.hover_face = self.hover_edge = None
+        self.sel_verts.clear()
+        self.hover_face = self.hover_edge = self.hover_vertex = None
         self.step_faces, self.step_edges = set(), set()
         if mesh is None or not len(mesh.tris):
             self._tri = np.zeros((0, 3, 3))
@@ -243,6 +246,29 @@ class Viewport(QOpenGLWidget):
         return (None, None) if k is None else (int(self.mesh.tri_face[k]), t)
 
     def pick_edge(self, x, y, px=7.0) -> int | None:
+        hit = self._edge_hit(x, y)
+        return hit[0] if hit is not None and hit[1] <= px else None
+
+    def pick_corner_or_edge(self, x, y, px=7.0) -> tuple[int | None, int | None]:
+        """(corner, edge) under view point (x, y), at most one of them set. A corner wins when the
+        pointer is about as close to it as to the nearest edge, so a short edge (whose corners are
+        both near its middle on screen) can still be picked along its length."""
+        hit = self._edge_hit(x, y)
+        vertex = self.pick_vertex(x, y, px)
+        if vertex is not None:
+            w, h = self.width(), self.height()
+            s = self.camera.project(self.mesh.points[vertex:vertex + 1], w, h)[0]
+            margin = 3.0
+            if hit is not None:  # at most a quarter of the edge's length on screen
+                q = self.camera.project(self.mesh.edges[hit[0]].polyline, w, h)
+                length = float(np.nansum(np.linalg.norm(np.diff(q, axis=0), axis=1)))
+                margin = min(margin, 0.25 * length)
+            if hit is None or float(np.hypot(s[0] - x, s[1] - y)) <= hit[1] + margin:
+                return vertex, None
+        return None, (hit[0] if hit is not None and hit[1] <= px else None)
+
+    def _edge_hit(self, x, y):
+        """(edge, screen distance) of the edge nearest view point (x, y), or None."""
         if not len(self._segs):
             return None
         w, h = self.width(), self.height()
@@ -254,7 +280,33 @@ class Viewport(QOpenGLWidget):
         dist = np.full(len(a), np.inf)
         dist[ok] = point_segment_dist(np.array([x, y]), a[ok], b[ok])
         k = int(np.argmin(dist))
-        return int(self._seg_edge[k]) if dist[k] <= px else None
+        return int(self._seg_edge[k]), float(dist[k])
+
+    def pick_vertex(self, x, y, px=7.0) -> int | None:
+        """The model corner within px of view point (x, y) that the model doesn't hide, or None."""
+        m = self.mesh
+        if m is None or not len(m.points):
+            return None
+        w, h = self.width(), self.height()
+        s = self.camera.project(m.points, w, h)
+        d = np.linalg.norm(s - np.array([x, y]), axis=1)
+        d[np.isnan(d)] = np.inf
+        for k in np.argsort(d)[:4]:
+            if d[k] > px:
+                break
+            if self._visible(m.points[k]):
+                return int(k)
+        return None
+
+    def _visible(self, p) -> bool:
+        """True if nothing of the model lies between the eye and world point p."""
+        eye = np.asarray(self.camera.eye, float)
+        to = np.asarray(p, float) - eye
+        dist = float(np.linalg.norm(to))
+        if dist < 1e-9 or not len(self._tri):
+            return True
+        _, t = ray_triangles(eye, to / dist, self._tri)
+        return t is None or t > dist - max(1e-3 * dist, 1e-4)
 
     def sketch_uv(self, x, y):
         if self.sketch is None:
@@ -430,7 +482,31 @@ class Viewport(QOpenGLWidget):
                 GL.glVertex3f(*p)
             GL.glEnd()
         GL.glLineWidth(1)
+        self._draw_corners()
         GL.glEnable(GL.GL_LIGHTING)
+
+    def _draw_corners(self):
+        """The hovered and selected model corners, as round dots on top."""
+        m, t = self.mesh, self.theme
+        dots = [(k, t.edge_select, 9) for k in sorted(self.sel_verts) if 0 <= k < len(m.points)]
+        if self.hover_vertex is not None and self.hover_vertex not in self.sel_verts and self.hover_vertex < len(m.points):
+            dots.append((self.hover_vertex, t.edge_hover, 8))
+        if not dots:
+            return
+        GL.glDisable(GL.GL_DEPTH_TEST)
+        GL.glEnable(GL.GL_POINT_SMOOTH)
+        GL.glEnable(GL.GL_BLEND)
+        GL.glBlendFuncSeparate(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA, GL.GL_ZERO, GL.GL_ONE)
+        for k, col, size in dots:
+            GL.glPointSize(size)
+            GL.glColor3f(*col)
+            GL.glBegin(GL.GL_POINTS)
+            GL.glVertex3f(*m.points[k])
+            GL.glEnd()
+        GL.glPointSize(1)
+        GL.glDisable(GL.GL_BLEND)
+        GL.glDisable(GL.GL_POINT_SMOOTH)
+        GL.glEnable(GL.GL_DEPTH_TEST)
 
     def _face_outline(self, face_idx):
         """Boundary edges of a face as (vertex_a, vertex_b) pairs of global vertex indices."""

@@ -59,6 +59,7 @@ class Topology:
         self.part = part
         self.faces = part.faces()
         self.edges = part.edges()
+        self.vertices = part.vertices()
         self.scale = max(float(part.bounding_box().diagonal), 1e-6)
         self.tol = max(EXACT_TOL, 1e-5 * self.scale)  # "lands on the face" tolerance
         self._edge_faces = None
@@ -74,6 +75,11 @@ class Topology:
             if fe.wrapped.IsSame(edge.wrapped) and not any(f.wrapped.IsSame(g.wrapped) for g in out):
                 out.append(f)
         return out
+
+
+    def faces_at(self, vertex) -> list:
+        """The faces meeting at a vertex."""
+        return [f for f in self.faces if any(v.wrapped.IsSame(vertex.wrapped) for v in f.vertices())]
 
 
 # -- signatures
@@ -114,6 +120,27 @@ def edge_signature(topo: Topology, edge) -> dict:
     if circle is not None:
         sig["center"], sig["axis"], sig["radius"] = circle[0].tolist(), circle[1].tolist(), circle[2]
     return sig
+
+
+def vertex_signature(topo: Topology, vertex) -> dict:
+    """A corner: where it is and the normals of the faces meeting there (which corner of the solid)."""
+    p = _vec(vertex)
+    return {"kind": "vertex", "at": p.tolist(), "faces": [_normal_at(f, Vector(*p)) for f in topo.faces_at(vertex)]}
+
+
+def resolve_vertex(topo: Topology, sig: dict, what: str = "its point"):
+    """The vertex in `topo` that `sig` refers to (the same kind of corner, nearest); raises RefError."""
+    p0 = np.asarray(sig["at"], float)
+    for v in topo.vertices:
+        if float(np.linalg.norm(_vec(v) - p0)) < EXACT_TOL:
+            return v
+    scored = []
+    for v in sorted(topo.vertices, key=lambda v: float(np.linalg.norm(_vec(v) - p0)))[:PRESELECT * 2]:
+        miss = _normals_mismatch(sig.get("faces") or [], [_normal_at(f, Vector(*_vec(v))) for f in topo.faces_at(v)])
+        if miss > 0.25:
+            continue  # another kind of corner (e.g. the bottom one under a top corner)
+        scored.append((float(np.linalg.norm(_vec(v) - p0)) / topo.scale + miss, v))
+    return _pick(scored, what)
 
 
 def _circle(edge):

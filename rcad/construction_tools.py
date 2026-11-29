@@ -61,6 +61,13 @@ class ConstructionMixin:
                     rounds.append(e)
         return flat, curved, lines, rounds
 
+    def _picked_points(self) -> list:
+        """The selected model corners, as B-rep vertices."""
+        m = self.doc.mesh
+        if m is None:
+            return []
+        return [m._vertex_shapes[k] for k in sorted(self.view.sel_verts) if 0 <= k < len(m._vertex_shapes)]
+
     def _count_name(self, kind: str) -> str:
         return f"{kind.title()} {sum(1 for f in self.doc.features if f.kind == kind) + 1}"
 
@@ -70,9 +77,16 @@ class ConstructionMixin:
         plane the edge lies in). With nothing selected: 10 mm above XY."""
         key = self.view.sel_plane
         flat, curved, lines, rounds = self._picked()
+        points = self._picked_points()
         topo = refs.Topology(self.doc.part) if self.doc.part is not None else None
         sigs, ref = [], -1
-        if self.plane_step(key) is not None:
+        if points:
+            if len(points) != 3 or flat or curved or lines or rounds:
+                QMessageBox.information(self, "Plane", "A plane goes through exactly three points (Ctrl+click "
+                                        "corners to pick them).")
+                return
+            d, sigs = construction.new_plane("points"), [refs.vertex_signature(topo, p) for p in points]
+        elif self.plane_step(key) is not None:
             d, ref = construction.new_plane("offset", "step"), self.plane_step(key)
         elif key is not None:
             d = construction.new_plane("offset", datum.PLANES[key][0])
@@ -109,8 +123,14 @@ class ConstructionMixin:
         """A construction axis from the selection: of a round edge or face, along a straight edge,
         where two flat faces meet, or through the centres of two round edges."""
         flat, curved, lines, rounds = self._picked()
+        points = self._picked_points()
         topo = refs.Topology(self.doc.part) if self.doc.part is not None else None
-        if len(rounds) == 2 and not (flat or curved or lines):
+        if points and len(points) == 2 and not (flat or curved or lines or rounds):
+            d, sigs = construction.new_axis("points"), [refs.vertex_signature(topo, p) for p in points]
+        elif points:
+            QMessageBox.information(self, "Axis", "An axis goes through exactly two points (Ctrl+click corners).")
+            return
+        elif len(rounds) == 2 and not (flat or curved or lines):
             d, sigs = construction.new_axis("centres"), [refs.edge_signature(topo, e) for e in rounds]
         elif len(rounds) == 1 and not (flat or curved or lines):
             d, sigs = construction.new_axis("round"), [refs.edge_signature(topo, rounds[0])]
@@ -134,7 +154,7 @@ class ConstructionMixin:
             items.append(Number("dist", "Offset", d["dist"], lo=-1e5, hi=1e5))
         if d["type"] == "angle":
             items.append(Number("angle", "Angle", d["angle"], quantity="angle", lo=-360, hi=360))
-        if d["base"] in construction.WORLD:
+        if d["type"] in ("offset", "angle") and d["base"] in construction.WORLD:
             items.append(Choice("base", "From", [(k, k) for k in construction.WORLD], d["base"]))
         items.append(Choice("flip", "Facing", FLIP, "yes" if d["flip"] else "no"))
 

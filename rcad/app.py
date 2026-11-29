@@ -759,6 +759,7 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
         self.view.sketch_sel.clear()
         self.view.sel_faces.clear()
         self.view.sel_edges.clear()
+        self.view.sel_verts.clear()
         self.view.sel_plane = None
         self.view.sel_constraint = None
         self.view.conflicts = set()
