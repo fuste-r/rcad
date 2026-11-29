@@ -64,7 +64,7 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 - [ ] Thread tool for round faces and holes, using the ISO coarse pitch by default, with a left-hand option and a lead-in at free ends.
 - [ ] Move/rotate gimbals for bodies (with a Copy option) and for faces. Delete or replace a face, fillet, or chamfer so the neighbouring faces extend until they meet.
 - [ ] More sketch tools: splines (including freehand strokes cleaned up into a few lines, arcs, and curves), ellipses, polygons, sketch fillet and chamfer, sketch move/rotate/scale, and linear and circular sketch patterns.
-- [ ] Per-body colour and transparency, plus isolate.
+- [x] Per-body colour and transparency, plus isolate.
 - [ ] Export 3MF (keeping body names and colours) and export sketches as DXF, with construction geometry on its own layer.
 
 ## P2: Workflow and inspection

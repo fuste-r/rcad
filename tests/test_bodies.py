@@ -182,7 +182,7 @@ def _select_body(w, x):
 def test_a_selected_body_offers_move_and_mirror(qapp, quiet):
     w = _window()
     _select_body(w, 50)
-    assert w.quick.labels() == ["✥ Move", "⇋ Mirror"]
+    assert w.quick.labels() == ["✥ Move", "⇋ Mirror", "⋯"]
     w.view.sel_faces = {next(iter(w.view.sel_faces))}  # one face of it: face tools instead
     w._update_regions()
     assert w.quick.labels() == ["✏️ Sketch", "↕️ Push/Pull", "⋯"]

@@ -32,6 +32,7 @@ from .recovery import Autosaver
 from .selection import SelectionMixin
 from .sessions import SessionsMixin
 from .construction_tools import ConstructionMixin
+from .looks import LooksMixin
 from .shortcuts import ShortcutsMixin
 from .sketch import end_direction, Sketch, SketchPlane, standard_plane
 from .sketch_tools import SketchToolsMixin
@@ -48,7 +49,7 @@ __all__ = ['MainWindow', 'main', 'Document', 'SweepDialog', 'LoftDialog', 'Expre
 
 
 class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin, ModelToolsMixin, SessionsMixin,
-                 ConstructionMixin, ShortcutsMixin, RebuildMixin, QMainWindow):
+                 ConstructionMixin, ShortcutsMixin, LooksMixin, RebuildMixin, QMainWindow):
     def __init__(self):
         super().__init__()
         self.doc = Document()
@@ -530,6 +531,7 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
         self.view.overlay_sketches = self._shown_sketches()
         self._sync_construction()
         self.view.set_mesh(self.doc.mesh)
+        self.refresh_looks()
         self.refresh_constraints()
         self.hover_region = None  # the geometry under the cursor may have changed
         self._update_regions()
@@ -617,6 +619,7 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
         d = self._undo.pop()
         self.doc = Document([Feature.from_dict(f) for f in d["features"]], units=d.get("units", "mm"))
         self.doc.variables = d.get("variables", {})
+        self.doc.looks = [dict(lk) for lk in d.get("looks", [])]
         self.doc.set_rollback(d.get("rollback"))
         self._clear_sketch_history()
         self.sketch_index = -1
@@ -638,6 +641,7 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
         d = self._redo.pop()
         self.doc = Document([Feature.from_dict(f) for f in d["features"]], units=d.get("units", "mm"))
         self.doc.variables = d.get("variables", {})
+        self.doc.looks = [dict(lk) for lk in d.get("looks", [])]
         self.doc.set_rollback(d.get("rollback"))
         self._clear_sketch_history()
         self.sketch_index = -1
@@ -797,6 +801,11 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
     def cancel(self):
         if not self.cheat_sheet.isHidden():  # Esc closes the shortcut list first
             self.cheat_sheet.hide()
+            return
+        v = self.view
+        nothing_picked = not (v.sel_faces or v.sel_edges or v.sel_verts or v.sel_plane)
+        if self.isolated is not None and self.mode == "model" and self._session is None and nothing_picked:
+            self.show_all_bodies()  # with nothing selected, Esc ends isolating
             return
         if self._session is not None:  # Esc: the open tool is cancelled and the feature put back
             self._cancel_session()

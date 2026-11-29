@@ -416,6 +416,8 @@ class Document:
     _outlines: dict = field(default_factory=dict, repr=False)  # step_outline results for the latest mesh
     _dirty_from: int = 0  # index from which to recompute; 0 = full rebuild
     _last_versions: list[int] = field(default_factory=list, repr=False)  # feature version at last rebuild
+    looks: list[dict] = field(default_factory=list)  # body colours: {"sig": body signature, "color", "alpha"}
+    _looks_for: tuple = field(default=(None, None), repr=False)  # (part, {body: look}) last worked out
 
     def uses(self, i: int) -> list[int]:
         """The steps step i is built from (its profile, sweep path, loft sections, the steps a pattern
@@ -601,6 +603,49 @@ class Document:
             return None, None
         after, before = self._shapes[i], self._shapes[i - 1] if i > 0 else None
         return before, (None if after is before else after)
+
+    # -- body colours
+    def body_looks(self) -> dict[int, dict]:
+        """{body index: {"color": [r, g, b] or None, "alpha"}} for the bodies of the current part that
+        have a look. Each look follows its body as the history changes it: by its signature, or else
+        the one body of the same volume (a body that was moved). A look whose body is gone is kept,
+        in case the body comes back (a step switched back on)."""
+        part = self.part
+        if self._looks_for[0] is part and part is not None:
+            return self._looks_for[1]
+        out: dict[int, dict] = {}
+        solids = part.solids() if part is not None else []
+        if solids:
+            scale = max(float(part.bounding_box().diagonal), 1e-6)
+            for look in self.looks:
+                b = self._find_body(solids, look["sig"], scale)
+                if b is None:
+                    continue
+                look["sig"] = refs.body_signature(solids[b])  # follow it
+                out[b] = {"color": look.get("color"), "alpha": float(look.get("alpha", 1.0))}
+        self._looks_for = (part, out)
+        return out
+
+    @staticmethod
+    def _find_body(solids, sig, scale) -> int | None:
+        try:
+            return refs.resolve_body(solids, sig, scale)
+        except refs.RefError:
+            same = [i for i, s in enumerate(solids) if abs(float(s.volume) - sig["volume"]) <= 1e-6 * max(sig["volume"], 1)]
+            return same[0] if len(same) == 1 else None
+
+    def set_look(self, body: int, **change) -> None:
+        """Change body's look (color=[r, g, b] or None for the default, alpha=1 opaque .. 0.1);
+        a look back to the default is dropped."""
+        solids = self.part.solids()
+        current = self.body_looks()
+        scale = max(float(self.part.bounding_box().diagonal), 1e-6)
+        self.looks = [lk for lk in self.looks if self._find_body(solids, lk["sig"], scale) != body]
+        look = dict(current.get(body, {"color": None, "alpha": 1.0}), **change)
+        if look["color"] is not None or look["alpha"] < 1.0:
+            self.looks.append({"sig": refs.body_signature(solids[body]), "color": look["color"],
+                               "alpha": float(look["alpha"])})
+        self._looks_for = (None, None)
 
     def step_inputs(self, i: int) -> dict:
         """What step i was picked on, found on the shape before it: {"lines": polylines (world points
@@ -1003,7 +1048,8 @@ class Document:
     def to_dict(self) -> dict:
         return {"format": "rcad", "version": FORMAT_VERSION, "units": self.units,
                 "features": [f.to_dict() for f in self.features],
-                "variables": self.variables, "rollback": self.rollback}
+                "variables": self.variables, "rollback": self.rollback,
+                **({"looks": [dict(lk) for lk in self.looks]} if self.looks else {})}
 
     def save(self, path: str, backup: bool = True) -> None:
         """Write the project so a crash or a full disk can never leave a half-written file: the
@@ -1024,6 +1070,7 @@ class Document:
         if doc.units not in UNITS:
             raise ValueError(f"unknown units {doc.units!r}")
         doc.variables = d.get("variables", {})
+        doc.looks = [dict(lk) for lk in d.get("looks", []) if isinstance(lk, dict) and "sig" in lk]
         rollback = d.get("rollback")
         doc.set_rollback(rollback if isinstance(rollback, int) else None)
         if not isinstance(doc.variables, dict):

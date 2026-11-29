@@ -146,6 +146,9 @@ class Viewport(QOpenGLWidget):
         self.step_faces: set[int] = set()  # what the history step under the mouse in the panel made
         self.step_edges: set[int] = set()
         self.step_uses: dict = {}  # what that step is built from: {"lines", "points", "sketches"} (drawn green)
+        self.body_looks: dict[int, dict] = {}  # body -> {"color": rgb or None, "alpha"} (see Document.body_looks)
+        self.hidden_bodies: set[int] = set()  # bodies not shown or picked (the others are isolated)
+        self._looks = None  # (key, colours, opaque vertex ids, see-through vertex ids) for drawing
         self.left_orbits = True
         self._box_origin = None  # screen point a selection box is drawn from, while one may start
         self._double = False  # the current press is the second press of a double-click
@@ -158,6 +161,8 @@ class Viewport(QOpenGLWidget):
         self._norms = np.zeros((0, 3), np.float32)
         self._segs = np.zeros((0, 2, 3))
         self._seg_edge = np.zeros(0, int)
+        self._tri_body = np.zeros(0, int)  # body of each triangle
+        self._pick_tris = self._pick_segs = self._point_body = None  # what can be picked, when bodies are hidden
         self._extrude_state = None  # {"face", "center", "normal", "start_screen", "outline" | "segments", "region"?}
         # region_drag(x, y, on_arrow) -> {"center", "normal", "segments", ...} for sketch regions a left
         # drag from (x, y) would extrude, or None; set by the app
@@ -207,7 +212,63 @@ class Viewport(QOpenGLWidget):
                 owner += [i] * (len(e.polyline) - 1)
             self._segs = np.concatenate(segs) if segs else np.zeros((0, 2, 3))
             self._seg_edge = np.array(owner, int)
+        self._set_bodies()
         self.update()
+
+    # -- body looks and isolation
+    def set_looks(self, looks: dict, hidden: set):
+        """Body colours and see-through (Document.body_looks), and the bodies to hide (isolate)."""
+        self.body_looks, self.hidden_bodies = dict(looks), set(hidden)
+        self._set_bodies()
+        self.update()
+
+    def _set_bodies(self):
+        """Work out which triangles, edge pieces and corners can be picked (not hidden ones)."""
+        m = self.mesh
+        self._looks = None
+        if m is None or not len(m.tris):
+            self._tri_body = np.zeros(0, int)
+            self._pick_tris = self._pick_segs = None
+            self._point_body = None
+            return
+        self._tri_body = np.asarray(m.face_body, int)[m.tri_face] if len(m.face_body) else np.zeros(len(m.tris), int)
+        hidden = np.array(sorted(self.hidden_bodies), int)
+        if not len(hidden):
+            self._pick_tris = self._pick_segs = None
+            self._point_body = None
+            return
+        self._pick_tris = np.where(~np.isin(self._tri_body, hidden))[0]
+        edge_body = np.asarray(m.edge_body, int) if len(m.edge_body) else np.zeros(len(m.edges), int)
+        self._pick_segs = np.where(~np.isin(edge_body[self._seg_edge], hidden))[0] if len(self._seg_edge) else None
+        vert_body = np.zeros(len(m.verts), int)
+        vert_body[m.tris.reshape(-1)] = np.repeat(self._tri_body, 3)
+        self._point_body = np.array([vert_body[int(np.argmin(np.linalg.norm(m.verts - p, axis=1)))]
+                                     for p in m.points], int) if len(m.points) else np.zeros(0, int)
+
+    def body_hidden(self, body) -> bool:
+        return body in self.hidden_bodies
+
+    def _look_arrays(self):
+        """(per-vertex RGBA, opaque vertex ids, see-through vertex ids), remade when the looks or the
+        theme change."""
+        key = (self.theme.model, id(self.mesh))
+        if self._looks is not None and self._looks[0] == key:
+            return self._looks[1:]
+        n = len(self._tri_body)
+        rgba = np.empty((n, 4), np.float32)
+        rgba[:, :3], rgba[:, 3] = self.theme.model, 1.0
+        for b, look in self.body_looks.items():
+            on = self._tri_body == b
+            if look.get("color") is not None:
+                rgba[on, :3] = look["color"]
+            rgba[on, 3] = look.get("alpha", 1.0)
+        shown = ~np.isin(self._tri_body, np.array(sorted(self.hidden_bodies), int))
+        clear = shown & (rgba[:, 3] < 1.0)
+        ids = lambda tris: (tris[:, None] * 3 + np.arange(3)).reshape(-1).astype(np.uint32)
+        colours = np.ascontiguousarray(np.repeat(rgba, 3, axis=0))
+        opaque, see = ids(np.where(shown & ~clear)[0]), ids(np.where(clear)[0])
+        self._looks = (key, colours, opaque, see)
+        return colours, opaque, see
 
     def frame_all(self):
         if self.mesh is not None and len(self.mesh.verts):
@@ -245,8 +306,17 @@ class Viewport(QOpenGLWidget):
         if self.mesh is None or not len(self._tri):
             return None, None
         o, d = self.camera.ray(x, y, self.width(), self.height())
-        k, t = ray_triangles(o, d, self._tri)
+        k, t = self._ray(o, d)
         return (None, None) if k is None else (int(self.mesh.tri_face[k]), t)
+
+    def _ray(self, o, d):
+        """(triangle, distance) of the nearest shown triangle the ray hits, or (None, None)."""
+        if self._pick_tris is None:
+            return ray_triangles(o, d, self._tri)
+        if not len(self._pick_tris):
+            return None, None
+        k, t = ray_triangles(o, d, self._tri[self._pick_tris])
+        return (None, None) if k is None else (int(self._pick_tris[k]), t)
 
     def pick_edge(self, x, y, px=7.0) -> int | None:
         hit = self._edge_hit(x, y)
@@ -275,15 +345,18 @@ class Viewport(QOpenGLWidget):
         if not len(self._segs):
             return None
         w, h = self.width(), self.height()
-        a = self.camera.project(self._segs[:, 0], w, h)
-        b = self.camera.project(self._segs[:, 1], w, h)
+        keep = self._pick_segs if self._pick_segs is not None else np.arange(len(self._segs))
+        if not len(keep):
+            return None
+        a = self.camera.project(self._segs[keep, 0], w, h)
+        b = self.camera.project(self._segs[keep, 1], w, h)
         ok = ~(np.isnan(a).any(1) | np.isnan(b).any(1))
         if not ok.any():
             return None
         dist = np.full(len(a), np.inf)
         dist[ok] = point_segment_dist(np.array([x, y]), a[ok], b[ok])
         k = int(np.argmin(dist))
-        return int(self._seg_edge[k]), float(dist[k])
+        return int(self._seg_edge[keep[k]]), float(dist[k])
 
     def pick_vertex(self, x, y, px=7.0) -> int | None:
         """The model corner within px of view point (x, y) that the model doesn't hide, or None."""
@@ -294,6 +367,8 @@ class Viewport(QOpenGLWidget):
         s = self.camera.project(m.points, w, h)
         d = np.linalg.norm(s - np.array([x, y]), axis=1)
         d[np.isnan(d)] = np.inf
+        if self._point_body is not None:
+            d[np.isin(self._point_body, np.array(sorted(self.hidden_bodies), int))] = np.inf
         for k in np.argsort(d)[:4]:
             if d[k] > px:
                 break
@@ -308,7 +383,7 @@ class Viewport(QOpenGLWidget):
         dist = float(np.linalg.norm(to))
         if dist < 1e-9 or not len(self._tri):
             return True
-        _, t = ray_triangles(eye, to / dist, self._tri)
+        _, t = self._ray(eye, to / dist)
         return t is None or t > dist - max(1e-3 * dist, 1e-4)
 
     def sketch_uv(self, x, y):
@@ -463,12 +538,19 @@ class Viewport(QOpenGLWidget):
         GL.glEnableClientState(GL.GL_NORMAL_ARRAY)
         GL.glVertexPointer(3, GL.GL_FLOAT, 0, self._verts)
         GL.glNormalPointer(GL.GL_FLOAT, 0, self._norms)
-        GL.glColor3f(*self.theme.model)
-        GL.glDrawArrays(GL.GL_TRIANGLES, 0, len(self._verts))
+        colours, opaque, see = self._look_arrays()
+        GL.glEnableClientState(GL.GL_COLOR_ARRAY)
+        GL.glColorPointer(4, GL.GL_FLOAT, 0, colours)
+        if len(opaque):
+            GL.glDrawElements(GL.GL_TRIANGLES, len(opaque), GL.GL_UNSIGNED_INT, opaque)
+        GL.glDisableClientState(GL.GL_COLOR_ARRAY)
+        hidden = np.isin(self.mesh.face_body, sorted(self.hidden_bodies)) if self.hidden_bodies else None
         for faces, col in ((self.step_faces | ({self.hover_face} - {None}), self.theme.face_hover),
                            (self.sel_faces, self.theme.face_select)):
             GL.glColor3f(*col)
             for f in faces:
+                if hidden is not None and f < len(hidden) and hidden[f]:
+                    continue
                 a, b = self._tri_range(f)
                 GL.glDrawArrays(GL.GL_TRIANGLES, a * 3, (b - a) * 3)
         GL.glDisableClientState(GL.GL_NORMAL_ARRAY)
@@ -477,7 +559,11 @@ class Viewport(QOpenGLWidget):
 
         GL.glDisable(GL.GL_LIGHTING)
         t = self.theme
+        hidden_edges = ({i for i, b in enumerate(self.mesh.edge_body) if b in self.hidden_bodies}
+                        if self.hidden_bodies else set())
         for i, e in enumerate(self.mesh.edges):
+            if i in hidden_edges:
+                continue
             sel, hov = i in self.sel_edges, i == self.hover_edge or i in self.step_edges
             GL.glLineWidth(3 if sel or hov else 1.5)
             GL.glColor3f(*(t.edge_select if sel else t.edge_hover if hov else t.edge))
@@ -486,6 +572,23 @@ class Viewport(QOpenGLWidget):
                 GL.glVertex3f(*p)
             GL.glEnd()
         GL.glLineWidth(1)
+        GL.glEnable(GL.GL_LIGHTING)
+        if len(see):  # see-through bodies last, over everything else, without hiding what's behind
+            GL.glEnable(GL.GL_BLEND)
+            GL.glBlendFuncSeparate(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA, GL.GL_ZERO, GL.GL_ONE)
+            GL.glDepthMask(GL.GL_FALSE)
+            GL.glEnableClientState(GL.GL_VERTEX_ARRAY)
+            GL.glEnableClientState(GL.GL_NORMAL_ARRAY)
+            GL.glEnableClientState(GL.GL_COLOR_ARRAY)
+            GL.glVertexPointer(3, GL.GL_FLOAT, 0, self._verts)
+            GL.glNormalPointer(GL.GL_FLOAT, 0, self._norms)
+            GL.glColorPointer(4, GL.GL_FLOAT, 0, colours)
+            GL.glDrawElements(GL.GL_TRIANGLES, len(see), GL.GL_UNSIGNED_INT, see)
+            for c in (GL.GL_COLOR_ARRAY, GL.GL_NORMAL_ARRAY, GL.GL_VERTEX_ARRAY):
+                GL.glDisableClientState(c)
+            GL.glDepthMask(GL.GL_TRUE)
+            GL.glDisable(GL.GL_BLEND)
+        GL.glDisable(GL.GL_LIGHTING)
         self._draw_corners()
         GL.glEnable(GL.GL_LIGHTING)
 
@@ -681,7 +784,7 @@ class Viewport(QOpenGLWidget):
         GL.glBlendFuncSeparate(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA, GL.GL_ZERO, GL.GL_ONE)
         GL.glDepthMask(GL.GL_FALSE)
         GL.glEnable(GL.GL_POLYGON_OFFSET_FILL)
-        GL.glPolygonOffset(1.0, 1.0)  # a model face lying on a plane stays on top of it
+        GL.glPolygonOffset(2.0, 4.0)  # a model face lying on a plane stays on top of it (the model's is 1, 1)
         for name in keys:
             alpha = 0.2 if name == self.sel_plane else 0.14 if name == self.hover_plane else 0.07
             GL.glColor4f(*t.datum_fill, alpha)
