@@ -220,7 +220,7 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
                                     ("📋", self.file_save_as, QKeySequence.SaveAs, "Save as"),
                                     ("📥", self.file_import, QKeySequence("Ctrl+I"),
                                      "Import the solid bodies of a STEP file (Ctrl+I)"),
-                                    ("📤", self.file_export, None, "Export the model as STEP or STL")]:
+                                    ("📤", self.file_export, None, "Export the model as STEP, STL or 3MF (bodies kept apart, in their colours)")]:
             a = self._act(text, slot, tip, shortcut=sc)
             file_tb.addAction(a)
             self.addAction(a)

@@ -121,7 +121,7 @@ class FilesMixin:
             self.file_save()
 
     def file_export(self):
-        path, _ = QFileDialog.getSaveFileName(self, "Export", "model.step", "STEP (*.step *.stp);;STL (*.stl)")
+        path, _ = QFileDialog.getSaveFileName(self, "Export", "model.step", "STEP (*.step *.stp);;STL (*.stl);;3MF, bodies in their colours (*.3mf)")
         if path:
             try:
                 self.doc.export(path)

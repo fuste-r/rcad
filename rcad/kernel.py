@@ -1087,5 +1087,30 @@ class Document:
             raise ValueError("Nothing to export")
         if path.lower().endswith((".step", ".stp")):
             export_step(self.part, path)
+        elif path.lower().endswith(".3mf"):
+            self._export_3mf(path)
         else:
             export_stl(self.part, path)
+
+    def _export_3mf(self, path: str) -> None:
+        """Each body as its own object, named "Body N" (as the selection names it) with its colour,
+        in millimetres: slicers keep the parts apart and can print them in their colours."""
+        import copy
+        import warnings
+        from build123d import Color, Mesher
+        looks = self.body_looks()
+        bodies = []
+        for i, solid in enumerate(self.part.solids()):
+            body = copy.copy(solid)
+            body.label = f"Body {i + 1}"
+            look = looks.get(i)
+            if look is not None and look.get("color") is not None:
+                body.color = Color(*look["color"], look.get("alpha", 1.0))
+            bodies.append(body)
+        mesher = Mesher()
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")  # its notes about the mesh; a bad mesh still raises
+            mesher.add_shape(bodies, linear_deflection=0.001, angular_deflection=0.1)
+        tmp = path + ".tmp.3mf"
+        mesher.write(tmp)
+        os.replace(tmp, path)  # never a half-written file
