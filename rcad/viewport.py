@@ -175,6 +175,8 @@ class Viewport(QOpenGLWidget):
         self.value_box.scrub_finished.connect(self._on_box_scrub_finished)
         self.fields = None  # FieldSet for sketch drawing tools, set by the app
         self.paint_hooks = []  # callables run after each paint to keep overlays beside the model
+        self.shortcut_handler = None  # handler(key event) -> True if it was a shortcut (set by the app)
+        self.cheat_sheet = None  # the shortcut list overlay (set by the app), closed by a click
         self._value_post = None  # {"kind", "base", "dir", "value"} after a committed drag
 
     # -- data
@@ -1038,6 +1040,8 @@ class Viewport(QOpenGLWidget):
     def mousePressEvent(self, e):
         p = e.position()
         self.setFocus()
+        if self.cheat_sheet is not None:
+            self.cheat_sheet.hide()
         if self.fields is not None and self.fields.post:
             self.fields.stop()  # a click elsewhere puts away the boxes of the shape just drawn
         if self._typed_live() is not None:
@@ -1323,11 +1327,12 @@ class Viewport(QOpenGLWidget):
             if e.key() in (Qt.Key_Return, Qt.Key_Enter):
                 f.accept()
                 return
-            if text and text.isprintable() and not text.isspace():
+            if text and text.isprintable() and not text.isspace() and self._starts_value(text):
                 f.type_char(text)
                 return
         if (self._value_info() is not None and text and text.isprintable() and not text.isspace()
-                and not e.modifiers() & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)):
+                and not e.modifiers() & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)
+                and self._starts_value(text)):
             if self._extrude_state is not None:
                 self._extrude_state["typed"] = True
             elif self._fillet_state is not None:
@@ -1345,7 +1350,16 @@ class Viewport(QOpenGLWidget):
                 Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier):
             self.construction_key.emit()
             return
+        if self.shortcut_handler is not None and self.shortcut_handler(e):
+            return
         super().keyPressEvent(e)
+
+    def _starts_value(self, text: str) -> bool:
+        """True if a typed character can begin a value: a digit, sign, point or bracket, or the first
+        letter of a variable. Other letters are left to the shortcuts."""
+        if not text.isalpha():
+            return True
+        return any(name.startswith(text) for name in self.variables_source())
 
     def _on_box_edited(self, mm: float):
         kind = self._typed_live()

@@ -1,0 +1,170 @@
+"""Single-key shortcuts for the model and the sketch. One table drives both the keys and the
+cheat sheet (? or F1), so the sheet always lists what the keys do.
+
+A key only reaches here from the model view, never while a field or a value box is being typed in.
+Keys with Ctrl, Alt or Meta are left to the menus (Ctrl+Z, Ctrl+S…)."""
+from __future__ import annotations
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QLabel
+
+# (mode: "model" | "sketch" | "both", key as shown, what it does, action name on the window or None
+# when the key is handled elsewhere and only listed here)
+SHORTCUTS = [
+    ("model", "S", "Sketch on the selected face or plane (else on XY)", "shortcut_sketch"),
+    ("model", "E", "Extrude the selected (or last) sketch", "extrude"),
+    ("model", "R", "Revolve the selected (or last) sketch", "revolve"),
+    ("model", "U", "Push/pull the selected face", "pushpull"),
+    ("model", "H", "Hole where you clicked on the selected face", "hole"),
+    ("model", "F", "Fillet the selected edges", "fillet"),
+    ("model", "C", "Chamfer the selected edges", "chamfer"),
+    ("model", "M", "Move the selected bodies", "move_bodies"),
+    ("model", "Shift+M", "Mirror: the selected bodies, or the step that made the selected face", "shortcut_mirror"),
+    ("model", "Shift+P", "Pattern the step that made the selected face", "pattern"),
+    ("model", "W", "Construction plane from the selection", "construct_plane"),
+    ("model", "Shift+W", "Construction axis from the selection", "construct_axis"),
+    ("model", "P", "Show or hide the reference planes", None),
+    ("model", "Delete", "Delete the highlighted step", "delete_feature"),
+    ("sketch", "S", "Select", "tool:select"),
+    ("sketch", "L", "Line", "tool:line"),
+    ("sketch", "R", "Rectangle", "tool:rect"),
+    ("sketch", "C", "Circle", "tool:circle"),
+    ("sketch", "A", "Arc", "tool:arc"),
+    ("sketch", "Shift+A", "Tangent arc", "tool:tarc"),
+    ("sketch", "T", "Trim", "tool:trim"),
+    ("sketch", "O", "Offset the selected curves", "offset_selection"),
+    ("sketch", "D", "Dimension the selection (length, distance, Ø or radius)", "shortcut_dimension"),
+    ("sketch", "H", "Make the selected line(s) or points horizontal", "constraint:horizontal"),
+    ("sketch", "V", "Make the selected line(s) or points vertical", "constraint:vertical"),
+    ("sketch", "Q", "Construction geometry on or off", None),
+    ("sketch", "E", "Finish the sketch and extrude it", "extrude_from_sketch"),
+    ("sketch", "Delete", "Delete the selected sketch items", None),
+    ("both", "Home", "Fit the model in view", "fit"),
+    ("both", "Esc", "Step back: the half-drawn item, the tool, then out of the sketch", None),
+    ("both", "? or F1", "This list", None),
+]
+
+DIMENSIONS = ("distance", "diameter", "radius")
+
+
+def key_name(event) -> str | None:
+    """The key as SHORTCUTS writes it ("L", "Shift+A", "Delete", "Home", "?"), or None for a key
+    that is no shortcut (with Ctrl, Alt or Meta held, say)."""
+    mods = event.modifiers()
+    if mods & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier):
+        return None
+    k = event.key()
+    if event.text() == "?" or k == Qt.Key_F1:
+        return "?"
+    named = {Qt.Key_Home: "Home", Qt.Key_Delete: "Delete"}
+    if k in named:
+        return named[k]
+    if Qt.Key_A <= k <= Qt.Key_Z:
+        letter = chr(ord("A") + k - Qt.Key_A)
+        return f"Shift+{letter}" if mods & Qt.ShiftModifier else letter
+    return None
+
+
+def lookup(mode: str, key: str) -> str | None:
+    """The action for a key in a mode ("model" or "sketch"), or None."""
+    for m, k, _, action in SHORTCUTS:
+        if k == key and m in (mode, "both") and action is not None:
+            return action
+    return None
+
+
+def sheet_html(mode: str) -> str:
+    rows = [(k, what) for m, k, what, _ in SHORTCUTS if m in (mode, "both")]
+    title = "Sketch shortcuts" if mode == "sketch" else "Model shortcuts"
+    body = "".join(f"<tr><td style='padding:2px 14px 2px 0'><b>{k}</b></td><td>{what}</td></tr>" for k, what in rows)
+    return (f"<div style='font-size:13px'><b>{title}</b><br><table>{body}</table>"
+            f"<div style='color:#aab'>Any key or click closes this.</div></div>")
+
+
+class CheatSheet(QLabel):
+    """The shortcuts of the current mode, over the view; any key or click closes it."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setObjectName("cheatSheet")
+        self.setStyleSheet("#cheatSheet { color: #ffffff; background: rgba(32,34,40,235); "
+                           "border-radius: 10px; padding: 12px 16px; }")
+        self.setTextFormat(Qt.RichText)
+        self.hide()
+
+    def show_for(self, mode: str):
+        self.setText(sheet_html(mode))
+        self.adjustSize()
+        p = self.parentWidget()
+        self.move(max((p.width() - self.width()) // 2, 8), max((p.height() - self.height()) // 2, 8))
+        self.show()
+        self.raise_()
+
+    def mousePressEvent(self, e):
+        self.hide()
+
+
+class ShortcutsMixin:
+    """Mixed into MainWindow: runs the SHORTCUTS keys the model view passes on."""
+
+    def _init_shortcuts(self):
+        self.cheat_sheet = CheatSheet(self.view)
+        self.view.cheat_sheet = self.cheat_sheet
+        self.view.shortcut_handler = self.on_shortcut_key
+
+    def on_shortcut_key(self, event) -> bool:
+        """Run the shortcut for this key press; True if it was one (or it closed the cheat sheet)."""
+        if not self.cheat_sheet.isHidden():
+            self.cheat_sheet.hide()
+            return True
+        key = key_name(event)
+        if key is None:
+            return False
+        if key == "?":
+            self.cheat_sheet.show_for(self.mode)
+            return True
+        action = lookup(self.mode, key)
+        if action is None:
+            return False
+        if action.startswith("tool:"):
+            self.set_tool(action[5:])
+        elif action.startswith("constraint:"):
+            if self.view.sketch_sel:
+                self.add_constraint(action.split(":")[1])
+            else:
+                self.statusBar().showMessage("Select the sketch items to constrain first.", 5000)
+        elif action == "fit":
+            self.view.frame_all()
+        else:
+            getattr(self, action)()
+        return True
+
+    def shortcut_sketch(self):
+        """S: a sketch on the selected flat face, plane or construction plane; on XY with none."""
+        v = self.view
+        if self.plane_step(v.sel_plane) is not None:
+            self.sketch_on_step(self.plane_step(v.sel_plane))
+        elif v.sel_plane is not None:
+            self._sketch_on_plane(v.sel_plane)
+        elif v.sel_faces:
+            self._sketch_on_selected_face()
+        else:
+            self._sketch_on_plane("Top")
+
+    def shortcut_mirror(self):
+        """Shift+M: mirror the selected bodies; else the step that made the selected face."""
+        if self._selected_bodies():
+            self.mirror_bodies()
+        else:
+            self.mirror_step()
+
+    def shortcut_dimension(self):
+        """D: the dimension that fits the sketch selection (a line's length, two points' distance,
+        a circle's Ø, an arc's radius)."""
+        sel = sorted(self.view.sketch_sel)
+        kinds = self._sketch_quick_kinds(*([i for k, i in sel if k == c] for c in "plca"))
+        kind = next((k for k in kinds if k in DIMENSIONS), None)
+        if kind is None:
+            self.statusBar().showMessage("Select a line, two points, a circle or an arc to dimension.", 5000)
+            return
+        self.add_constraint(kind)

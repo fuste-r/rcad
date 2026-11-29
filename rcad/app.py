@@ -32,6 +32,7 @@ from .recovery import Autosaver
 from .selection import SelectionMixin
 from .sessions import SessionsMixin
 from .construction_tools import ConstructionMixin
+from .shortcuts import ShortcutsMixin
 from .sketch import end_direction, Sketch, SketchPlane, standard_plane
 from .sketch_tools import SketchToolsMixin
 from .theme import apply_choice, CHOICES
@@ -47,7 +48,7 @@ __all__ = ['MainWindow', 'main', 'Document', 'SweepDialog', 'LoftDialog', 'Expre
 
 
 class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin, ModelToolsMixin, SessionsMixin,
-                 ConstructionMixin, RebuildMixin, QMainWindow):
+                 ConstructionMixin, ShortcutsMixin, RebuildMixin, QMainWindow):
     def __init__(self):
         super().__init__()
         self.doc = Document()
@@ -171,6 +172,7 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
         self.addDockWidget(Qt.RightDockWidgetArea, self.constraint_dock)
 
         self._build_actions()
+        self._init_shortcuts()
         self._undo: list[dict] = []
         self._redo: list[dict] = []
         self._restoring = False
@@ -296,7 +298,9 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
                 "construction plane"),
         ])
         line.add_separator("model")
-        line.add_action("model", act("⛶ Fit", self.view.frame_all, "Fit the model in view"))
+        line.add_action("model", act("⛶ Fit", self.view.frame_all, "Fit the model in view (Home)"))
+        line.add_action("model", act("⌨ Keys", lambda: self.cheat_sheet.show_for(self.mode),
+                                     "The keyboard shortcuts (? or F1)"))
 
         # sketch page
         line.add_page("sketch")
@@ -353,6 +357,8 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
         line.add_action("sketch", act("⇈ Extrude", self.extrude_from_sketch,
                                       "Extrude the highlighted regions (Select tool: click a region to highlight it)"))
         line.add_action("sketch", act("✓ Exit sketch", self.finish_sketch, "Finish the sketch"))
+        line.add_action("sketch", act("⌨ Keys", lambda: self.cheat_sheet.show_for(self.mode),
+                                      "The keyboard shortcuts (? or F1)"))
 
         # a tool's settings bar takes the line's place while it is open
         self.tool_bar.active_changed.connect(line.set_suppressed)
@@ -746,6 +752,9 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
         self.statusBar().showMessage("Carrying on from the end of the chain.", 3000)
 
     def cancel(self):
+        if not self.cheat_sheet.isHidden():  # Esc closes the shortcut list first
+            self.cheat_sheet.hide()
+            return
         if self._session is not None:  # Esc: the open tool is cancelled and the feature put back
             self._cancel_session()
             return

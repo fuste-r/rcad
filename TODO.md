@@ -44,7 +44,8 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 - [ ] Variable tags on the model: show where each variable acts, and let a tag be clicked to type a value or dragged to change it with the model following live.
 - [ ] History panel: hovering a step outlines the faces and edges it uses, steps can be grouped and folded, an eye suppresses a step, and a failed step turns red and says why.
 - [x] Run rebuilds off the UI thread, with a "Working…" indicator and a Stop button that cancels the rebuild and reverts the change that started it.
-- [ ] A complete keyboard shortcut set (S sketch, L line, R rectangle, C circle, E extrude, F fillet, T trim, M move, and others) and a short built-in tutorial that walks through a first part.
+- [x] A keyboard shortcut set for the model and the sketch, with a cheat sheet (? or F1).
+- [ ] A short built-in tutorial that walks through a first part.
 
 ## P1: Modeling
 

@@ -373,7 +373,7 @@ def test_circle_diameter(qapp, monkeypatch):
 def test_drawing_fields_invalid_and_escape(qapp, monkeypatch):
     w = _sketch(monkeypatch, "rect")
     _click_at(w, (0, 0, 0))
-    _key(w.view, "x")
+    _key(w.view, "(")  # (a letter that starts no value or variable would be a shortcut instead)
     w.fields.accept()  # an unparseable size blocks placing the shape
     assert w.pending is not None and not w.sketch.lines
     w.fields.boxes["W"].keyPressEvent(QKeyEvent(QKeyEvent.KeyPress, Qt.Key_Escape, Qt.NoModifier))
