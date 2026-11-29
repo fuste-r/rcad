@@ -67,7 +67,8 @@ def test_edges_offer_fillet_chamfer_and_delete_for_a_fillets_edge(qapp, monkeypa
     edge = min(range(len(mesh.edges)), key=lambda i: np.linalg.norm(mesh.edges[i].mid - (20, 0, 10)))
     w.view.sel_edges = {edge}
     w._update_regions()
-    assert w.quick.labels() == ["◐ Fillet", "◺ Chamfer"]  # a plain edge: nothing to delete
+    assert w.quick.labels() == ["◐ Fillet", "◺ Chamfer", "⋯"]  # a plain edge: nothing to delete
+    assert [a.text() for a in w.quick.more_menu.actions()] == ["▱ Plane", "⟋ Axis"]
     _click_button(w, "◐ Fillet")
     w.tool_bar.fields["value"].setText("2")
     w.tool_bar.finish()
@@ -76,7 +77,7 @@ def test_edges_offer_fillet_chamfer_and_delete_for_a_fillets_edge(qapp, monkeypa
                   key=lambda i: np.linalg.norm(w.doc.mesh.edges[i].mid - np.asarray(fillet.result_edges[0])))
     w.view.sel_edges = {rounded}
     w._update_regions()
-    assert w.quick.labels() == ["◐ Fillet", "◺ Chamfer", "🗑"]
+    assert w.quick.labels() == ["◐ Fillet", "◺ Chamfer", "🗑", "⋯"]
     _click_button(w, "🗑")
     assert all(f.kind != "fillet" for f in w.doc.features)
     w.undo()

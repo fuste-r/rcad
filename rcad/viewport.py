@@ -131,6 +131,10 @@ class Viewport(QOpenGLWidget):
         self.sel_plane: str | None = None
         self._datum_half = datum.MIN_HALF
         self._plane_labels: dict[str, QLabel] = {}
+        # construction plane steps ("#<step>" -> {"origin", "normal", "xdir", "label"}) and axis steps
+        # ({"point", "dir", "label"}), set by the app; shown in the model view (not while sketching)
+        self.construction_planes: dict[str, dict] = {}
+        self.construction_axes: list[dict] = []
         self.trim_preview: list[np.ndarray] = []  # world polylines of the pieces trim would remove
         self.snap_mark = None  # {"kind", "at": world point, "guides": [(world a, world b)]} while drawing
         self.sel_faces: set[int] = set()
@@ -500,44 +504,81 @@ class Viewport(QOpenGLWidget):
     def planes_shown(self) -> bool:
         return self.show_planes and self.sketch is None
 
+    def plane_keys(self) -> list[str]:
+        """The planes on show: the reference planes (unless hidden) and the construction planes."""
+        if self.sketch is not None:
+            return []
+        return (list(datum.PLANES) if self.show_planes else []) + list(self.construction_planes)
+
+    def plane_frame(self, key: str) -> tuple:
+        """(centre, normal, right, up, half side) of a reference or construction plane."""
+        if key in datum.PLANES:
+            n, u, v = datum.axes(key)
+            return np.zeros(3), n, u, v, self._datum_half
+        c = self.construction_planes[key]
+        n, u = np.asarray(c["normal"], float), np.asarray(c["xdir"], float)
+        return np.asarray(c["origin"], float), n, u, np.cross(n, u), self._datum_half * 0.6
+
+    def _corners(self, key: str) -> np.ndarray:
+        o, _, u, v, half = self.plane_frame(key)
+        return o + np.array([(-u - v), (u - v), (u + v), (-u + v)]) * half
+
+    def plane_name(self, key: str) -> str:
+        return key if key in datum.PLANES else self.construction_planes[key]["label"]
+
     def pick_plane(self, x, y) -> str | None:
-        """The reference plane under view point (x, y), or None (also while they are hidden)."""
-        if not self.planes_shown():
-            return None
+        """The plane under view point (x, y) (a reference plane's name or a construction plane's
+        "#<step>"), or None (also while they are hidden)."""
         o, d = self.camera.ray(x, y, self.width(), self.height())
-        hit = datum.pick(o, d, self._datum_half)
-        return None if hit is None else hit[0]
+        o, d = np.asarray(o, float), np.asarray(d, float)
+        best = None
+        for key in self.plane_keys():
+            c, n, u, v, half = self.plane_frame(key)
+            den = float(n @ d)
+            if abs(den) < 1e-9:
+                continue  # the ray runs along the plane
+            t = float(n @ (c - o)) / den
+            if t <= 0:
+                continue
+            p = o + t * d - c
+            if abs(float(p @ u)) <= half and abs(float(p @ v)) <= half and (best is None or t < best[1]):
+                best = (key, t)
+        return None if best is None else best[0]
 
     def toggle_planes(self):
         self.show_planes = not self.show_planes
         if not self.show_planes:
-            self.hover_plane = self.sel_plane = None
+            for attr in ("hover_plane", "sel_plane"):
+                if getattr(self, attr) in datum.PLANES:
+                    setattr(self, attr, None)
         self.planes_toggled.emit(self.show_planes)
         self.update()
 
     def _draw_planes(self):
         """Translucent squares with thin outlines. The model hides what is behind it; the planes
         do not hide each other."""
-        if not self.planes_shown():
+        self._draw_axes()
+        keys = self.plane_keys()
+        if not keys:
             return
-        t, half = self.theme, self._datum_half
+        t = self.theme
         GL.glDisable(GL.GL_LIGHTING)
         GL.glEnable(GL.GL_BLEND)
         GL.glBlendFuncSeparate(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA, GL.GL_ZERO, GL.GL_ONE)
         GL.glDepthMask(GL.GL_FALSE)
         GL.glEnable(GL.GL_POLYGON_OFFSET_FILL)
         GL.glPolygonOffset(1.0, 1.0)  # a model face lying on a plane stays on top of it
-        for name in datum.PLANES:
+        for name in keys:
             alpha = 0.2 if name == self.sel_plane else 0.14 if name == self.hover_plane else 0.07
             GL.glColor4f(*t.datum_fill, alpha)
             GL.glBegin(GL.GL_QUADS)
-            for p in datum.corners(name, half):
+            for p in self._corners(name):
                 GL.glVertex3f(*p)
             GL.glEnd()
         GL.glDisable(GL.GL_POLYGON_OFFSET_FILL)
         GL.glDepthMask(GL.GL_TRUE)
         GL.glDisable(GL.GL_BLEND)
-        for name in datum.PLANES:
+        for name in keys:
             if name == self.sel_plane:
                 GL.glColor3f(*t.face_select)
                 GL.glLineWidth(2)
@@ -545,10 +586,32 @@ class Viewport(QOpenGLWidget):
                 GL.glColor3f(*(t.datum_hover if name == self.hover_plane else t.datum_edge))
                 GL.glLineWidth(1)
             GL.glBegin(GL.GL_LINE_LOOP)
-            for p in datum.corners(name, half):
+            for p in self._corners(name):
                 GL.glVertex3f(*p)
             GL.glEnd()
         GL.glLineWidth(1)
+        GL.glEnable(GL.GL_LIGHTING)
+
+    def _draw_axes(self):
+        """Construction axes: long dash-dot lines, never hidden by the model."""
+        if self.sketch is not None or not self.construction_axes:
+            return
+        GL.glDisable(GL.GL_LIGHTING)
+        GL.glDisable(GL.GL_DEPTH_TEST)
+        GL.glEnable(GL.GL_LINE_STIPPLE)
+        GL.glLineStipple(2, 0x27FF)
+        GL.glLineWidth(1.5)
+        GL.glColor3f(*self.theme.datum_edge)
+        half = self._datum_half * 0.8
+        GL.glBegin(GL.GL_LINES)
+        for a in self.construction_axes:
+            p, d = np.asarray(a["point"], float), np.asarray(a["dir"], float)
+            GL.glVertex3f(*(p - d * half))
+            GL.glVertex3f(*(p + d * half))
+        GL.glEnd()
+        GL.glLineWidth(1)
+        GL.glDisable(GL.GL_LINE_STIPPLE)
+        GL.glEnable(GL.GL_DEPTH_TEST)
         GL.glEnable(GL.GL_LIGHTING)
 
     def _draw_origin(self):
@@ -584,15 +647,24 @@ class Viewport(QOpenGLWidget):
         """Each plane's name inside its top-left corner; hidden when the plane is seen edge-on."""
         color = "rgb({}, {}, {})".format(*(int(c * 255) for c in self.theme.datum_text))
         w, h = self.width(), self.height()
-        for name in datum.PLANES:
+        keys = self.plane_keys()
+        for name in list(self._plane_labels):
+            if name not in keys and name not in datum.PLANES:  # a construction plane that is gone
+                self._plane_labels.pop(name).deleteLater()
+        for name in list(datum.PLANES) + [k for k in keys if k not in datum.PLANES]:
             lbl = self._plane_labels.get(name)
             if lbl is None:
                 lbl = self._plane_labels[name] = QLabel(name, self)
                 lbl.setAttribute(Qt.WA_TransparentForMouseEvents)
-            n, _, _ = datum.axes(name)
+            if name not in keys:
+                lbl.hide()
+                continue
+            lbl.setText(self.plane_name(name))
+            c, n, u, v, half = self.plane_frame(name)
             facing = abs(float(n @ self.camera.back))
-            s = self.camera.project(datum.label_anchor(name, self._datum_half).reshape(1, 3), w, h)[0]
-            if not self.planes_shown() or facing < 0.2 or np.isnan(s).any():
+            anchor = c + (-u + v) * half + (u - v) * half * 0.05
+            s = self.camera.project(anchor.reshape(1, 3), w, h)[0]
+            if facing < 0.2 or np.isnan(s).any():
                 lbl.hide()
                 continue
             weight = 600 if name in (self.sel_plane, self.hover_plane) else 400

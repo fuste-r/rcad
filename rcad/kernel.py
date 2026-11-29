@@ -16,13 +16,13 @@ from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
 from OCP.BRepExtrema import BRepExtrema_DistShapeShape
 from OCP.gp import gp_Pnt
 
-from . import holes, patterns, refs
-from .sketch import Sketch
+from . import construction, holes, patterns, refs
+from .sketch import Sketch, SketchPlane
 from .units import MM, UNITS, Unit
 
 FORMAT_VERSION = 1
 KINDS = ("sketch", "extrude", "revolve", "sweep", "loft", "pushpull", "fillet", "chamfer", "move", "mirror", "hole",
-         "shell", "thicken", "pattern")
+         "shell", "thicken", "pattern", "plane", "axis")
 
 
 @dataclass
@@ -55,6 +55,8 @@ class Feature:
     copy: bool = False  # move/mirror: keep the original body too
     hole: dict | None = None  # hole: its settings (see holes.new_hole); `face` is (centre, normal) on its face
     pattern: dict | None = None  # pattern: its settings (see patterns.new_pattern); section_refs: the steps it repeats
+    datum: dict | None = None  # plane/axis: its settings and where it is (see construction)
+    datum_ref: int = -1  # the plane step a sketch (or plane) is on; the axis step a pattern or revolve uses
 
     def label(self, unit: Unit = MM) -> str:
         if self.kind == "sketch":
@@ -67,7 +69,8 @@ class Feature:
         if self.kind == "revolve":
             mode = "Cut" if self.cut else "Revolve"
             part = f", {len(self.profiles)} region(s)" if self.profiles is not None else ""
-            return f"{mode} ({self.value:g} deg, {self.axis.upper()} axis{part}) of #{self.sketch_ref}"
+            axis = f"axis #{self.datum_ref}" if self.datum_ref >= 0 else f"{self.axis.upper()} axis"
+            return f"{mode} ({self.value:g} deg, {axis}{part}) of #{self.sketch_ref}"
         if self.kind == "sweep":
             return f"{'Cut' if self.cut else 'Sweep'} #{self.sketch_ref} along #{self.path_ref}"
         if self.kind == "loft":
@@ -81,8 +84,10 @@ class Feature:
             return " ".join(parts) + f" x{len(self.ref_sigs)}"
         if self.kind == "hole" and self.hole:
             return holes.describe(self.hole)
+        if self.kind in ("plane", "axis") and self.datum:
+            return construction.describe(self.datum, unit)
         if self.kind == "pattern" and self.pattern:
-            return patterns.describe(self.pattern, self.section_refs, unit)
+            return patterns.describe(self.pattern, self.section_refs, unit, self.datum_ref)
         if self.kind == "shell":
             side = "inside" if self.value > 0 else "outside"
             return f"Shell {unit.fmt(abs(self.value))} {side}, {len(self.ref_sigs)} open face(s)"
@@ -109,6 +114,10 @@ class Feature:
             d["hole"] = self.hole
         if self.pattern is not None:
             d["pattern"] = self.pattern
+        if self.datum is not None:
+            d["datum"] = self.datum
+        if self.datum_ref >= 0:
+            d["datum_ref"] = self.datum_ref
         if self.sketch:
             d["sketch"] = self.sketch.to_dict()
         return d
@@ -130,7 +139,8 @@ class Feature:
                        ref_sigs=list(d.get("ref_sigs", [])),
                        offset=tuple(map(float, d.get("offset", (0.0, 0.0, 0.0)))), angle=d.get("angle", 0.0),
                        rot_axis=d.get("rot_axis", "z"), plane=d.get("plane", "YZ"), copy=d.get("copy", False),
-                       hole=d.get("hole"), pattern=d.get("pattern"))
+                       hole=d.get("hole"), pattern=d.get("pattern"), datum=d.get("datum"),
+                       datum_ref=d.get("datum_ref", -1))
 
 
 @dataclass
@@ -383,11 +393,12 @@ class Document:
     _last_versions: list[int] = field(default_factory=list, repr=False)  # feature version at last rebuild
 
     def uses(self, i: int) -> list[int]:
-        """The sketch steps step i is built from (its profile, sweep path, loft sections)."""
+        """The steps step i is built from (its profile, sweep path, loft sections, the steps a pattern
+        repeats, the construction plane or axis it uses)."""
         g = self.features[i]
         if g.kind == "sketch":
-            return []
-        refs = [g.sketch_ref, g.path_ref] + list(g.section_refs)
+            return [g.datum_ref] if 0 <= g.datum_ref < len(self.features) else []
+        refs = [g.sketch_ref, g.path_ref, g.datum_ref] + list(g.section_refs)
         return sorted({r for r in refs if 0 <= r < len(self.features)})
 
     def users(self, i: int) -> list[int]:
@@ -432,6 +443,8 @@ class Document:
                 g.sketch_ref = new.get(g.sketch_ref, -1)
             if g.path_ref >= 0:
                 g.path_ref = new.get(g.path_ref, -1)
+            if g.datum_ref >= 0:
+                g.datum_ref = new.get(g.datum_ref, -1)
             g.section_refs = [new[r] for r in g.section_refs if r in new]
 
     def delete(self, i: int) -> None:
@@ -565,7 +578,16 @@ class Document:
         return before, (None if after is before else after)
 
     def _apply(self, part: Shape | None, f: Feature) -> Shape | None:
+        if f.kind == "sketch" and f.datum_ref >= 0:  # on a construction plane: it goes where the plane is
+            o, x, n = construction.plane_frame(self._datum_at(f.datum_ref, "plane", "the plane it is on"))
+            f.sketch.plane = SketchPlane(*(tuple(map(float, v)) for v in (o, x, n)))
         if f.kind == "sketch" or not f.visible:
+            return part
+        if f.kind in ("plane", "axis"):
+            base = None
+            if f.kind == "plane" and f.datum["base"] == "step":
+                base = self._datum_at(f.datum_ref, "plane", "the plane it is placed from")
+            f.ref_sigs = construction.build(part, f.datum, f.ref_sigs, base) or f.ref_sigs
             return part
         if f.kind in ("extrude", "revolve"):
             if not 0 <= f.sketch_ref < len(self.features) or self.features[f.sketch_ref].kind != "sketch":
@@ -584,8 +606,15 @@ class Document:
                 raise ValueError("revolve axis must be sketch U or V")
             if abs(f.value) < 1e-6 or abs(f.value) > 360:
                 raise ValueError("revolve angle must be between 0 and 360 degrees")
-            direction = sketch.plane.xdir if f.axis == "u" else sketch.plane.ydir
-            axis = Axis(sketch.plane.origin, direction)
+            if f.datum_ref >= 0:
+                at = self._datum_at(f.datum_ref, "axis", "its axis")
+                n, o = np.asarray(sketch.plane.normal, float), np.asarray(sketch.plane.origin, float)
+                if abs(float(n @ np.asarray(at["dir"]))) > 1e-6 or abs(float(n @ (np.asarray(at["point"]) - o))) > 1e-4:
+                    raise ValueError("its axis must lie in the sketch's plane")
+                axis = Axis(tuple(at["point"]), tuple(at["dir"]))
+            else:
+                direction = sketch.plane.xdir if f.axis == "u" else sketch.plane.ydir
+                axis = Axis(sketch.plane.origin, direction)
             faces = sketch.profile_faces(f.profiles)
             if not faces:
                 raise ValueError("sketch has no matching closed region")
@@ -727,6 +756,15 @@ class Document:
             out.append(t)
         return out[0] if len(out) == 1 else out[0].fuse(*out[1:]).clean()
 
+    def _datum_at(self, i: int, kind: str, what: str) -> dict:
+        """Where construction step i (a plane or an axis) is; raises if it is gone or failed."""
+        if not 0 <= i < len(self.features) or self.features[i].kind != kind:
+            raise ValueError(f"{what} is gone")
+        d = self.features[i].datum
+        if i in self.errors or d is None or d.get("at") is None:
+            raise ValueError(f"{what} (step {i}) failed")
+        return d["at"]
+
     def _sketch_for_feature(self, index: int, role: str) -> Sketch:
         if not 0 <= index < len(self.features) or self.features[index].kind != "sketch":
             raise ValueError(f"{role} has no valid sketch")
@@ -759,7 +797,11 @@ class Document:
                 removed.append(minus)
         if not added and not removed:
             raise ValueError("the steps it repeats changed nothing to repeat")
-        places = patterns.places(f.pattern)
+        p = f.pattern
+        if patterns.uses_axis_step(p):
+            at = self._datum_at(f.datum_ref, "axis", "its axis")
+            p = dict(p, ref_point=at["point"], ref_dir=at["dir"])
+        places = patterns.places(p)
         if not places:
             raise ValueError("the pattern has only the original")
         grow = [patterns.place(x, p) for p in places for x in added]

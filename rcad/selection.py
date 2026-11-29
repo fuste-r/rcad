@@ -6,7 +6,7 @@ import numpy as np
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import QMenu
 
-from . import datum
+from . import datum, refs
 from .camera import ray_plane
 
 
@@ -78,9 +78,17 @@ class SelectionMixin:
             return ("sketch", tuple(sel)), anchor, tools[:2], more, delete
         if v.sel_plane is not None:
             name = v.sel_plane
-            tools = [("✏️ Sketch", lambda name=name: self._sketch_on_plane(name), f"Start a sketch on the {name} plane")]
-            _, u, up = datum.axes(name)  # beside the corner across from the plane's name
-            return ("plane", name), (u - up) * v._datum_half * 0.8, tools, [], None
+            step = self.plane_step(name)
+            c, _, u, up, half = v.plane_frame(name)  # beside the corner across from the plane's name
+            anchor = c + (u - up) * half * 0.8
+            if step is not None:
+                tools = [("✏️ Sketch", lambda i=step: self.sketch_on_step(i), "Start a sketch on this plane"),
+                         ("▱ Plane", self.construct_plane, "Another plane, offset from this one")]
+                delete = ("🗑", lambda i=step: self._delete_feature_at(i), "Delete this plane step")
+                return ("plane", name), anchor, tools, [], delete
+            tools = [("✏️ Sketch", lambda name=name: self._sketch_on_plane(name), f"Start a sketch on the {name} plane"),
+                     ("▱ Plane", self.construct_plane, f"A construction plane offset from the {name} plane")]
+            return ("plane", name), anchor, tools, [], None
         mesh = self.doc.mesh
         bodies = self._selected_bodies()
         if bodies:
@@ -101,7 +109,13 @@ class SelectionMixin:
                           f"Delete the {self.doc.features[i].kind} this edge belongs to")
             tools = [("◐ Fillet", self.fillet, "Round the selected edges"),
                      ("◺ Chamfer", self.chamfer, "Bevel the selected edges")]
-            return ("edges", tuple(edges)), np.asarray(mesh.edges[edges[0]].mid, float), tools, [], delete
+            more = []
+            if len(edges) == 1 and refs._line_dir(mesh._edge_shapes[edges[0]]) is not None:
+                more.append(("▱ Plane", self.construct_plane, "A construction plane turned about this edge"))
+            if len(edges) <= 2:
+                more.append(("⟋ Axis", self.construct_axis, "A construction axis along this edge, of this round "
+                             "edge, or through the centres of two round edges"))
+            return ("edges", tuple(edges)), np.asarray(mesh.edges[edges[0]].mid, float), tools, more, delete
         shell = [("◫ Shell", self.shell, "Hollow the body out, leaving the selected faces open"),
                  ("⇡ Thicken", self.thicken, "Grow the selected faces outward (or inward) by a thickness")]
         if len(v.sel_faces) == 1 and not v.sel_edges and mesh is not None:
@@ -109,17 +123,23 @@ class SelectionMixin:
             if not 0 <= face < len(mesh.faces):
                 return None
             if mesh.faces[face].normal is None:  # curved: no sketch, push/pull or hole
-                more = [("▦ Pattern", lambda: self.pattern(), "Repeat the step that made this face (e.g. a hole)")]
+                more = [("▦ Pattern", lambda: self.pattern(), "Repeat the step that made this face (e.g. a hole)"),
+                        ("⟋ Axis", self.construct_axis, "A construction axis along this round face's axis")]
                 return ("face", face), np.asarray(mesh.faces[face].center, float), shell, more, None
             tools = [("✏️ Sketch", self._sketch_on_selected_face, "Start a sketch on this face"),
                      ("↕️ Push/Pull", self.pushpull, "Move this face along its normal")]
             more = [("⊚ Hole", self.hole, "A screw hole where you clicked on this face (ISO M2 to M12)")] + shell
             more.append(("▦ Pattern", lambda: self.pattern(), "Repeat the step that made this face"))
+            more.append(("▱ Plane", self.construct_plane, "A construction plane offset from this face"))
             return ("face", face), np.asarray(mesh.faces[face].center, float), tools, more, None
         if len(v.sel_faces) > 1 and not v.sel_edges and mesh is not None:
             faces = sorted(f for f in v.sel_faces if 0 <= f < len(mesh.faces))
             if faces:
-                return ("faces", tuple(faces)), np.asarray(mesh.faces[faces[0]].center, float), shell, [], None
+                more = []
+                if len(faces) == 2 and all(mesh.faces[f].normal is not None for f in faces):
+                    more = [("▱ Plane", self.construct_plane, "A construction plane midway between these faces"),
+                            ("⟋ Axis", self.construct_axis, "A construction axis where these faces meet")]
+                return ("faces", tuple(faces)), np.asarray(mesh.faces[faces[0]].center, float), shell, more, None
         feats = self.doc.features
         if (not v.sel_faces and not v.sel_edges and 0 <= self.region_sketch < len(feats)
                 and feats[self.region_sketch].kind == "sketch"
@@ -367,7 +387,8 @@ class SelectionMixin:
                 return dict(names)[kinds[0]].capitalize()
             return ", ".join(count(kinds.count(k), name) for k, name in names if kinds.count(k))
         if v.sel_plane is not None:
-            return f"{v.sel_plane} plane"
+            name = v.plane_name(v.sel_plane)
+            return name if self.plane_step(v.sel_plane) is not None else f"{name} plane"
         mesh = self.doc.mesh
         parts = []
         if v.sel_faces and mesh is not None:

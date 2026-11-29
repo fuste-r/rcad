@@ -31,6 +31,7 @@ from .quick_buttons import QuickButtons
 from .recovery import Autosaver
 from .selection import SelectionMixin
 from .sessions import SessionsMixin
+from .construction_tools import ConstructionMixin
 from .sketch import end_direction, Sketch, SketchPlane, standard_plane
 from .sketch_tools import SketchToolsMixin
 from .theme import apply_choice, CHOICES
@@ -46,7 +47,7 @@ __all__ = ['MainWindow', 'main', 'Document', 'SweepDialog', 'LoftDialog', 'Expre
 
 
 class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin, ModelToolsMixin, SessionsMixin,
-                 RebuildMixin, QMainWindow):
+                 ConstructionMixin, RebuildMixin, QMainWindow):
     def __init__(self):
         super().__init__()
         self.doc = Document()
@@ -141,6 +142,7 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
                                 ("Move up", "Ctrl+Up", lambda: self.move_feature_by(-1)),
                                 ("Move down", "Ctrl+Down", lambda: self.move_feature_by(1)),
                                 ("Pattern this step…", "", lambda: self.pattern(self._current_step())),
+                                ("Sketch on this plane", "", lambda: self.sketch_on_step(self._current_step())),
                                 ("Roll back to here", "", self.roll_to_current),
                                 ("Roll to end", "", lambda: self.roll_to(None)),
                                 ("Delete", "Delete", self.delete_feature)):
@@ -278,6 +280,14 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
             act("⇋ Mirror body", self.mirror_bodies, "Mirror the selected bodies across a plane"),
             None,
             act("🗑 Delete feature", self.delete_feature, "Delete the highlighted feature"),
+        ])
+        line.add_group("model", "Construct", [
+            act("▱ Plane", self.construct_plane, "A construction plane: offset from the selected plane or flat "
+                "face, midway between two flat faces, or turned about a straight edge"),
+            act("⟋ Axis", self.construct_axis, "A construction axis: of a round edge or face, along a straight "
+                "edge, where two flat faces meet, or through the centres of two round edges"),
+            act("✏️ Sketch on plane", lambda: self.sketch_on_step(), "Start a sketch on the selected "
+                "construction plane"),
         ])
         line.add_separator("model")
         line.add_action("model", act("⛶ Fit", self.view.frame_all, "Fit the model in view"))
@@ -495,6 +505,7 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
         if 0 <= row < self.features.count():
             self.features.setCurrentRow(row)
         self.view.overlay_sketches = self._shown_sketches()
+        self._sync_construction()
         self.view.set_mesh(self.doc.mesh)
         self.refresh_constraints()
         self.hover_region = None  # the geometry under the cursor may have changed
@@ -812,6 +823,12 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
         if f.kind == "pattern":
             self._pattern_session(f, "Edit pattern", new=False)
             return
+        if f.kind == "plane":
+            self._plane_session(f, "Edit plane", new=False)
+            return
+        if f.kind == "axis":
+            self._axis_session(f, "Edit axis", new=False)
+            return
         self._push_undo()
         if f.kind == "sweep":
             paths = [(j, f"{j}: {g.name}") for j, g in enumerate(self.doc.features)
@@ -869,7 +886,11 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
         self.features.setCurrentItem(item)
         menu = QMenu(self.features)
         marker = self._step_of(item) is None
+        i = self._step_of(item)
+        plane = i is not None and self.doc.features[i].kind == "plane"
         for a in self.step_actions:
+            if a.text() == "Sketch on this plane" and not plane:
+                continue
             if not marker or a.text() == "Roll to end":
                 menu.addAction(a)
         menu.exec(self.features.viewport().mapToGlobal(pos))

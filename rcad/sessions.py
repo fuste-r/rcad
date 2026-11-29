@@ -54,15 +54,22 @@ class SessionsMixin:
         """A row or grid (one or two directions: count and spacing each), or copies around an axis
         (count, over a total angle: 360° spreads them evenly round)."""
         p = f.pattern
-        axes = [("z", "Z"), ("x", "X"), ("y", "Y")] + ([("picked", "Picked")] if p["axis"] == "picked" else [])
+        steps = self.axis_steps(self._step_position(f, new))  # construction axes it can run along or about
+        along = [(f"ref:{i}", name) for i, name in steps] + [(f"-ref:{i}", f"−{name}") for i, name in steps]
+        axes = ([("z", "Z"), ("x", "X"), ("y", "Y")] + ([("picked", "Picked")] if p["axis"] == "picked" else [])
+                + [(f"ref:{i}", name) for i, name in steps])
+
+        def shown(value):  # an axis step's choice is "ref:<step>"
+            return f"{value}:{f.datum_ref}" if value.lstrip("-") == "ref" else value
+
         items = [Choice("type", "Pattern", [("linear", "In a row"), ("circular", "Around")], p["type"]),
-                 Choice("dir", "Along", patterns.DIRECTIONS, p["dir"]),
+                 Choice("dir", "Along", patterns.DIRECTIONS + along, shown(p["dir"])),
                  Number("count", "Count", p["count"], quantity="count", lo=2, hi=1000),
                  Number("spacing", "Spacing", p["spacing"], lo=1e-4, hi=1e5),
                  Choice("dir2", "And along", [("none", "—")] + patterns.DIRECTIONS, p["dir2"]),
                  Number("count2", "Count", p["count2"], quantity="count", lo=2, hi=1000),
                  Number("spacing2", "Spacing", p["spacing2"], lo=1e-4, hi=1e5),
-                 Choice("axis", "Axis", axes, p["axis"]),
+                 Choice("axis", "Axis", axes, shown(p["axis"])),
                  Number("count_c", "Count", p["count_c"], quantity="count", lo=2, hi=1000),
                  Number("angle", "Over", p["angle"], quantity="angle", lo=1e-3, hi=360)]
 
@@ -70,6 +77,13 @@ class SessionsMixin:
             p = f.pattern
             for k in ("type", "dir", "dir2", "axis"):
                 p[k] = v[k]
+            used = v["dir"] if p["type"] == "linear" else v["axis"]
+            if used.lstrip("-").startswith("ref:"):  # along / about an axis step
+                f.datum_ref = int(used.split(":")[1])
+            else:
+                f.datum_ref = -1
+            for k in ("dir", "axis"):
+                p[k] = p[k].split(":")[0]
             for k in ("count", "count2", "count_c"):
                 p[k] = int(v[k])
             for k in ("spacing", "spacing2", "angle"):
@@ -139,7 +153,8 @@ class SessionsMixin:
         self._settle_session()
         self._push_undo()
         snapshot = {k: copy.deepcopy(getattr(f, k)) for k in ("value", "cut", "auto", "axis", "offset", "angle",
-                                                              "rot_axis", "plane", "copy", "hole", "face", "pattern")}
+                                                              "rot_axis", "plane", "copy", "hole", "face", "pattern",
+                                                              "datum", "datum_ref")}
         if new:
             self.doc.add(f)
 

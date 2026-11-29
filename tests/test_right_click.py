@@ -125,7 +125,7 @@ def test_right_click_on_the_model_selects_and_offers_tools(qapp, quiet):
     w = _box()
     _right(w, (20, 15, 10))  # the top face
     assert len(w.view.sel_faces) == 1
-    assert _menu(w) == ["✏️ Sketch", "↕️ Push/Pull", "⊚ Hole", "◫ Shell", "⇡ Thicken", "▦ Pattern"]
+    assert _menu(w) == ["✏️ Sketch", "↕️ Push/Pull", "⊚ Hole", "◫ Shell", "⇡ Thicken", "▦ Pattern", "▱ Plane"]
     next(a for a in w.selection_menu.actions() if "Push/Pull" in a.text()).trigger()
     assert w.tool_bar.active
     w.tool_bar.finish()
@@ -142,7 +142,7 @@ def test_right_click_on_an_edge_offers_fillet_and_chamfer(qapp, quiet):
     w = _box()
     _right(w, (20, 0, 10))
     assert len(w.view.sel_edges) == 1
-    assert _menu(w) == ["◐ Fillet", "◺ Chamfer"]
+    assert _menu(w) == ["◐ Fillet", "◺ Chamfer", "▱ Plane", "⟋ Axis"]
 
 
 def test_right_click_ends_a_mirror_pick(qapp, quiet):

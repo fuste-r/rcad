@@ -15,7 +15,7 @@ import json
 import multiprocessing as mp
 import time
 
-OUTPUTS = ("ref_sigs", "face", "edges", "edge_dirs", "edge_refs", "hole", "pattern")  # fields a rebuild updates
+OUTPUTS = ("ref_sigs", "face", "edges", "edge_dirs", "edge_refs", "hole", "pattern", "datum")  # fields a rebuild updates
 
 
 # -- shapes as bytes
@@ -181,8 +181,12 @@ class RebuildWorker:
 def apply_result(doc, r: dict) -> None:
     """Put a worker's rebuild into the app's document: what the steps found, errors, shape, mesh."""
     from .kernel import Feature, mesh_from_arrays
+    from .sketch import SketchPlane
     for f, post, extra in zip(doc.features, r["posts"], r["extras"]):
         if f.kind == "sketch":
+            if f.datum_ref >= 0 and "sketch" in post:  # on a construction plane: where the plane is now
+                p = post["sketch"]["plane"]
+                f.sketch.plane = SketchPlane(tuple(p["origin"]), tuple(p["xdir"]), tuple(p["normal"]))
             continue
         g = Feature.from_dict({k: v for k, v in post.items() if k != "sketch"})
         for name in OUTPUTS:

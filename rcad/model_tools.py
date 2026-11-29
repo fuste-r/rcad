@@ -182,12 +182,18 @@ class ModelToolsMixin:
         self._begin_session(title, items, f, new, apply, done)
 
     def _revolve_session(self, f: Feature, title: str, new: bool):
+        steps = [(f"ref:{i}", name) for i, name in self.axis_steps(self._step_position(f, new))]
         items = [Number("angle", "Angle", f.value, "angle", lo=1.0, hi=360.0),
-                 Choice("axis", "Axis", self.REVOLVE_AXES, f.axis),
+                 Choice("axis", "Axis", self.REVOLVE_AXES + steps,
+                        f"ref:{f.datum_ref}" if f.datum_ref >= 0 else f.axis),
                  Choice("mode", "Operation", self.ADD_CUT, "cut" if f.cut else "add")]
 
         def apply(f, v):
-            f.value, f.axis, f.cut = v["angle"], v["axis"], v["mode"] == "cut"
+            f.value, f.cut = v["angle"], v["mode"] == "cut"
+            if v["axis"].startswith("ref:"):  # about a construction axis step
+                f.datum_ref = int(v["axis"].split(":")[1])
+            else:
+                f.axis, f.datum_ref = v["axis"], -1
 
         self._begin_session(title, items, f, new, apply)
 
