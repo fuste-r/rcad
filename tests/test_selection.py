@@ -88,10 +88,10 @@ def test_double_click_selects_the_whole_body(qapp, quiet):
     _dclick(w, Qt.NoModifier, _pt(w, (50, 10, 10)))  # right block's top
     body = w.doc.mesh.face_body[next(iter(w.view.sel_faces))]
     assert len(w.view.sel_faces) == 6 and {w.doc.mesh.face_body[f] for f in w.view.sel_faces} == {body}
-    assert w.sel_tag.text() == f"Body {body + 1}" and not w.sel_tag.isHidden()
+    assert w.sel_tag.text().split(" — ")[0] == f"Body {body + 1}" and not w.sel_tag.isHidden()
     # Ctrl adds the other body; a plain double-click on an edge picks its body alone
     _dclick(w, Qt.ControlModifier, _pt(w, (10, 10, 10)))
-    assert len(w.view.sel_faces) == 12 and w.sel_tag.text() == "2 bodies"
+    assert len(w.view.sel_faces) == 12 and w.sel_tag.text().split(" — ")[0] == "2 bodies"
     _dclick(w, Qt.NoModifier, _pt(w, (10, 0, 10)))  # left block's top front edge
     assert len(w.view.sel_faces) == 6 and not w.view.sel_edges
 
@@ -99,7 +99,7 @@ def test_double_click_selects_the_whole_body(qapp, quiet):
 def test_ctrl_a_selects_everything(qapp, quiet):
     w = _two_blocks()
     w.select_all()
-    assert len(w.view.sel_faces) == 12 and w.sel_tag.text() == "2 bodies"
+    assert len(w.view.sel_faces) == 12 and w.sel_tag.text().split(" — ")[0] == "2 bodies"
     s = _sketch()
     s.set_tool("line")
     s.select_all()
@@ -122,7 +122,7 @@ def test_ctrl_drag_boxes_the_visible_edges_in_the_model(qapp, quiet):
              if e.mid[0] > 30}
     assert picked and picked <= right  # nothing from the left block
     assert (50.0, 0.0, 10.0) in picked and (50.0, 20.0, 0.0) not in picked  # the back bottom edge is hidden
-    assert w.sel_tag.text() == f"{len(picked)} edges"
+    assert w.sel_tag.text().split(" — ")[0] == f"{len(picked)} edges"
     assert w.doc.features[-1].kind == "extrude"  # the drag didn't fillet or orbit anything into a feature
 
 
@@ -166,11 +166,11 @@ def test_dragging_sketch_geometry_still_moves_it(qapp, quiet):
 def test_double_click_in_a_sketch_selects_the_connected_chain(qapp, quiet):
     w = _sketch()
     _dclick(w, Qt.NoModifier, _pt(w, (10, 0, 0)))  # bottom of the rectangle
-    assert w.view.sketch_sel == {("l", i) for i in range(4)} and w.sel_tag.text() == "4 lines"
+    assert w.view.sketch_sel == {("l", i) for i in range(4)} and w.sel_tag.text().split(" — ")[0] == "4 lines"
     _dclick(w, Qt.ControlModifier, _pt(w, (42.5, 2.5, 0)))
     assert w.view.sketch_sel == {("l", i) for i in range(6)}
     _dclick(w, Qt.NoModifier, _pt(w, (13, 25, 0)))  # the circle
-    assert w.view.sketch_sel == {("c", 0)} and w.sel_tag.text() == "Circle"
+    assert w.view.sketch_sel == {("c", 0)} and w.sel_tag.text().split(" — ")[0] == "Circle"
 
 
 def test_double_click_while_drawing_is_two_clicks(qapp, quiet):
@@ -201,7 +201,7 @@ def test_tag_names_model_picks(qapp, quiet, pick, text):
     if pick == "edges":
         w.view.sel_edges.add(edge((50, 0, 10)))
     w._update_regions()
-    assert w.sel_tag.text() == text
+    assert w.sel_tag.text().split(" — ")[0] == text
     w.cancel()
     assert w.sel_tag.isHidden()
 
@@ -213,7 +213,7 @@ def test_tag_names_a_fillet_edge_and_a_region(qapp, quiet):
         w.doc.mesh.edges[i].mid - np.asarray(w.doc.features[-1].result_edges[0])))
     w.view.sel_edges = {rounded}
     w._update_regions()
-    assert w.sel_tag.text() == "Fillet edge"
+    assert w.sel_tag.text().split(" — ")[0] == "Fillet edge"
     w.cancel()
     s = MainWindow()
     s.view.resize(1000, 700)

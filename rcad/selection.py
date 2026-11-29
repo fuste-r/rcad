@@ -6,7 +6,7 @@ import numpy as np
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import QMenu
 
-from . import datum, refs
+from . import datum, measure, refs
 from .camera import ray_plane
 
 
@@ -421,8 +421,27 @@ class SelectionMixin:
                 return f"{'Region' if n == 1 else f'{n} regions'} of {feats[self.region_sketch].name}"
         return ""
 
+    def _measurements(self) -> list[str]:
+        """Measurements of the model selection (lengths, Ø, areas, volume, distance, angle), or []."""
+        v, mesh = self.view, self.doc.mesh
+        if self.mode != "model" or mesh is None or v.sel_plane is not None or not (v.sel_faces or v.sel_edges):
+            return []
+        bodies = self._selected_bodies()
+        try:
+            if bodies:
+                solids = self.doc.part.solids()
+                return measure.bodies([solids[b] for b in bodies if b < len(solids)], self.unit)
+            faces = [mesh._face_shapes[f] for f in sorted(v.sel_faces) if 0 <= f < len(mesh._face_shapes)]
+            edges = [mesh._edge_shapes[e] for e in sorted(v.sel_edges) if 0 <= e < len(mesh._edge_shapes)]
+            return measure.selection(faces, edges, None, self.unit)
+        except Exception:  # a measurement never gets in the way of selecting
+            return []
+
     def _refresh_tag(self):
         text = self._selection_text()
+        sizes = self._measurements()
+        if text and sizes:
+            text = f"{text} — {' · '.join(sizes)}"
         self.sel_tag.setText(text)
         self.sel_tag.adjustSize()
         self._place_tag()

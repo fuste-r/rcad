@@ -69,7 +69,8 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 
 - [ ] Extend feature history with rollback, reorder, and rename operations, while preserving dependency checks and recovery from invalid downstream features.
 - [ ] Replace the flat Layers list with a structured items panel for bodies, sketches, planes, and folders, including visibility controls.
-- [ ] Add measurement tools for distance, angle, area, volume, and bounding boxes, plus a draggable section plane.
+- [x] Measurements of the selection (length, Ø, area, distance, gap, angle, volume, size) in the selection tag.
+- [ ] A draggable section plane; measuring to sketch points and vertices (needs vertex picking).
 - [ ] Add display styles for smooth shading and hidden edges, and improve selection with box selection and tangent-chain/loop picking.
 - [ ] Add import for STEP and IGES solids, BREP, STL meshes, and DXF/SVG sketch geometry, with unit handling and explicit multi-object behavior.
 - [x] Add atomic project saves, autosave, and crash recovery.
