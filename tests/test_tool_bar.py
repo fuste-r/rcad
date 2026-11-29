@@ -36,7 +36,7 @@ def test_extrude_opens_bar_and_previews_live(qapp, monkeypatch):
     w.extrude()
     bar = w.tool_bar
     assert bar.active
-    assert bar.values() == {"distance": 10.0}  # no body yet: no operation choice
+    assert bar.values() == {"distance": 10.0, "taper": 0.0}  # no body yet: no operation choice
     f = w.doc.features[-1]
     assert f.kind == "extrude" and w.doc.part.volume == pytest.approx(40 * 30 * 10)
     bar.fields["distance"].setText("2.5cm")

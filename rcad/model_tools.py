@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QMessageBox
 from . import datum, holes, patterns, refs
 from .dialogs import LoftDialog, SweepDialog
 from .kernel import Feature
+from .sketch import Sketch
 from .tool_bar import Choice, Number
 
 
@@ -166,13 +167,14 @@ class ModelToolsMixin:
     ADD_CUT = [("add", "Add"), ("cut", "Cut")]
 
     def _extrude_session(self, f: Feature, title: str, new: bool, show_mode: bool = True):
-        items = [Number("distance", "Distance", f.value, lo=-1e5, hi=1e5)]
+        items = [Number("distance", "Distance", f.value, lo=-1e5, hi=1e5),
+                 Number("taper", "Taper", f.taper, "angle", lo=-Sketch.MAX_TAPER, hi=Sketch.MAX_TAPER)]
         if show_mode:
             items.append(Choice("mode", "Operation", self.EXTRUDE_MODES,
                                 "auto" if f.auto else "cut" if f.cut else "add"))
 
         def apply(f, v):
-            f.value = v["distance"]
+            f.value, f.taper = v["distance"], v["taper"]
             mode = v.get("mode", "auto")
             f.auto, f.cut = mode == "auto", mode == "cut"
 

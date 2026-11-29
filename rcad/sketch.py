@@ -443,19 +443,43 @@ class Sketch:
         o, x, y = np.array(pl.origin, float), np.array(pl.xdir, float), np.array(pl.ydir, float)
         return o + local[..., :1] * x + local[..., 1:2] * y
 
-    def solid(self, distance: float, profiles: list | None = None) -> Shape | None:
-        """Extrude filled regions along the plane normal; `profiles` (points in the sketch) limits which ones."""
+    MAX_TAPER = 80.0
+
+    def solid(self, distance: float, profiles: list | None = None, taper: float = 0.0) -> Shape | None:
+        """Extrude filled regions along the plane normal; `profiles` (points in the sketch) limits which ones.
+        `taper` (degrees) leans the sides in toward the far end (out when negative; holes lean the
+        other way, so the walls all draft the same way); raises ValueError when the sides would meet
+        before the far end."""
         faces = self.profile_faces(profiles)
         if not faces or abs(distance) < 1e-9:
             return None
+        if abs(taper) > self.MAX_TAPER:
+            raise ValueError(f"the taper must be between -{self.MAX_TAPER:g}° and {self.MAX_TAPER:g}°")
         pl = self.plane.b123d()
-        n = self.plane.normal
-        d = Vector(float(n[0] * distance), float(n[1] * distance), float(n[2] * distance))
+        n = np.asarray(self.plane.normal, float)
+        d = Vector(*(float(c) for c in n * distance))
         result = None
         for face in faces:
-            solid = Solid.extrude(pl.from_local_coords(face), d)
+            face = pl.from_local_coords(face)
+            if abs(taper) < 1e-9:
+                solid = Solid.extrude(face, d)
+            else:
+                solid = self._tapered(face, d, n, distance, taper)
             result = solid if result is None else result.fuse(solid)
         return result
+
+    @staticmethod
+    def _tapered(face, d, n, distance: float, taper: float):
+        too_steep = ValueError(f"the taper is too steep: the sides meet before the far end "
+                               f"({abs(distance):g} mm)")
+        try:
+            solid = Solid.extrude_taper(face, d, taper)
+        except Exception as e:  # the offset outline collapsed
+            raise too_steep from e
+        heights = [float(np.dot(np.array([v.X, v.Y, v.Z]), n)) for v in solid.vertices()]
+        if not solid.is_valid or not heights or max(heights) - min(heights) < abs(distance) - 1e-6:
+            raise too_steep  # it stopped at a point or ridge, short of the far end
+        return solid
 
     # -- persistence
     def to_dict(self) -> dict:

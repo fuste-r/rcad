@@ -58,6 +58,7 @@ class Feature:
     datum: dict | None = None  # plane/axis: its settings and where it is (see construction)
     imported: dict | None = None  # import: the file's name and bodies (see imports.read)
     datum_ref: int = -1  # the plane step a sketch (or plane) is on; the axis step a pattern or revolve uses
+    taper: float = 0.0  # extrude: degrees the sides lean in toward the far end (< 0: out)
 
     def label(self, unit: Unit = MM) -> str:
         if self.kind == "sketch":
@@ -66,7 +67,8 @@ class Feature:
             part = f", {len(self.profiles)} region(s)" if self.profiles is not None else ""
             cut = self.resolved_cut if self.auto and self.resolved_cut is not None else self.cut
             mode = " auto" if self.auto else ""
-            return f"{'Cut' if cut else 'Extrude'}{mode} ({unit.fmt(self.value)}{part}) of #{self.sketch_ref}"
+            taper = f", taper {self.taper:g}°" if self.taper else ""
+            return f"{'Cut' if cut else 'Extrude'}{mode} ({unit.fmt(self.value)}{taper}{part}) of #{self.sketch_ref}"
         if self.kind == "revolve":
             mode = "Cut" if self.cut else "Revolve"
             part = f", {len(self.profiles)} region(s)" if self.profiles is not None else ""
@@ -125,6 +127,8 @@ class Feature:
             d["imported"] = self.imported
         if self.datum_ref >= 0:
             d["datum_ref"] = self.datum_ref
+        if self.taper:
+            d["taper"] = self.taper
         if self.sketch:
             d["sketch"] = self.sketch.to_dict()
         return d
@@ -147,7 +151,7 @@ class Feature:
                        offset=tuple(map(float, d.get("offset", (0.0, 0.0, 0.0)))), angle=d.get("angle", 0.0),
                        rot_axis=d.get("rot_axis", "z"), plane=d.get("plane", "YZ"), copy=d.get("copy", False),
                        hole=d.get("hole"), pattern=d.get("pattern"), datum=d.get("datum"),
-                       datum_ref=d.get("datum_ref", -1), imported=d.get("imported"))
+                       datum_ref=d.get("datum_ref", -1), imported=d.get("imported"), taper=float(d.get("taper", 0.0)))
 
 
 @dataclass
@@ -670,7 +674,7 @@ class Document:
             sketch = self.features[f.sketch_ref].sketch
             sketch.variables = self.variables
             if f.kind == "extrude":
-                solid = sketch.solid(f.value, f.profiles)
+                solid = sketch.solid(f.value, f.profiles, f.taper)
                 if solid is None:
                     raise ValueError("sketch has no matching closed region or distance is zero")
                 cut = f.cut
