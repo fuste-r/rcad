@@ -225,27 +225,94 @@ class ModelToolsMixin:
         if f is not None:
             self._mirror_session(f, "Mirror", new=True)
 
+    @staticmethod
+    def _ref_choice(value: str, f: Feature) -> str:
+        """A choice's value as shown: a construction step is "ref:<step>"."""
+        return f"ref:{f.datum_ref}" if value == "ref" else value
+
+    @staticmethod
+    def _take_ref(f: Feature, value: str) -> str:
+        """Store a chosen "ref:<step>" in f.datum_ref; returns the value to keep ("ref" or as chosen)."""
+        if value.startswith("ref:"):
+            f.datum_ref = int(value.split(":")[1])
+            return "ref"
+        f.datum_ref = -1
+        return value
+
+    def plane_steps(self, before: int) -> list[tuple[str, str]]:
+        """("ref:<step>", name) of the construction plane steps before position `before`."""
+        return [(f"ref:{i}", g.name or f"Plane #{i}") for i, g in enumerate(self.doc.features[:before])
+                if g.kind == "plane"]
+
     def _move_session(self, f: Feature, title: str, new: bool):
         dx, dy, dz = f.offset
+        axes = self.ROT_AXES + [(f"ref:{i}", name) for i, name in self.axis_steps(self._step_position(f, new))]
         items = [Number("x", "X", dx, lo=-1e5, hi=1e5), Number("y", "Y", dy, lo=-1e5, hi=1e5),
                  Number("z", "Z", dz, lo=-1e5, hi=1e5),
                  Number("angle", "Rotate", f.angle, "angle", lo=-360.0, hi=360.0),
-                 Choice("rot_axis", "About", self.ROT_AXES, f.rot_axis),
+                 Choice("rot_axis", "About", axes, self._ref_choice(f.rot_axis, f)),
                  Choice("copy", "Keep", self.MOVE_COPY, "copy" if f.copy else "move")]
 
         def apply(f, v):
             f.offset = (v["x"], v["y"], v["z"])
-            f.angle, f.rot_axis, f.copy = v["angle"], v["rot_axis"], v["copy"] == "copy"
+            f.angle, f.copy = v["angle"], v["copy"] == "copy"
+            f.rot_axis = self._take_ref(f, v["rot_axis"])
 
         self._begin_session(title, items, f, new, apply)
 
     def _mirror_session(self, f: Feature, title: str, new: bool):
-        items = [Choice("plane", "Plane", self.MIRROR_PLANES, f.plane),
+        planes = self.MIRROR_PLANES + self.plane_steps(self._step_position(f, new))
+        items = [Choice("plane", "Plane", planes, self._ref_choice(f.plane, f)),
                  Number("offset", "At", f.value, lo=-1e5, hi=1e5),
                  Choice("copy", "Keep", self.MOVE_COPY, "copy" if f.copy else "move")]
 
         def apply(f, v):
-            f.plane, f.value, f.copy = v["plane"], v["offset"], v["copy"] == "copy"
+            f.value, f.copy = v["offset"], v["copy"] == "copy"
+            f.plane = self._take_ref(f, v["plane"])
+            self.tool_bar.show_item("offset", f.plane != "ref")  # a plane step is where it is
+
+        self._begin_session(title, items, f, new, apply)
+
+    def mirror_step(self, step: int | None = None):
+        """Mirror a step's change (a hole, a cut, a boss…) across a plane: a world plane (at first
+        through the middle of the part) or a construction plane (the one selected, if any)."""
+        step = self._step_to_repeat(step, "Mirror")
+        if step is None:
+            return
+        p = patterns.new_pattern("mirror")
+        f = Feature("pattern", section_refs=[step], pattern=p)
+        sel = self.plane_step(self.view.sel_plane)  # a construction plane (it is before the new step)
+        if sel is not None:
+            p["plane"], f.datum_ref = "ref", sel
+        else:
+            p["offset"] = self._middle(p["plane"])
+        self._mirror_step_session(f, "Mirror", new=True)
+
+    def _middle(self, plane: str) -> float:
+        """Where the world plane `plane` halves the part (along its normal)."""
+        if self.doc.part is None:
+            return 0.0
+        c = self.doc.part.bounding_box().center()
+        n = patterns.PLANE_NORMALS[plane]
+        return float(round(c.X * n[0] + c.Y * n[1] + c.Z * n[2], 6))
+
+    def _mirror_step_session(self, f: Feature, title: str, new: bool):
+        p = f.pattern
+        planes = self.MIRROR_PLANES + self.plane_steps(self._step_position(f, new))
+        items = [Choice("plane", "Across", planes, self._ref_choice(p["plane"], f)),
+                 Number("offset", "At", p["offset"], lo=-1e5, hi=1e5)]
+
+        def apply(f, v):
+            p = f.pattern
+            plane = self._take_ref(f, v["plane"])
+            field = self.tool_bar.fields["offset"]
+            if plane != p["plane"] and plane != "ref":  # another world plane: through the part's middle again
+                v["offset"] = self._middle(plane)
+                field.blockSignals(True)
+                field.set_value(v["offset"])
+                field.blockSignals(False)
+            p["plane"], p["offset"] = plane, v["offset"]
+            self.tool_bar.show_item("offset", plane != "ref")
 
         self._begin_session(title, items, f, new, apply)
 
@@ -324,19 +391,28 @@ class ModelToolsMixin:
                 return i
         return None
 
+    def _step_to_repeat(self, step: int | None, title: str) -> int | None:
+        """The step a pattern or mirror repeats: given, or the one that made the selected face, or the
+        one picked in the Layers panel. None (with a hint) if there is none that can be."""
+        if step is None:
+            faces = sorted(self.view.sel_faces)
+            step = self._step_of_face(faces[0]) if faces else self._current_step()
+        if (step is None or not 0 <= step < len(self.doc.features)
+                or self.doc.features[step].kind in ("sketch", "plane", "axis")):
+            QMessageBox.information(self, title, "Select a face of the hole, cut or boss to repeat (or pick "
+                                    "its step in the Layers panel).")
+            return None
+        if step >= self.doc.applied:
+            QMessageBox.information(self, title, "That step is rolled back: roll forward past it first.")
+            return None
+        return step
+
     def pattern(self, step: int | None = None):
         """Repeat a step's change (a hole, a cut, a boss…) in a row, a grid or around an axis. The step
         is the one that made the selected face, or the one picked in the Layers panel. A selected
         round edge is the axis to turn about."""
+        step = self._step_to_repeat(step, "Pattern")
         if step is None:
-            faces = sorted(self.view.sel_faces)
-            step = self._step_of_face(faces[0]) if faces else self._current_step()
-        if step is None or not 0 <= step < len(self.doc.features) or self.doc.features[step].kind == "sketch":
-            QMessageBox.information(self, "Pattern", "Select a face of the hole, cut or boss to repeat (or pick "
-                                    "its step in the Layers panel).")
-            return
-        if step >= self.doc.applied:
-            QMessageBox.information(self, "Pattern", "That step is rolled back: roll forward past it first.")
             return
         point = direction = None
         m = self.doc.mesh

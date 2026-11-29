@@ -80,7 +80,8 @@ class Feature:
         if self.kind == "move":
             parts = [f"{'Copy' if self.copy else 'Move'} {', '.join(unit.fmt(v) for v in self.offset)}"]
             if self.angle:
-                parts.append(f"{self.angle:g} deg about {self.rot_axis.upper()}")
+                about = f"axis #{self.datum_ref}" if self.rot_axis == "ref" else self.rot_axis.upper()
+                parts.append(f"{self.angle:g} deg about {about}")
             return " ".join(parts) + f" x{len(self.ref_sigs)}"
         if self.kind == "hole" and self.hole:
             return holes.describe(self.hole)
@@ -96,7 +97,8 @@ class Feature:
             return f"Thicken {way} {unit.fmt(abs(self.value))} x{len(self.ref_sigs)}"
         if self.kind == "mirror":
             keep = " (copy)" if self.copy else ""
-            return f"Mirror {self.plane} at {unit.fmt(self.value)}{keep} x{len(self.ref_sigs)}"
+            across = f"plane #{self.datum_ref}" if self.plane == "ref" else f"{self.plane} at {unit.fmt(self.value)}"
+            return f"Mirror {across}{keep} x{len(self.ref_sigs)}"
         return f"{self.kind.title()} {unit.fmt(self.value)} x{len(self.edges)}"
 
     def to_dict(self) -> dict:
@@ -726,10 +728,20 @@ class Document:
             raise ValueError(f"nothing to {f.kind}")
         if not f.ref_sigs:
             raise ValueError("no body picked")
-        if f.kind == "move" and f.rot_axis not in self.AXES:
-            raise ValueError("rotation axis must be X, Y or Z")
-        if f.kind == "mirror" and f.plane not in self.PLANE_NORMALS:
-            raise ValueError("mirror plane must be YZ, XZ or XY")
+        if f.kind == "move" and f.rot_axis not in self.AXES and f.rot_axis != "ref":
+            raise ValueError("rotation axis must be X, Y or Z, or an axis step")
+        if f.kind == "mirror" and f.plane not in self.PLANE_NORMALS and f.plane != "ref":
+            raise ValueError("mirror plane must be YZ, XZ or XY, or a plane step")
+        turn_about = mirror_at = None
+        if f.kind == "move" and f.rot_axis == "ref":
+            turn_about = self._datum_at(f.datum_ref, "axis", "its axis")
+        if f.kind == "mirror":
+            if f.plane == "ref":
+                at = self._datum_at(f.datum_ref, "plane", "its plane")
+                mirror_at = (tuple(at["origin"]), tuple(at["normal"]))
+            else:
+                n = np.asarray(self.AXES[self.PLANE_NORMALS[f.plane]])
+                mirror_at = (tuple(n * f.value), tuple(n))
         solids = part.solids()
         scale = max(float(part.bounding_box().diagonal), 1e-6)
         picked: list[int] = []
@@ -746,11 +758,12 @@ class Document:
             if f.kind == "move":
                 t = s
                 if abs(f.angle) > 1e-12:
-                    t = t.rotate(Axis(s.center(), self.AXES[f.rot_axis]), f.angle)
+                    axis = (Axis(tuple(turn_about["point"]), tuple(turn_about["dir"])) if turn_about is not None
+                            else Axis(s.center(), self.AXES[f.rot_axis]))
+                    t = t.rotate(axis, f.angle)
                 t = t.translate(Vector(*map(float, f.offset)))
             else:
-                n = np.asarray(self.AXES[self.PLANE_NORMALS[f.plane]])
-                t = s.mirror(Plane(origin=tuple(n * f.value), z_dir=tuple(n)))
+                t = s.mirror(Plane(origin=mirror_at[0], z_dir=mirror_at[1]))
             if f.copy:
                 out.append(s)
             out.append(t)
@@ -798,9 +811,13 @@ class Document:
         if not added and not removed:
             raise ValueError("the steps it repeats changed nothing to repeat")
         p = f.pattern
-        if patterns.uses_axis_step(p):
+        kind = patterns.step_kind(p)
+        if kind == "axis":
             at = self._datum_at(f.datum_ref, "axis", "its axis")
             p = dict(p, ref_point=at["point"], ref_dir=at["dir"])
+        elif kind == "plane":
+            at = self._datum_at(f.datum_ref, "plane", "its plane")
+            p = dict(p, ref_origin=at["origin"], ref_normal=at["normal"])
         places = patterns.places(p)
         if not places:
             raise ValueError("the pattern has only the original")
@@ -811,7 +828,8 @@ class Document:
         if cut:
             for k, c in enumerate(cut):
                 if _volume(part.intersect(c)) < 1e-9:
-                    raise ValueError(f"copy {k // len(removed) + 2} lands off the part")
+                    raise ValueError("the mirrored copy lands off the part" if p["type"] == "mirror"
+                                     else f"copy {k // len(removed) + 2} lands off the part")
             part = part.cut(*cut)
         return part.clean()
 

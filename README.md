@@ -5,7 +5,7 @@ A small parametric 3D CAD app for Linux, built on [build123d](https://github.com
 - Sketch on the XY/XZ/YZ planes or on any planar face (line, rectangle, circle, arc), with construction geometry for reference
 - Curves split each other where they cross: overlapping shapes and lines drawn across a shape make separate regions, each of which can be picked, extruded, or revolved on its own
 - Geometric and dimensional constraints solved by libslvs
-- Extrude, revolve, sweep, and loft (add or cut), face push/pull, fillet, chamfer, shell (hollow a body, leaving picked faces open), thicken (flat or curved faces), patterns (repeat a hole, cut or boss in a row, a grid or around an axis), screw holes (ISO M2 to M12: plain, counterbore or countersink, through or to a depth, placed by their distances from the face's edges), construction planes and axes that follow the faces and edges they were made from
+- Extrude, revolve, sweep, and loft (add or cut), face push/pull, fillet, chamfer, shell (hollow a body, leaving picked faces open), thicken (flat or curved faces), patterns (repeat a hole, cut or boss in a row, a grid or around an axis), mirrored steps (a hole, cut or boss mirrored across a world or construction plane), screw holes (ISO M2 to M12: plain, counterbore or countersink, through or to a depth, placed by their distances from the face's edges), construction planes and axes that follow the faces and edges they were made from
 - Feature history that rebuilds on edit (a step that fails is shown in red with the reason and skipped, so the steps after it still apply; hovering a step outlines the faces and edges it made; drag steps to reorder them, F2 to rename; drag the rollback bar up to see the model at an earlier step and add steps there; rebuilds run in a background process, so the view can still be turned, and a slow one can be stopped with Stop or Esc, undoing the change that started it); save/load `.rcad` projects (JSON); export STEP and STL
 
 ## Install
@@ -55,6 +55,8 @@ On Wayland with NVIDIA, if the OpenGL context fails to create, try `QT_QPA_PLATF
 | Drill a hole | click a flat face where the hole goes, then ⋯ → ⊚ Hole; pick the size and type in the settings bar |
 | Hollow a body | select the faces to leave open (Ctrl+click for more), then ⋯ → ◫ Shell; set the wall thickness and whether walls go inside or outside |
 | Repeat a hole, cut or boss | select a face it made (e.g. the hole's wall), then ⋯ → ▦ Pattern; also select a round edge to turn copies about its axis |
+| Mirror a hole, cut or boss | select a face it made, then ⋯ → ⇋ Mirror (or right-click its step → Mirror this step…); it starts across the world plane through the part's middle. With a construction plane selected in the view, Mirror this step… uses that plane |
+| Mirror or turn bodies about construction geometry | the body Mirror's Plane choice lists the plane steps; Move's About choice lists the axis steps |
 | Add a construction plane | Construct → ▱ Plane with: a plane or flat face selected (offset), two flat faces (midway, or halving the angle where they meet), or a straight edge (turned about it, from the face selected with it or the world plane it lies in) |
 | Add a construction axis | Construct → ⟋ Axis with: a round edge or face, a straight edge, two flat faces that meet, or two round edges (through their centres) |
 | Sketch on a construction plane | click the plane, then ✏️ Sketch (or right-click its step → Sketch on this plane); the sketch moves with the plane |

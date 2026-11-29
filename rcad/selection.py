@@ -124,12 +124,14 @@ class SelectionMixin:
                 return None
             if mesh.faces[face].normal is None:  # curved: no sketch, push/pull or hole
                 more = [("▦ Pattern", lambda: self.pattern(), "Repeat the step that made this face (e.g. a hole)"),
+                        ("⇋ Mirror", lambda: self.mirror_step(), "Mirror the step that made this face across a plane"),
                         ("⟋ Axis", self.construct_axis, "A construction axis along this round face's axis")]
                 return ("face", face), np.asarray(mesh.faces[face].center, float), shell, more, None
             tools = [("✏️ Sketch", self._sketch_on_selected_face, "Start a sketch on this face"),
                      ("↕️ Push/Pull", self.pushpull, "Move this face along its normal")]
             more = [("⊚ Hole", self.hole, "A screw hole where you clicked on this face (ISO M2 to M12)")] + shell
             more.append(("▦ Pattern", lambda: self.pattern(), "Repeat the step that made this face"))
+            more.append(("⇋ Mirror", lambda: self.mirror_step(), "Mirror the step that made this face across a plane"))
             more.append(("▱ Plane", self.construct_plane, "A construction plane offset from this face"))
             return ("face", face), np.asarray(mesh.faces[face].center, float), tools, more, None
         if len(v.sel_faces) > 1 and not v.sel_edges and mesh is not None:
