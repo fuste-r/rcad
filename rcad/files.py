@@ -1,11 +1,13 @@
 """Project files: new, open, save (crash-safe), export, autosave and recovery."""
 from __future__ import annotations
 
+import os
 import time
 
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 
-from .kernel import Document
+from . import imports
+from .kernel import Document, Feature
 from .recovery import find_recoveries
 
 
@@ -125,6 +127,27 @@ class FilesMixin:
                 self.doc.export(path)
             except Exception as e:  # kernel or I/O error
                 QMessageBox.warning(self, "Export failed", str(e))
+
+    def file_import(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Import", "", "STEP (*.step *.stp)")
+        if path:
+            self.import_file(path)
+
+    def import_file(self, path: str) -> bool:
+        """Add the solid bodies of a STEP file as an import step (at the rollback marker)."""
+        try:
+            data = imports.read(path)
+        except ValueError as e:
+            QMessageBox.warning(self, "Import failed", str(e))
+            return False
+        name = os.path.splitext(data["name"])[0]
+        if not self.commit(Feature("import", name, imported=data)):
+            return False
+        self.refresh()
+        self.view.frame_all()
+        n = data["bodies"]
+        self.statusBar().showMessage(f"Imported {data['name']}: {n} bod{'y' if n == 1 else 'ies'}.", 6000)
+        return True
 
     def closeEvent(self, e):
         if not self._confirm_discard():

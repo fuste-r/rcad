@@ -211,11 +211,14 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
 
     def _build_file_toolbar(self):
         file_tb = self.addToolBar("File")
-        for text, slot, sc in [("📄", self.file_new, QKeySequence.New), ("📂", self.file_open, QKeySequence.Open),
-                               ("💾", self.file_save, QKeySequence.Save),
-                               ("📋", self.file_save_as, QKeySequence.SaveAs),
-                               ("📤", self.file_export, None)]:
-            a = self._act(text, slot, shortcut=sc)
+        for text, slot, sc, tip in [("📄", self.file_new, QKeySequence.New, "New project"),
+                                    ("📂", self.file_open, QKeySequence.Open, "Open a project"),
+                                    ("💾", self.file_save, QKeySequence.Save, "Save"),
+                                    ("📋", self.file_save_as, QKeySequence.SaveAs, "Save as"),
+                                    ("📥", self.file_import, QKeySequence("Ctrl+I"),
+                                     "Import the solid bodies of a STEP file (Ctrl+I)"),
+                                    ("📤", self.file_export, None, "Export the model as STEP or STL")]:
+            a = self._act(text, slot, tip, shortcut=sc)
             file_tb.addAction(a)
             self.addAction(a)
         file_tb.addSeparator()
@@ -829,6 +832,10 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
             return
         if f.kind == "pattern":
             self._pattern_session(f, "Edit pattern", new=False)
+            return
+        if f.kind == "import":
+            self.statusBar().showMessage(f"{f.label()}: nothing to set. Move it with Move body, or delete it "
+                                         "and import the file again.", 8000)
             return
         if f.kind == "plane":
             self._plane_session(f, "Edit plane", new=False)

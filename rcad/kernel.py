@@ -16,13 +16,13 @@ from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
 from OCP.BRepExtrema import BRepExtrema_DistShapeShape
 from OCP.gp import gp_Pnt
 
-from . import construction, holes, patterns, refs
+from . import construction, holes, imports, patterns, refs
 from .sketch import Sketch, SketchPlane
 from .units import MM, UNITS, Unit
 
 FORMAT_VERSION = 1
 KINDS = ("sketch", "extrude", "revolve", "sweep", "loft", "pushpull", "fillet", "chamfer", "move", "mirror", "hole",
-         "shell", "thicken", "pattern", "plane", "axis")
+         "shell", "thicken", "pattern", "plane", "axis", "import")
 
 
 @dataclass
@@ -56,6 +56,7 @@ class Feature:
     hole: dict | None = None  # hole: its settings (see holes.new_hole); `face` is (centre, normal) on its face
     pattern: dict | None = None  # pattern: its settings (see patterns.new_pattern); section_refs: the steps it repeats
     datum: dict | None = None  # plane/axis: its settings and where it is (see construction)
+    imported: dict | None = None  # import: the file's name and bodies (see imports.read)
     datum_ref: int = -1  # the plane step a sketch (or plane) is on; the axis step a pattern or revolve uses
 
     def label(self, unit: Unit = MM) -> str:
@@ -85,6 +86,8 @@ class Feature:
             return " ".join(parts) + f" x{len(self.ref_sigs)}"
         if self.kind == "hole" and self.hole:
             return holes.describe(self.hole)
+        if self.kind == "import" and self.imported:
+            return imports.describe(self.imported)
         if self.kind in ("plane", "axis") and self.datum:
             return construction.describe(self.datum, unit)
         if self.kind == "pattern" and self.pattern:
@@ -118,6 +121,8 @@ class Feature:
             d["pattern"] = self.pattern
         if self.datum is not None:
             d["datum"] = self.datum
+        if self.imported is not None:
+            d["imported"] = self.imported
         if self.datum_ref >= 0:
             d["datum_ref"] = self.datum_ref
         if self.sketch:
@@ -142,7 +147,7 @@ class Feature:
                        offset=tuple(map(float, d.get("offset", (0.0, 0.0, 0.0)))), angle=d.get("angle", 0.0),
                        rot_axis=d.get("rot_axis", "z"), plane=d.get("plane", "YZ"), copy=d.get("copy", False),
                        hole=d.get("hole"), pattern=d.get("pattern"), datum=d.get("datum"),
-                       datum_ref=d.get("datum_ref", -1))
+                       datum_ref=d.get("datum_ref", -1), imported=d.get("imported"))
 
 
 @dataclass
@@ -686,6 +691,10 @@ class Document:
             return self._shell(part, f)
         if f.kind == "pattern":
             return self._pattern(part, f)
+        if f.kind == "import":
+            if not f.imported or not f.imported.get("brep"):
+                raise ValueError("the imported part is missing from the project")
+            return self._combine(part, imports.unpack(f.imported["brep"]), False)
         if f.kind in ("fillet", "chamfer"):
             if part is None:
                 raise ValueError("nothing to modify")
