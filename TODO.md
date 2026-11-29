@@ -66,7 +66,7 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 - [ ] More sketch tools: splines (including freehand strokes cleaned up into a few lines, arcs, and curves), ellipses, polygons, sketch fillet and chamfer, sketch move/rotate/scale, and linear and circular sketch patterns.
 - [x] Per-body colour and transparency, plus isolate.
 - [x] Export 3MF, keeping each body apart with its name and colour.
-- [ ] Export sketches as DXF, with construction geometry on its own layer.
+- [x] Export sketches as DXF, with construction geometry on its own layer.
 
 ## P2: Workflow and inspection
 

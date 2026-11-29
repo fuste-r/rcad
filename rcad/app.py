@@ -146,6 +146,7 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
                                 ("Pattern this step…", "", lambda: self.pattern(self._current_step())),
                                 ("Mirror this step…", "", lambda: self.mirror_step(self._current_step())),
                                 ("Sketch on this plane", "", lambda: self.sketch_on_step(self._current_step())),
+                                ("Export as DXF…", "", lambda: self.export_sketch_dxf(self._current_step())),
                                 ("Roll back to here", "", self.roll_to_current),
                                 ("Roll to end", "", lambda: self.roll_to(None)),
                                 ("Delete", "Delete", self.delete_feature)):
@@ -965,6 +966,8 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
         plane = i is not None and self.doc.features[i].kind == "plane"
         for a in self.step_actions:
             if a.text() == "Sketch on this plane" and not plane:
+                continue
+            if a.text() == "Export as DXF…" and not (i is not None and self.doc.features[i].kind == "sketch"):
                 continue
             if not marker or a.text() == "Roll to end":
                 menu.addAction(a)

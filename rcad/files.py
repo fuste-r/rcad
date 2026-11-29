@@ -6,7 +6,7 @@ import time
 
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 
-from . import imports
+from . import dxf, imports
 from .kernel import Document, Feature
 from .recovery import find_recoveries
 
@@ -127,6 +127,27 @@ class FilesMixin:
                 self.doc.export(path)
             except Exception as e:  # kernel or I/O error
                 QMessageBox.warning(self, "Export failed", str(e))
+
+    def export_sketch_dxf(self, i: int | None, path: str | None = None) -> bool:
+        """Write sketch step i as DXF (asking where, unless path is given)."""
+        if i is None or not 0 <= i < len(self.doc.features) or self.doc.features[i].kind != "sketch":
+            return False
+        f = self.doc.features[i]
+        if path is None:
+            name = "".join(ch for ch in (f.name or "sketch") if ch.isalnum() or ch in " -_").strip() or "sketch"
+            path, _ = QFileDialog.getSaveFileName(self, "Export sketch", f"{name}.dxf", "DXF (*.dxf)")
+            if not path:
+                return False
+            if not path.lower().endswith(".dxf"):
+                path += ".dxf"
+        try:
+            n = dxf.write(f.sketch, path)
+        except Exception as e:  # I/O error
+            QMessageBox.warning(self, "Export failed", str(e))
+            return False
+        parts = [f"{v} {k if v != 1 else k[:-1]}" for k, v in n.items() if v]
+        self.statusBar().showMessage(f"Exported {f.name or 'the sketch'} as DXF: {', '.join(parts) or 'empty'}.", 6000)
+        return True
 
     def file_import(self):
         path, _ = QFileDialog.getOpenFileName(self, "Import", "", "STEP (*.step *.stp)")

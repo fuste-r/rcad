@@ -1,0 +1,47 @@
+"""Sketches as DXF, for laser cutters, CNC routers and other CAD programs: lines, circles and arcs as
+true DXF entities (not chopped into polylines), in the sketch's own 2D coordinates, in millimetres.
+Construction geometry goes on its own dashed layer, so it is easy to hide or delete."""
+from __future__ import annotations
+
+import math
+import os
+
+from .sketch import Sketch
+
+LAYER = "Sketch"
+CONSTRUCTION = "Construction"
+
+
+def write(sk: Sketch, path: str) -> dict:
+    """Write the sketch to path; returns how many of each were written {"lines", "circles", "arcs"}."""
+    import ezdxf
+    from ezdxf import units
+    doc = ezdxf.new("R2010", setup=True)  # setup: the standard line types (DASHED)
+    doc.units = units.MM
+    doc.header["$MEASUREMENT"] = 1  # metric
+    doc.layers.add(LAYER, color=7)
+    doc.layers.add(CONSTRUCTION, color=8, linetype="DASHED")
+    msp = doc.modelspace()
+    p = sk.points
+    counts = {"lines": 0, "circles": 0, "arcs": 0}
+
+    def layer(kind, i):
+        return {"layer": CONSTRUCTION if sk.is_construction(kind, i) else LAYER}
+
+    for i, (a, b) in enumerate(sk.lines):
+        msp.add_line(tuple(p[a]), tuple(p[b]), dxfattribs=layer("l", i))
+        counts["lines"] += 1
+    for i, (c, r) in enumerate(sk.circles):
+        msp.add_circle(tuple(p[c]), float(r), dxfattribs=layer("c", i))
+        counts["circles"] += 1
+    for i in range(len(sk.arcs)):
+        (cu, cv), r, a0, sweep = sk.arc_geometry(i)
+        if sweep >= 2 * math.pi - 1e-12:  # a full turn is a circle
+            msp.add_circle((cu, cv), r, dxfattribs=layer("a", i))
+        else:  # counter-clockwise from start to end, as in the sketch
+            msp.add_arc((cu, cv), r, math.degrees(a0), math.degrees(a0 + sweep), dxfattribs=layer("a", i))
+        counts["arcs"] += 1
+    tmp = path + ".tmp"
+    doc.saveas(tmp)
+    os.replace(tmp, path)  # never a half-written file
+    return counts
