@@ -385,12 +385,22 @@ class ConstraintsMixin:
         self.view.set_dim_active(next((i for i, x in enumerate(sk.constraints) if x is c), None))
 
         def preview(values):
+            old_value, points = c.value, [list(p) for p in sk.points]
+            tangent = _tangent_lines(sk, c)
+            before = {li: _direction(sk, li) for li in tangent}
             c.value = values["value"]
             for other in sk.constraints:  # an offset's distances change together
                 if c.group and other.group == c.group and other.value is not None:
                     other.value = c.value
             sk.version += 1
-            return None if self._solve_sketch() else f"Can't solve the sketch ({sk.status})"
+            if not self._solve_sketch():
+                return f"Can't solve the sketch ({sk.status})"
+            if any(float(before[li] @ _direction(sk, li)) <= 0 for li in tangent):
+                c.value, sk.points = old_value, points  # a line it rounds would turn back on itself
+                sk.version += 1
+                self._solve_sketch()
+                return "Too big for the lines it joins"
+            return None
 
         def restore():
             self.view.set_dim_active(None)
@@ -410,3 +420,16 @@ class ConstraintsMixin:
 
         items = [Number("value", "Value", c.value, lo=1e-6, hi=1e6)]
         self._open_session(title, items, preview, lambda: None, restore, done)
+
+
+def _tangent_lines(sk, c) -> list[int]:
+    """For a radius dimension, the lines its arc is tangent to (a sketch fillet's lines)."""
+    if c.kind != "radius":
+        return []
+    return [k.refs[0] for k in sk.constraints if k.kind == "tangent" and k.refs[1] == c.refs[0]]
+
+
+def _direction(sk, li):
+    import numpy as np
+    a, b = sk.lines[li]
+    return np.asarray(sk.points[b], float) - np.asarray(sk.points[a], float)

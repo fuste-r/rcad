@@ -31,6 +31,8 @@ SHORTCUTS = [
     ("sketch", "C", "Circle", "tool:circle"),
     ("sketch", "A", "Arc", "tool:arc"),
     ("sketch", "Shift+A", "Tangent arc", "tool:tarc"),
+    ("sketch", "Y", "Polygon (type the number of sides)", "tool:polygon"),
+    ("sketch", "G", "Fillet: round the selected corner, or click corners", "sketch_fillet"),
     ("sketch", "T", "Trim", "tool:trim"),
     ("sketch", "O", "Offset the selected curves", "offset_selection"),
     ("sketch", "D", "Dimension the selection (length, distance, Ø or radius)", "shortcut_dimension"),

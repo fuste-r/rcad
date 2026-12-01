@@ -310,9 +310,10 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
         self.tool_actions = {}
         draw = []
         for name, text in [("select", "⌖ Select"), ("line", "╱ Line"), ("rect", "⬜ Rectangle"),
-                           ("circle", "◯ Circle"), ("arc", "◠ Arc"),
-                           ("tarc", "◡ Tangent arc"), ("trim", "✂ Trim")]:
-            a = act(text, lambda _=False, n=name: self.set_tool(n), checkable=True)
+                           ("circle", "◯ Circle"), ("polygon", "⬡ Polygon"), ("arc", "◠ Arc"),
+                           ("tarc", "◡ Tangent arc"), ("fillet", "◜ Fillet"), ("trim", "✂ Trim")]:
+            a = act(text, (lambda _=False: self.sketch_fillet()) if name == "fillet"
+                    else (lambda _=False, n=name: self.set_tool(n)), checkable=True)
             group.addAction(a)
             a.setChecked(name == "select")
             self.tool_actions[name] = a

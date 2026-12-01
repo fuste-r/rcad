@@ -8,6 +8,7 @@ import numpy as np
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
 
+from . import sketch_shapes
 from .sketch import Constraint, end_direction, tangent_arc
 from .offset import chains, offset, OffsetError
 from .tool_bar import Choice, Number
@@ -203,7 +204,7 @@ class SketchToolsMixin:
         if mods is None:
             mods = QApplication.keyboardModifiers()
         start = self.pending if self.tool == "line" else None
-        last = self.pending is not None and (self.tool == "circle" or (self.tool == "arc" and self._arc_start))
+        last = self.pending is not None and (self.tool in ("circle", "polygon") or (self.tool == "arc" and self._arc_start))
         tangent = None
         if start is not None and start[0] is not None:  # a line leaving an arc's end: snap along its tangent
             came = end_direction(self.sketch, start[0], prefer=self._chain_item)
@@ -283,16 +284,100 @@ class SketchToolsMixin:
                 sel.add(hit)
             self._update_regions()
             return
+        if self.tool == "fillet":
+            corner = self._corner_at(x, y)
+            if corner is None or not self._fillet_corner(corner):
+                self._sketch_undo.get(self.sketch_index, [None]).pop()  # nothing changed: no undo step
+            return
         snap = self._snap(x, y, mods)
         if snap is None:
             return
         self._draw_at(snap.point, snap.uv, snap)
+
+    # ---- polygon and fillet
+    polygon_sides = 6  # the last number of sides used
+
+    def _polygon_n(self) -> int:
+        n = self.fields.locked("N") if self.fields.active else None
+        n = int(round(n)) if n is not None else self.polygon_sides
+        return max(3, min(64, n))
+
+    fillet_radius = 2.0  # the last fillet radius used (mm)
+    _fillet_dim = None  # the last fillet's radius dimension: its value (as edited) is used next
+
+    def _corner_at(self, x, y) -> int | None:
+        """The corner under view point (x, y): a point, or the nearer end of a line."""
+        hit = self.view.pick_sketch(x, y)
+        if hit is None:
+            return None
+        kind, i = hit
+        if kind == "p":
+            return i
+        if kind == "l":
+            uv = self.view.sketch_uv(x, y)
+            a, b = self.sketch.lines[i]
+            if uv is None:
+                return None
+            return a if math.dist(uv, self.sketch.points[a]) <= math.dist(uv, self.sketch.points[b]) else b
+        return None
+
+    def _selected_corner(self) -> int | None:
+        """The corner the sketch selection names: one point, or two lines that share an end."""
+        sel = self.view.sketch_sel
+        pts = [i for k, i in sel if k == "p"]
+        lines = [i for k, i in sel if k == "l"]
+        if len(pts) == 1 and not lines:
+            return pts[0]
+        if len(lines) == 2 and not pts:
+            shared = set(self.sketch.lines[lines[0]]) & set(self.sketch.lines[lines[1]])
+            if len(shared) == 1:
+                return shared.pop()
+        return None
+
+    def sketch_fillet(self):
+        """Fillet: round the selected corner (a point, or two lines meeting there) right away; with no
+        corner selected, pick the fillet tool and click corners."""
+        if self.mode != "sketch":
+            return
+        corner = self._selected_corner()
+        if corner is None:
+            self.set_tool("fillet")
+            self.statusBar().showMessage("Click a corner where two lines meet to round it.", 6000)
+            return
+        self.tool_actions[self.tool].setChecked(True)  # the corner is done at once: the tool stays
+        self._push_sketch_undo()
+        if not self._fillet_corner(corner):
+            self._sketch_undo.get(self.sketch_index, [None]).pop()
+
+    def _fillet_corner(self, p: int) -> bool:
+        """Round corner p (with the last radius, or less if that doesn't fit), then open its radius
+        to be typed or dragged. False (with the reason shown) if it can't be rounded."""
+        sk = self.sketch
+        if self._fillet_dim is not None and self._fillet_dim.value:
+            self.fillet_radius = self._fillet_dim.value
+        try:
+            _, most = sketch_shapes.fillet_limit(sk, p)
+            r = self.fillet_radius if self.fillet_radius < most * 0.95 else most / 2
+            before = sk.to_dict()
+            dim = sketch_shapes.fillet(sk, p, r)
+        except ValueError as e:
+            self.statusBar().showMessage(f"Can't round this corner: {e}.", 6000)
+            return False
+        self.view.sketch_sel.clear()
+        if not self._solve_sketch():
+            self._restore_sketch(before, self.sketch_index)
+            self.statusBar().showMessage("Can't round this corner: the sketch wouldn't solve with it.", 6000)
+            return False
+        self.fillet_radius, self._fillet_dim = r, sk.constraints[dim]
+        self.edit_dimension(dim)  # the radius, to type or drag
+        return True
 
     # ---- sizes typed while drawing
     FIELD_SPECS = {
         "line": [("L", "L", "length"), ("A", "∠", "angle")],
         "rect": [("W", "W", "length"), ("H", "H", "length")],
         "circle": [("D", "Ø", "length")],
+        "polygon": [("N", "Sides", "count"), ("D", "Ø", "length")],  # Ø across the corners
         "arc": [("R", "R", "length"), ("S", "∠", "angle")],  # radius, then the angle it sweeps
         "tarc": [("R", "R", "length"), ("S", "∠", "angle")],
     }
@@ -315,7 +400,7 @@ class SketchToolsMixin:
             if h is not None:
                 dv = h if h < 0 else math.copysign(h, dv)
             return p0[0] + du, p0[1] + dv
-        if self.tool == "circle":
+        if self.tool in ("circle", "polygon"):
             d = f.locked("D")
             if d is None:
                 return uv
@@ -375,6 +460,8 @@ class SketchToolsMixin:
             return {"W": abs(du), "H": abs(dv)}
         if self.tool == "circle":
             return {"D": 2 * math.hypot(du, dv)}
+        if self.tool == "polygon":
+            return {"N": self._polygon_n(), "D": 2 * math.hypot(du, dv)}
         if self.tool == "tarc":
             hit = self._tangent_arc(p0, uv)
             return {"R": abs(hit[2]), "S": hit[3]} if hit is not None else {"R": 0.0, "S": 0.0}
@@ -613,6 +700,24 @@ class SketchToolsMixin:
                 self._show_drawn({"tool": "circle", "circle": ci})
             else:
                 self.set_tool("select")
+        elif self.tool == "polygon":
+            if self.pending is None:  # the centre
+                self.pending = (pi, uv)
+                self._start_fields()
+                return
+            c_idx, c_uv = self.pending
+            n = self._polygon_n()
+            if math.dist(c_uv, uv) > 1e-9:
+                self.polygon_sides = n
+                c = c_idx if c_idx is not None else sk.add_point(*c_uv)
+                ci, _ = sketch_shapes.polygon(sk, c, uv, n)
+                cons = start_snap.constraints(c) if start_snap is not None and c_idx is None else []
+                self._auto_constrain(cons)
+                self._solve_sketch()
+                self.set_tool("select")
+                self._show_drawn({"tool": "circle", "circle": ci})  # its Ø box resizes it
+            else:
+                self.set_tool("select")
         elif self.tool == "arc":
             if self.pending is None:  # the centre
                 self.pending = (pi, uv)
@@ -741,6 +846,12 @@ class SketchToolsMixin:
             self.view.preview = [np.array([pl.to3d(*p) for p in c])]
         elif self.tool == "circle":
             self.view.preview = [np.array(Viewport._circle_world(pl, p0, math.dist(p0, uv)))]
+        elif self.tool == "polygon":
+            n, r = self._polygon_n(), math.dist(p0, uv)
+            a0 = math.atan2(uv[1] - p0[1], uv[0] - p0[0])
+            self.view.preview = [np.array([pl.to3d(p0[0] + r * math.cos(a0 + 2 * math.pi * k / n),
+                                                   p0[1] + r * math.sin(a0 + 2 * math.pi * k / n))
+                                           for k in range(n + 1)])]
         elif self.tool == "tarc":
             hit = self._tangent_arc(p0, uv)
             if hit is None:  # straight on: show the direction it would leave in
