@@ -57,7 +57,7 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 - [ ] Add explicit boolean intersection and improve body-aware union/subtract workflows. Keep disconnected solids independently selectable and editable.
 - [x] Add construction planes (offset, midway, angled about an edge) and axes (round edge/face, straight edge, two faces, two centres); sketches, patterns and revolves can use them.
 - [x] Mirror a step across a world or construction plane; mirror bodies across, and turn them about, construction planes and axes.
-- [ ] Split body by a plane; mirror across a picked face directly (today: make a plane on the face at offset 0).
+- [x] Split body by a plane (world, construction or a picked face; keep both or one side); mirror across a picked face directly.
 - [ ] Extend push/pull beyond planar faces where the geometry kernel supports a predictable result. Otherwise, make unsupported face types explicit in the UI and error messages.
 - [x] Extrude taper: an angle the sides lean in (or out, when negative) toward the far end, for draft and for a pyramid or cone in one step; holes in the profile lean the other way so every wall drafts alike.
 - [ ] Revolve with travel along the axis for threads and springs (angles above 360°).

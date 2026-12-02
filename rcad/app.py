@@ -289,7 +289,10 @@ class MainWindow(SketchTransformMixin, FilesMixin, SelectionMixin, ConstraintsMi
             act("◐ Fillet", self.fillet, "Round the selected edges"),
             act("◺ Chamfer", self.chamfer, "Bevel the selected edges"),
             act("✥ Move body", self.move_bodies, "Move or rotate the selected bodies (double-click selects one)"),
-            act("⇋ Mirror body", self.mirror_bodies, "Mirror the selected bodies across a plane"),
+            act("⇋ Mirror body", self.mirror_bodies, "Mirror the selected bodies across a plane (or a flat face "
+                "selected with them)"),
+            act("⫽ Split body", self.split_bodies, "Cut the selected bodies in two along a plane (or a flat "
+                "face selected with them)"),
             None,
             act("🗑 Delete feature", self.delete_feature, "Delete the highlighted feature"),
         ])
@@ -894,6 +897,9 @@ class MainWindow(SketchTransformMixin, FilesMixin, SelectionMixin, ConstraintsMi
             return
         if f.kind == "mirror":
             self._mirror_session(f, "Edit mirror", new=False)
+            return
+        if f.kind == "split":
+            self._split_session(f, "Edit split", new=False)
             return
         if f.kind == "hole":
             self._hole_session(f, "Edit hole", new=False)

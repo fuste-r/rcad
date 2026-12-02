@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QMessageBox
 
 from . import datum, holes, patterns, refs
 from .dialogs import LoftDialog, SweepDialog
-from .kernel import Feature
+from .kernel import Document, Feature
 from .sketch import Sketch
 from .tool_bar import Choice, Number
 
@@ -203,16 +203,37 @@ class ModelToolsMixin:
     ROT_AXES = [("x", "X axis"), ("y", "Y axis"), ("z", "Z axis")]
     MIRROR_PLANES = [("YZ", "YZ plane"), ("XZ", "XZ plane"), ("XY", "XY plane")]
 
-    def _body_feature(self, kind: str) -> Feature | None:
-        """A new move/mirror feature on the selected bodies, or None (with a hint) if none are."""
-        bodies = self._selected_bodies()
+    def _bodies_and_face(self):
+        """(bodies, face): the bodies whose every face is selected, and one more flat face selected
+        with them (or None); (None, None) when the selection isn't that."""
+        v, mesh = self.view, self.doc.mesh
+        if mesh is None or not v.sel_faces or v.sel_edges or v.sel_verts or self.mode != "model":
+            return None, None
+        faces = {f for f in v.sel_faces if 0 <= f < len(mesh.faces)}
+        bodies = [b for b in sorted({mesh.face_body[f] for f in faces}) if self._body_faces(b) <= faces]
         if not bodies:
+            return None, None
+        left = faces - set().union(*(self._body_faces(b) for b in bodies))
+        if not left:
+            return bodies, None
+        if len(left) == 1 and mesh.faces[next(iter(left))].normal is not None:
+            return bodies, next(iter(left))
+        return None, None
+
+    def _body_feature(self, kind: str) -> Feature | None:
+        """A new move/mirror/split feature on the selected bodies (for mirror and split, with a flat
+        face selected too: across that face's plane), or None (with a hint) if none are."""
+        bodies, face = self._bodies_and_face()
+        if not bodies or (face is not None and kind == "move"):
+            extra = "" if kind == "move" else " Select a flat face too to use its plane."
             QMessageBox.information(self, kind.title(), "Select a body first: double-click it (Ctrl adds more), "
-                                                        "or Ctrl+A for all of them.")
+                                                        "or Ctrl+A for all of them." + extra)
             return None
         solids = self.doc.part.solids()
         sigs = [refs.body_signature(solids[b]) for b in bodies if b < len(solids)]
-        f = Feature(kind, ref_sigs=sigs, copy=kind == "mirror")
+        if face is not None:
+            sigs.append(refs.face_signature(refs.Topology(self.doc.part), self.doc.mesh._face_shapes[face]))
+        f = Feature(kind, ref_sigs=sigs, copy=kind == "mirror", plane="face" if face is not None else "YZ")
         self._clear_model_selection()  # the faces renumber as the bodies move
         self._update_regions()
         return f
@@ -226,6 +247,57 @@ class ModelToolsMixin:
         f = self._body_feature("mirror")
         if f is not None:
             self._mirror_session(f, "Mirror", new=True)
+
+    SPLIT_KEEP = [("both", "Both"), ("above", "Above"), ("below", "Below")]
+
+    def split_bodies(self):
+        """Cut the selected bodies in two along a plane: a flat face selected with them, the selected
+        construction plane, or a world plane (at first through the bodies' middle)."""
+        sel = self.plane_step(self.view.sel_plane)
+        f = self._body_feature("split")
+        if f is None:
+            return
+        if f.plane != "face":
+            if sel is not None:
+                f.plane, f.datum_ref = "ref", sel
+            else:
+                f.plane = "XY"
+                f.value = self._bodies_middle(f, "XY")
+        self._split_session(f, "Split", new=True)
+
+    @staticmethod
+    def _bodies_middle(f: Feature, plane: str) -> float:
+        """Where world plane `plane` halves f's bodies (their bounding boxes), along its normal."""
+        boxes = [g for g in f.ref_sigs if g.get("kind") == "body"]
+        if not boxes:
+            return 0.0
+        k = "xyz".index(Document.PLANE_NORMALS[plane])
+        lo, hi = min(g["min"][k] for g in boxes), max(g["max"][k] for g in boxes)
+        return float(round((lo + hi) / 2, 6))
+
+    def _plane_choices(self, f: Feature, new: bool) -> list:
+        """A mirror's or split's planes: the world planes, the plane steps before it, and the face
+        picked with the bodies (if one was)."""
+        face = [("face", "Picked face")] if any(g.get("kind") == "face" for g in f.ref_sigs) else []
+        return face + self.MIRROR_PLANES + self.plane_steps(self._step_position(f, new))
+
+    def _split_session(self, f: Feature, title: str, new: bool):
+        items = [Choice("plane", "By", self._plane_choices(f, new), self._ref_choice(f.plane, f)),
+                 Number("offset", "At", f.value, lo=-1e5, hi=1e5),
+                 Choice("keep", "Keep", self.SPLIT_KEEP, f.keep)]
+
+        def apply(f, v):
+            plane = self._take_ref(f, v["plane"])
+            if plane != f.plane and plane in Document.PLANE_NORMALS:  # another world plane: through the middle
+                v["offset"] = self._bodies_middle(f, plane)
+                field = self.tool_bar.fields["offset"]
+                field.blockSignals(True)
+                field.set_value(v["offset"])
+                field.blockSignals(False)
+            f.plane, f.value, f.keep = plane, v["offset"], v["keep"]
+            self.tool_bar.show_item("offset", plane in Document.PLANE_NORMALS)
+
+        self._begin_session(title, items, f, new, apply)
 
     @staticmethod
     def _ref_choice(value: str, f: Feature) -> str:
@@ -263,7 +335,7 @@ class ModelToolsMixin:
         self._begin_session(title, items, f, new, apply)
 
     def _mirror_session(self, f: Feature, title: str, new: bool):
-        planes = self.MIRROR_PLANES + self.plane_steps(self._step_position(f, new))
+        planes = self._plane_choices(f, new)
         items = [Choice("plane", "Plane", planes, self._ref_choice(f.plane, f)),
                  Number("offset", "At", f.value, lo=-1e5, hi=1e5),
                  Choice("copy", "Keep", self.MOVE_COPY, "copy" if f.copy else "move")]
@@ -271,7 +343,7 @@ class ModelToolsMixin:
         def apply(f, v):
             f.value, f.copy = v["offset"], v["copy"] == "copy"
             f.plane = self._take_ref(f, v["plane"])
-            self.tool_bar.show_item("offset", f.plane != "ref")  # a plane step is where it is
+            self.tool_bar.show_item("offset", f.plane not in ("ref", "face"))  # a plane step or face is where it is
 
         self._begin_session(title, items, f, new, apply)
 

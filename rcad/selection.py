@@ -109,7 +109,8 @@ class SelectionMixin:
             anchor = np.max([mesh.faces[f].center for f in faces], axis=0)  # beside the body's far corner
             tools = [("✥ Move", self.move_bodies, "Move or rotate the selected bodies (or a copy)"),
                      ("⇋ Mirror", self.mirror_bodies, "Mirror the selected bodies across a plane")]
-            more = self.body_look_tools(bodies)
+            more = [("⫽ Split", self.split_bodies, "Cut the selected bodies in two along a plane")]
+            more += self.body_look_tools(bodies)
             return ("bodies", tuple(bodies), tuple(label for label, _, _ in more)), anchor, tools, more, None
         if v.sel_edges and not v.sel_faces and mesh is not None:
             edges = sorted(e for e in v.sel_edges if 0 <= e < len(mesh.edges))

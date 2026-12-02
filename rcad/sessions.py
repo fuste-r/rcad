@@ -154,7 +154,7 @@ class SessionsMixin:
         self._push_undo()
         snapshot = {k: copy.deepcopy(getattr(f, k)) for k in ("value", "cut", "auto", "axis", "offset", "angle",
                                                               "rot_axis", "plane", "copy", "hole", "face", "pattern",
-                                                              "datum", "datum_ref", "taper")}
+                                                              "datum", "datum_ref", "taper", "keep")}
         if new:
             self.doc.add(f)
 

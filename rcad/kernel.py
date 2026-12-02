@@ -9,7 +9,7 @@ import tempfile
 from dataclasses import dataclass, field
 
 import numpy as np
-from build123d import (Axis, Compound, Edge, GeomType, Kind, Plane, Shape, Solid, Vector, Wire, export_step,
+from build123d import (Axis, Compound, Edge, GeomType, Keep, Kind, Plane, Shape, Solid, Vector, Wire, export_step,
                        export_stl, loft, offset)
 
 from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
@@ -21,7 +21,7 @@ from .sketch import Sketch, SketchPlane
 from .units import MM, UNITS, Unit
 
 FORMAT_VERSION = 1
-KINDS = ("sketch", "extrude", "revolve", "sweep", "loft", "pushpull", "fillet", "chamfer", "move", "mirror", "hole",
+KINDS = ("sketch", "extrude", "revolve", "sweep", "loft", "pushpull", "fillet", "chamfer", "move", "mirror", "split", "hole",
          "shell", "thicken", "pattern", "plane", "axis", "import")
 
 
@@ -59,6 +59,7 @@ class Feature:
     imported: dict | None = None  # import: the file's name and bodies (see imports.read)
     datum_ref: int = -1  # the plane step a sketch (or plane) is on; the axis step a pattern or revolve uses
     taper: float = 0.0  # extrude: degrees the sides lean in toward the far end (< 0: out)
+    keep: str = "both"  # split: "both" pieces, or only the one "above" or "below" the plane (along its normal)
 
     def label(self, unit: Unit = MM) -> str:
         if self.kind == "sketch":
@@ -100,10 +101,14 @@ class Feature:
         if self.kind == "thicken":
             way = "out" if self.value > 0 else "in"
             return f"Thicken {way} {unit.fmt(abs(self.value))} x{len(self.ref_sigs)}"
-        if self.kind == "mirror":
-            keep = " (copy)" if self.copy else ""
-            across = f"plane #{self.datum_ref}" if self.plane == "ref" else f"{self.plane} at {unit.fmt(self.value)}"
-            return f"Mirror {across}{keep} x{len(self.ref_sigs)}"
+        if self.kind in ("mirror", "split"):
+            across = (f"plane #{self.datum_ref}" if self.plane == "ref" else "a face" if self.plane == "face"
+                      else f"{self.plane} at {unit.fmt(self.value)}")
+            n = sum(1 for g in self.ref_sigs if g.get("kind") == "body")
+            if self.kind == "split":
+                keep = "" if self.keep == "both" else f", keep {self.keep}"
+                return f"Split by {across}{keep} x{n}"
+            return f"Mirror {across}{' (copy)' if self.copy else ''} x{n}"
         return f"{self.kind.title()} {unit.fmt(self.value)} x{len(self.edges)}"
 
     def to_dict(self) -> dict:
@@ -129,6 +134,8 @@ class Feature:
             d["datum_ref"] = self.datum_ref
         if self.taper:
             d["taper"] = self.taper
+        if self.keep != "both":
+            d["keep"] = self.keep
         if self.sketch:
             d["sketch"] = self.sketch.to_dict()
         return d
@@ -151,7 +158,8 @@ class Feature:
                        offset=tuple(map(float, d.get("offset", (0.0, 0.0, 0.0)))), angle=d.get("angle", 0.0),
                        rot_axis=d.get("rot_axis", "z"), plane=d.get("plane", "YZ"), copy=d.get("copy", False),
                        hole=d.get("hole"), pattern=d.get("pattern"), datum=d.get("datum"),
-                       datum_ref=d.get("datum_ref", -1), imported=d.get("imported"), taper=float(d.get("taper", 0.0)))
+                       datum_ref=d.get("datum_ref", -1), imported=d.get("imported"), taper=float(d.get("taper", 0.0)),
+                       keep=d.get("keep", "both"))
 
 
 @dataclass
@@ -216,6 +224,47 @@ class MeshData:
 
 def _vec(v) -> np.ndarray:
     return np.array([v.X, v.Y, v.Z], dtype=float)
+
+
+_v3 = _vec
+
+TOUCH = 1e-6  # bodies this close (mm) touch, and join when one of them is new
+
+
+def _touch(a, b) -> bool:
+    ba, bb = a.bounding_box(), b.bounding_box()
+    if np.any(_vec(ba.max) < _vec(bb.min) - TOUCH) or np.any(_vec(bb.max) < _vec(ba.min) - TOUCH):
+        return False
+    return a.distance_to(b) <= TOUCH
+
+
+def _join(base: list, new: list):
+    """The bodies `base` (kept apart from each other, as they are: say the two halves of a split)
+    with the `new` solids added: each new one fuses with what it touches or overlaps, base bodies
+    or other new ones; the rest stay separate bodies."""
+    items = list(base) + [x for n in new for x in (n.solids() if hasattr(n, "solids") else [n])]
+    first_new = len(base)
+    parent = list(range(len(items)))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for j in range(first_new, len(items)):
+        for i in range(j):
+            if find(i) != find(j) and _touch(items[i], items[j]):
+                parent[find(j)] = find(i)
+    groups: dict[int, list] = {}
+    for i in range(len(items)):
+        groups.setdefault(find(i), []).append(items[i])
+    out = []
+    for g in groups.values():
+        out += g if len(g) == 1 else g[0].fuse(*g[1:]).clean().solids()
+    if not out:
+        return None
+    return out[0] if len(out) == 1 else Compound(out)
 
 
 def _volume(shapes) -> float:
@@ -842,9 +891,11 @@ class Document:
                                      f"or the shape around them") from e
             # Multi-solid parts (e.g. a disconnected model) keep every modified
             # body; fuse into one Part rather than the old Solid(...) container.
-            return modified[0] if len(modified) == 1 else modified[0].fuse(*modified[1:]).clean()
+            return modified[0] if len(modified) == 1 else Compound(modified)  # bodies stay apart
         if f.kind in ("move", "mirror"):
             return self._move_bodies(part, f)
+        if f.kind == "split":
+            return self._split(part, f)
         raise ValueError(f"unknown feature {f.kind}")
 
     AXES = {"x": (1.0, 0.0, 0.0), "y": (0.0, 1.0, 0.0), "z": (0.0, 0.0, 1.0)}
@@ -859,29 +910,15 @@ class Document:
             raise ValueError("no body picked")
         if f.kind == "move" and f.rot_axis not in self.AXES and f.rot_axis != "ref":
             raise ValueError("rotation axis must be X, Y or Z, or an axis step")
-        if f.kind == "mirror" and f.plane not in self.PLANE_NORMALS and f.plane != "ref":
-            raise ValueError("mirror plane must be YZ, XZ or XY, or a plane step")
         turn_about = mirror_at = None
         if f.kind == "move" and f.rot_axis == "ref":
             turn_about = self._datum_at(f.datum_ref, "axis", "its axis")
         if f.kind == "mirror":
-            if f.plane == "ref":
-                at = self._datum_at(f.datum_ref, "plane", "its plane")
-                mirror_at = (tuple(at["origin"]), tuple(at["normal"]))
-            else:
-                n = np.asarray(self.AXES[self.PLANE_NORMALS[f.plane]])
-                mirror_at = (tuple(n * f.value), tuple(n))
+            mirror_at = self._cut_plane(part, f)
         solids = part.solids()
-        scale = max(float(part.bounding_box().diagonal), 1e-6)
-        picked: list[int] = []
-        for k, sig in enumerate(f.ref_sigs):
-            what = "its body" if len(f.ref_sigs) == 1 else f"body {k + 1} of {len(f.ref_sigs)}"
-            i = refs.resolve_body(solids, sig, scale, what)
-            if i in picked:
-                raise refs.RefError(f"{what} now matches the same body as another picked body")
-            picked.append(i)
-        f.ref_sigs = [refs.body_signature(solids[i]) for i in picked]  # follow the bodies
-        out = [s for j, s in enumerate(solids) if j not in picked]
+        picked = self._picked_bodies(part, f)
+        rest = [s for j, s in enumerate(solids) if j not in picked]
+        out = []
         for i in picked:
             s = solids[i]
             if f.kind == "move":
@@ -896,7 +933,72 @@ class Document:
             if f.copy:
                 out.append(s)
             out.append(t)
-        return out[0] if len(out) == 1 else out[0].fuse(*out[1:]).clean()
+        return _join(rest, out)
+
+    def _picked_bodies(self, part, f: Feature) -> list[int]:
+        """The solids of `part` that f's body signatures refer to; the signatures follow them."""
+        solids = part.solids()
+        scale = max(float(part.bounding_box().diagonal), 1e-6)
+        sigs = [g for g in f.ref_sigs if g.get("kind", "body") == "body"]
+        if not sigs:
+            raise ValueError("no body picked")
+        picked: list[int] = []
+        for k, sig in enumerate(sigs):
+            what = "its body" if len(sigs) == 1 else f"body {k + 1} of {len(sigs)}"
+            i = refs.resolve_body(solids, sig, scale, what)
+            if i in picked:
+                raise refs.RefError(f"{what} now matches the same body as another picked body")
+            picked.append(i)
+        others = [g for g in f.ref_sigs if g.get("kind", "body") != "body"]
+        f.ref_sigs = [refs.body_signature(solids[i]) for i in picked] + others  # follow the bodies
+        return picked
+
+    def _cut_plane(self, part, f: Feature) -> tuple:
+        """(origin, normal) of a mirror's or split's plane: a world plane at `value`, a plane step, or
+        a picked flat face (found again on `part`; its signature in ref_sigs follows it)."""
+        if f.plane == "ref":
+            at = self._datum_at(f.datum_ref, "plane", "its plane")
+            return tuple(at["origin"]), tuple(at["normal"])
+        if f.plane == "face":
+            k = next((k for k, g in enumerate(f.ref_sigs) if g.get("kind") == "face"), None)
+            if k is None:
+                raise ValueError("its face is missing")
+            topo = refs.Topology(part)
+            face = refs.resolve_face(topo, f.ref_sigs[k], "its face")
+            if face.geom_type != GeomType.PLANE:
+                raise ValueError("its face is no longer flat")
+            f.ref_sigs[k] = refs.face_signature(topo, face)
+            return tuple(_v3(face.center())), tuple(_v3(face.normal_at()))
+        if f.plane not in self.PLANE_NORMALS:
+            raise ValueError(f"{f.kind} plane must be YZ, XZ or XY, a plane step or a face")
+        n = np.asarray(self.AXES[self.PLANE_NORMALS[f.plane]])
+        return tuple(n * f.value), tuple(n)
+
+    def _split(self, part, f: Feature) -> Shape:
+        """Cut the picked bodies in two along a plane; keep both pieces (as separate bodies) or the
+        one above or below it (along the plane's normal)."""
+        if part is None:
+            raise ValueError("nothing to split")
+        if f.keep not in ("both", "above", "below"):
+            raise ValueError("keep must be both, above or below")
+        origin, normal = self._cut_plane(part, f)
+        o, n = np.asarray(origin, float), np.asarray(normal, float)
+        n = n / max(float(np.linalg.norm(n)), 1e-12)
+        solids = part.solids()
+        picked = self._picked_bodies(part, f)
+        out = [s for j, s in enumerate(solids) if j not in picked]
+        for k, i in enumerate(picked):
+            what = "the body" if len(picked) == 1 else f"body {k + 1}"
+            pieces = []
+            for piece in solids[i].split(Plane(origin=tuple(o), z_dir=tuple(n)), keep=Keep.BOTH):
+                if piece is not None:
+                    pieces += piece.solids()
+            above = [q for q in pieces if float((_v3(q.center()) - o) @ n) > 0]
+            below = [q for q in pieces if float((_v3(q.center()) - o) @ n) <= 0]
+            if not above or not below:
+                raise ValueError(f"the plane doesn't cut {what}")
+            out += {"both": above + below, "above": above, "below": below}[f.keep]
+        return out[0] if len(out) == 1 else Compound(out)
 
     def _datum_at(self, i: int, kind: str, what: str) -> dict:
         """Where construction step i (a plane or an axis) is; raises if it is gone or failed."""
@@ -953,7 +1055,7 @@ class Document:
         grow = [patterns.place(x, p) for p in places for x in added]
         cut = [patterns.place(x, p) for p in places for x in removed]
         if grow:
-            part = part.fuse(*grow)
+            part = _join(part.solids(), grow)
         if cut:
             for k, c in enumerate(cut):
                 if _volume(part.intersect(c)) < 1e-9:
@@ -988,7 +1090,7 @@ class Document:
             except Exception as e:
                 raise ValueError("can't thicken that face by that much") from e
             tool = grown[0] if len(grown) == 1 else grown[0].fuse(*grown[1:])
-            return (part.fuse(tool) if f.value > 0 else part.cut(tool)).clean()
+            return _join(part.solids(), [tool]) if f.value > 0 else part.cut(tool).clean()
         solids = part.solids()
         owner = {next((k for k, s in enumerate(solids) if any(face.wrapped.IsSame(g.wrapped) for g in s.faces())),
                       None) for face in faces}
@@ -1007,7 +1109,7 @@ class Document:
         if f.value > 0 and shelled.volume >= body.volume - 1e-9:
             raise ValueError("the walls are too thick for this body")
         rest = [s for j, s in enumerate(solids) if j != k]
-        return shelled if not rest else shelled.fuse(*rest).clean()
+        return shelled if not rest else Compound([shelled, *rest])  # bodies stay apart
 
     @staticmethod
     def _hole(part, f: Feature):
@@ -1045,7 +1147,7 @@ class Document:
             if part is None:
                 raise ValueError("cut needs an existing body")
             return part.cut(solid).clean()
-        return solid if part is None else part.fuse(solid).clean()
+        return solid if part is None else _join(part.solids(), [solid])
 
     # -- files
     def to_dict(self) -> dict:
