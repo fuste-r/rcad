@@ -313,7 +313,8 @@ class MainWindow(SketchTransformMixin, FilesMixin, SelectionMixin, ConstraintsMi
         draw = []
         for name, text in [("select", "⌖ Select"), ("line", "╱ Line"), ("rect", "⬜ Rectangle"),
                            ("circle", "◯ Circle"), ("polygon", "⬡ Polygon"), ("arc", "◠ Arc"),
-                           ("tarc", "◡ Tangent arc"), ("fillet", "◜ Fillet"), ("trim", "✂ Trim")]:
+                           ("tarc", "◡ Tangent arc"), ("fillet", "◜ Fillet"), ("trim", "✂ Trim"),
+                           ("project", "⬚ Project")]:
             a = act(text, (lambda _=False: self.sketch_fillet()) if name == "fillet"
                     else (lambda _=False, n=name: self.set_tool(n)), checkable=True)
             group.addAction(a)
@@ -578,7 +579,8 @@ class MainWindow(SketchTransformMixin, FilesMixin, SelectionMixin, ConstraintsMi
     def _restore_sketch(self, d, index):
         sk = self.doc.features[index].sketch
         restored = Sketch.from_dict(d)
-        for name in ("plane", "points", "lines", "circles", "arcs", "construction", "constraints", "selection"):
+        for name in ("plane", "points", "lines", "circles", "arcs", "construction", "constraints", "selection",
+                     "projected"):
             setattr(sk, name, getattr(restored, name))
         sk.solve()
         self.pending = None

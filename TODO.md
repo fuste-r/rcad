@@ -21,7 +21,8 @@
 - [x] Add sketch arcs and construction geometry. Support closed profiles that combine lines, arcs, and circles.
 - [x] Add a trim tool (click a piece, or drag across several).
 - [x] Add an offset tool for lines, arcs and circles (one dimension edits the whole offset).
-- [ ] Add a split tool and projected model edges; link an offset circle's radius to its original's.
+- [ ] Add a split tool; link an offset circle's radius to its original's.
+- [x] Project model edges into a sketch (J): held reference geometry that follows the part on rebuild.
 - [x] Add radius, tangent (line–arc and arc–arc), and concentric sketch constraints.
 - [x] Add an angle constraint, equal radius, and expression support for dimensions other than distance (any dimension typed with a variable keeps the formula).
 

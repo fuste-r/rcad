@@ -141,6 +141,7 @@ class Sketch:
     constraints: list[Constraint] = field(default_factory=list)
     selection: list[tuple[float, float]] = field(default_factory=list)  # points inside the highlighted regions
     variables: dict[str, float] = field(default_factory=dict)  # expression variables
+    projected: list = field(default_factory=list)  # model edges brought in: {"sig": edge signature, "item": [k, i]}
     status: str = "unsolved"
     dof: int = -1
     version: int = 0  # incremented on edit to enable shape caching
@@ -223,6 +224,18 @@ class Sketch:
     def is_construction(self, kind: str, i: int) -> bool:
         return (kind, i) in self.construction
 
+    def projected_items(self) -> set:
+        """The lines, circles and arcs projected from model edges, as (kind, index)."""
+        return {tuple(pr["item"]) for pr in self.projected}
+
+    def projected_points(self) -> set:
+        """The points of projected geometry (held where their edges fall)."""
+        out = set()
+        for k, i in self.projected_items():
+            out |= {"l": lambda: set(self.lines[i]), "c": lambda: {self.circles[i][0]},
+                    "a": lambda: set(self.arcs[i])}[k]()
+        return out
+
     def set_construction(self, items, on: bool):
         for k, i in items:
             if k in ("l", "c", "a"):
@@ -259,6 +272,8 @@ class Sketch:
         if kind != "p":
             self.construction = {(k, i - (k == kind and i > idx)) for k, i in self.construction
                                  if (k, i) != (kind, idx)}
+            self.projected = [{**pr, "item": [pr["item"][0], pr["item"][1] - (pr["item"][0] == kind and pr["item"][1] > idx)]}
+                              for pr in self.projected if pr["item"] != [kind, idx]]
         kept = []
         for c in self.constraints:
             types = CONSTRAINT_KINDS[c.kind][0]
@@ -278,7 +293,8 @@ class Sketch:
         pts = [s.addPoint2dV(wp, u, v, g) for u, v in self.points]
         lines = [s.addLineSegment(pts[a], pts[b], g) for a, b in self.lines]
         n2 = s.addNormal2d(wp, g)
-        radii = [s.addDistanceV(r, g) for _, r in self.circles]
+        held = self.projected_items()  # a projected circle's size is the edge's, not the solver's
+        radii = [s.addDistanceV(r, g0 if ("c", i) in held else g) for i, (_, r) in enumerate(self.circles)]
         circles = [s.addCircle(pts[c], n2, radii[i], g) for i, (c, _) in enumerate(self.circles)]
         arcs = [s.addArcOfCircle(wp, pts[c], pts[a], pts[b], g) for c, a, b in self.arcs]
         handle_to_constraint = {}
@@ -524,7 +540,8 @@ class Sketch:
                 "circles": [list(c) for c in self.circles], "arcs": [list(a) for a in self.arcs],
                 "construction": sorted([k, i] for k, i in self.construction),
                 "constraints": [asdict(c) for c in self.constraints], "selection": [list(p) for p in self.selection],
-                "version": self.version}
+                "version": self.version, **({"projected": [{"sig": pr["sig"], "item": list(pr["item"])} for pr in self.projected]}
+                                             if self.projected else {})}
 
     @staticmethod
     def from_dict(d: dict) -> "Sketch":
@@ -537,6 +554,7 @@ class Sketch:
         sk.construction = {(k, i) for k, i in d.get("construction", [])}
         sk.constraints = [Constraint(**c) for c in d["constraints"]]
         sk.selection = [tuple(p) for p in d.get("selection", [])]
+        sk.projected = [{"sig": pr["sig"], "item": list(pr["item"])} for pr in d.get("projected", [])]
         sk.version = d.get("version", 0)
         return sk
 

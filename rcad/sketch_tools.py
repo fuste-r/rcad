@@ -8,7 +8,7 @@ import numpy as np
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
 
-from . import sketch_shapes
+from . import projection, sketch_shapes
 from .sketch import Constraint, end_direction, tangent_arc
 from .offset import chains, offset, OffsetError
 from .tool_bar import Choice, Number
@@ -283,6 +283,10 @@ class SketchToolsMixin:
                 sel.clear()
                 sel.add(hit)
             self._update_regions()
+            return
+        if self.tool == "project":
+            if not self._project_at(x, y):
+                self._sketch_undo.get(self.sketch_index, [None]).pop()  # nothing changed: no undo step
             return
         if self.tool == "fillet":
             corner = self._corner_at(x, y)
@@ -963,6 +967,40 @@ class SketchToolsMixin:
                 seen.add(key)
                 pieces.append(p)
         return pieces
+
+    # -- projected model edges
+    def _project_at(self, x, y) -> bool:
+        """The Project tool's click: the model edge under the pointer (or every edge of the face under
+        it) comes into the sketch as reference geometry that follows the part. True if any did."""
+        m, part = self.doc.mesh, self.doc.part
+        if m is None or part is None:
+            self.statusBar().showMessage("There is no model to project edges from.", 6000)
+            return False
+        v = self.view
+        e = v.pick_edge(x, y)
+        if e is not None and e < len(m._edge_shapes):
+            edges = [m._edge_shapes[e]]
+        else:
+            f = v.pick_face(x, y)
+            if f is None or f >= len(m._face_shapes):
+                self.statusBar().showMessage("Click an edge of the model (or a face, for all its edges).", 6000)
+                return False
+            edges = m._face_shapes[f].edges()
+        sk = self.sketch
+        added, why = 0, set()
+        for edge in edges:
+            try:
+                projection.project(sk, part, edge)
+                added += 1
+            except projection.ProjectError as err:
+                why.add(str(err))
+        if added:
+            self._solve_sketch()
+        msg = f"Projected {added} edge(s)." if added else "Nothing projected."
+        if why:
+            msg += " Skipped: " + "; ".join(sorted(why)) + "."
+        self.statusBar().showMessage(msg, 6000)
+        return added > 0
 
     # -- offset
     def offset_selection(self):

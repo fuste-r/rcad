@@ -178,6 +178,19 @@ class RebuildWorker:
         self.stop()
 
 
+def _follow_projection(sk, d: dict) -> None:
+    """A sketch with projected edges, moved by the rebuild to where they are now: take its points and
+    circle sizes (unless the sketch has changed shape in the meantime)."""
+    if not d.get("projected") or not sk.projected:
+        return
+    same = (len(d["points"]) == len(sk.points) and [tuple(x) for x in d["lines"]] == list(sk.lines)
+            and [tuple(x) for x in d["arcs"]] == list(sk.arcs) and len(d["circles"]) == len(sk.circles))
+    if same:
+        sk.points = [list(p) for p in d["points"]]
+        sk.circles = [tuple(c) for c in d["circles"]]
+        sk.projected = [{"sig": pr["sig"], "item": list(pr["item"])} for pr in d["projected"]]
+
+
 def apply_result(doc, r: dict) -> None:
     """Put a worker's rebuild into the app's document: what the steps found, errors, shape, mesh."""
     from .kernel import Feature, mesh_from_arrays
@@ -187,6 +200,7 @@ def apply_result(doc, r: dict) -> None:
             if f.datum_ref >= 0 and "sketch" in post:  # on a construction plane: where the plane is now
                 p = post["sketch"]["plane"]
                 f.sketch.plane = SketchPlane(tuple(p["origin"]), tuple(p["xdir"]), tuple(p["normal"]))
+            _follow_projection(f.sketch, post.get("sketch") or {})
             continue
         g = Feature.from_dict({k: v for k, v in post.items() if k != "sketch"})
         for name in OUTPUTS:

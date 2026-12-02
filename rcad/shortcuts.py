@@ -34,6 +34,7 @@ SHORTCUTS = [
     ("sketch", "Y", "Polygon (type the number of sides)", "tool:polygon"),
     ("sketch", "G", "Fillet: round the selected corner, or click corners", "sketch_fillet"),
     ("sketch", "T", "Trim", "tool:trim"),
+    ("sketch", "J", "Project model edges: click an edge, or a face for all its edges", "tool:project"),
     ("sketch", "O", "Offset the selected curves", "offset_selection"),
     ("sketch", "M", "Move, turn or scale the selection", "move_sketch_selection"),
     ("sketch", "Shift+P", "Pattern the selection (in a row, or round the point selected with it)",

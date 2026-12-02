@@ -956,11 +956,15 @@ class Viewport(QOpenGLWidget):
         measured = self.dim_items(focus) if sk is self.sketch else set()
         measured_color = self.mark_color(sk.constraints[focus].kind) if measured else self.DIM_COLOR
 
+        projected = sk.projected_items()
+
         def col(kind, i):
             if (kind, i) in measured:
                 GL.glColor3f(*measured_color)  # in the label's colour: what it measures or holds
-            else:
-                GL.glColor3f(*(self.theme.sketch_select if (kind, i) in selected else base_color))
+            elif (kind, i) in selected:
+                GL.glColor3f(*self.theme.sketch_select)
+            else:  # projected model edges in their own colour
+                GL.glColor3f(*(self.PROJECTED if (kind, i) in projected else base_color))
 
         def stroke(kind, i, pts):
             """A curve; construction geometry is thin and dashed."""
@@ -1663,6 +1667,7 @@ class Viewport(QOpenGLWidget):
             self.update()
 
     DIM_COLOR = (1.0, 0.24, 0.24)  # dimension labels (#ff3c3c) and the geometry they measure
+    PROJECTED = (0.85, 0.55, 1.0)  # model edges projected into the sketch
 
     # kind -> (symbol, colour); colours group the kinds: orientation, relation, incidence, tangency
     MARKS = {
@@ -1744,9 +1749,12 @@ class Viewport(QOpenGLWidget):
         wanted = []
         if sk is not None and self.show_marks:
             seen = set()
+            held = sk.projected_points()
             for cid, c in enumerate(sk.constraints):
                 if c.kind not in self.MARKS:
                     continue
+                if c.kind == "fixed" and c.refs[0] in held:
+                    continue  # projected geometry shows by its colour, not by a Fix on every point
                 if c.group:
                     if (c.group, c.kind) in seen:
                         continue  # an offset's parallels: one shown for all

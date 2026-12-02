@@ -16,7 +16,7 @@ from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
 from OCP.BRepExtrema import BRepExtrema_DistShapeShape
 from OCP.gp import gp_Pnt
 
-from . import construction, holes, imports, patterns, refs
+from . import construction, holes, imports, patterns, projection, refs
 from .sketch import Sketch, SketchPlane
 from .units import MM, UNITS, Unit
 
@@ -705,6 +705,9 @@ class Document:
         if f.kind == "sketch" and f.datum_ref >= 0:  # on a construction plane: it goes where the plane is
             o, x, n = construction.plane_frame(self._datum_at(f.datum_ref, "plane", "the plane it is on"))
             f.sketch.plane = SketchPlane(*(tuple(map(float, v)) for v in (o, x, n)))
+        if f.kind == "sketch" and f.sketch.projected:  # model edges in it: where they are now
+            f.sketch.variables = self.variables
+            projection.update(f.sketch, part)
         if f.kind == "sketch" or not f.visible:
             return part
         if f.kind in ("plane", "axis"):
