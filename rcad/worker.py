@@ -15,7 +15,7 @@ import json
 import multiprocessing as mp
 import time
 
-OUTPUTS = ("ref_sigs", "face", "edges", "edge_dirs", "edge_refs", "hole", "pattern", "datum")  # fields a rebuild updates
+OUTPUTS = ("ref_sigs", "face", "edges", "edge_dirs", "edge_refs", "hole", "pattern", "datum", "thread")  # fields a rebuild updates
 
 
 # -- shapes as bytes

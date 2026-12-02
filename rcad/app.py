@@ -288,6 +288,8 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
             act("⇋ Mirror step", lambda: self.mirror_step(), "Mirror a step (the one that made the selected "
                 "face, or the one picked in Layers) across a plane"),
             act("⇡ Thicken", self.thicken, "Grow the selected faces (flat or curved) by a thickness"),
+            act("🔩 Thread", self.thread, "An ISO metric thread on the selected round face: outside on a "
+                "rod, inside a hole"),
             act("⇱ Offset face", self.offset_faces, "Move the selected faces (flat or curved) out or in; the faces "
                 "around them stretch to follow"),
             act("◐ Fillet", self.fillet, "Round the selected edges"),
@@ -918,6 +920,9 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
             return
         if f.kind == "hole":
             self._hole_session(f, "Edit hole", new=False)
+            return
+        if f.kind == "thread":
+            self._thread_session(f, "Edit thread", new=False)
             return
         if f.kind == "offset_face":
             self._value_session(f, "Edit offset face", "Distance (+ out)", new=False, lo=-1e5, hi=1e5, nonzero=True)

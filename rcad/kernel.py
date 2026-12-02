@@ -18,13 +18,13 @@ from OCP.BRepOffset import BRepOffset_MakeOffset, BRepOffset_Skin
 from OCP.GeomAbs import GeomAbs_Intersection
 from OCP.gp import gp_Pnt
 
-from . import construction, holes, imports, patterns, projection, refs
+from . import construction, holes, imports, patterns, projection, refs, threads
 from .sketch import Sketch, SketchPlane
 from .units import MM, UNITS, Unit
 
 FORMAT_VERSION = 1
 KINDS = ("sketch", "extrude", "revolve", "sweep", "loft", "pushpull", "fillet", "chamfer", "move", "mirror", "split", "combine",
-         "hole", "shell", "thicken", "offset_face", "pattern", "plane", "axis", "import")
+         "hole", "shell", "thicken", "offset_face", "thread", "pattern", "plane", "axis", "import")
 
 
 @dataclass
@@ -55,6 +55,7 @@ class Feature:
     rot_axis: str = "z"  # move: "x" | "y" | "z"
     plane: str = "YZ"  # mirror: "YZ" | "XZ" | "XY"; `value` is the plane's offset along its normal
     copy: bool = False  # move/mirror: keep the original body too
+    thread: dict | None = None  # thread: its settings (see threads.new_thread); `value` is the length, 0: all
     hole: dict | None = None  # hole: its settings (see holes.new_hole); `face` is (centre, normal) on its face
     pattern: dict | None = None  # pattern: its settings (see patterns.new_pattern); section_refs: the steps it repeats
     datum: dict | None = None  # plane/axis: its settings and where it is (see construction)
@@ -93,6 +94,8 @@ class Feature:
                 about = f"axis #{self.datum_ref}" if self.rot_axis == "ref" else self.rot_axis.upper()
                 parts.append(f"{self.angle:g} deg about {about}")
             return " ".join(parts) + f" x{len(self.ref_sigs)}"
+        if self.kind == "thread" and self.thread:
+            return threads.describe(self.thread, self.value, unit)
         if self.kind == "hole" and self.hole:
             return holes.describe(self.hole)
         if self.kind == "import" and self.imported:
@@ -139,6 +142,8 @@ class Feature:
              "rot_axis": self.rot_axis, "plane": self.plane, "copy": self.copy}
         if self.hole is not None:
             d["hole"] = self.hole
+        if self.thread is not None:
+            d["thread"] = self.thread
         if self.pattern is not None:
             d["pattern"] = self.pattern
         if self.datum is not None:
@@ -178,7 +183,7 @@ class Feature:
                        rot_axis=d.get("rot_axis", "z"), plane=d.get("plane", "YZ"), copy=d.get("copy", False),
                        hole=d.get("hole"), pattern=d.get("pattern"), datum=d.get("datum"),
                        datum_ref=d.get("datum_ref", -1), imported=d.get("imported"), taper=float(d.get("taper", 0.0)),
-                       keep=d.get("keep", "both"), op=d.get("op", "union"),
+                       keep=d.get("keep", "both"), op=d.get("op", "union"), thread=d.get("thread"),
                        new_body=bool(d.get("new_body", False)))
 
 
@@ -870,6 +875,8 @@ class Document:
             return self._shell(part, f)
         if f.kind == "offset_face":
             return self._offset_faces(part, f)
+        if f.kind == "thread":
+            return self._thread(part, f)
         if f.kind == "pattern":
             return self._pattern(part, f)
         if f.kind == "import":
@@ -1162,6 +1169,29 @@ class Document:
             faces.append(face)
         f.ref_sigs = [refs.face_signature(topo, face) for face in faces]  # follow the faces
         return faces
+
+    @staticmethod
+    def _thread(part, f: Feature):
+        """Cut an ISO thread on the picked round face (see threads.cut); other bodies stay as they are."""
+        if part is None:
+            raise ValueError("nothing to thread")
+        if not f.thread or len(f.ref_sigs) != 1:
+            raise ValueError("pick one round face")
+        if f.value < 0:
+            raise ValueError("the length can't be negative")
+        topo = refs.Topology(part)
+        face = refs.resolve_any_face(topo, f.ref_sigs[0], "its face")
+        f.ref_sigs = [refs.face_signature(topo, face)]
+        solids = part.solids()
+        k = next((k for k, s in enumerate(solids) if any(face.wrapped.IsSame(g.wrapped) for g in s.faces())), None)
+        if k is None:
+            raise ValueError("its face is on no body")
+        rd = threads.Round(face)
+        f.thread["span"] = round(rd.t1 - rd.t0, 9)  # shown as the length when threading all of it
+        f.thread["external"] = rd.external
+        out = list(solids)
+        out[k] = threads.cut(solids[k], face, f.thread, f.value)
+        return out[0] if len(out) == 1 else Compound(out)
 
     @staticmethod
     def _offset_faces(part, f: Feature):

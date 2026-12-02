@@ -155,7 +155,7 @@ class SessionsMixin:
         snapshot = {k: copy.deepcopy(getattr(f, k)) for k in ("value", "cut", "auto", "axis", "offset", "angle",
                                                               "rot_axis", "plane", "copy", "hole", "face", "pattern",
                                                               "datum", "datum_ref", "taper", "keep",
-                                                              "new_body", "op", "ref_sigs")}
+                                                              "new_body", "op", "ref_sigs", "thread")}
         if new:
             self.doc.add(f)
 

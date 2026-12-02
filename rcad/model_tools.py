@@ -6,7 +6,7 @@ import numpy as np
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QMessageBox
 
-from . import datum, holes, patterns, refs
+from . import datum, holes, patterns, refs, threads
 from .dialogs import LoftDialog, SweepDialog
 from .kernel import Document, Feature
 from .sketch import Sketch
@@ -573,6 +573,39 @@ class ModelToolsMixin:
             return
         self._value_session(Feature("offset_face", value=1.0, ref_sigs=sigs), "Offset face", "Distance (+ out)",
                             new=True, lo=-1e5, hi=1e5, nonzero=True)
+
+    THREAD_HANDS = [("right", "Right-hand"), ("left", "Left-hand")]
+    ON_OFF = [("on", "On"), ("off", "Off")]
+
+    def thread(self):
+        """An ISO thread on the selected round face: outside on a rod, inside a hole."""
+        m = self.doc.mesh
+        faces = [f for f in self.view.sel_faces if m is not None and 0 <= f < len(m._face_shapes)]
+        shape = m._face_shapes[faces[0]] if len(faces) == 1 else None
+        if shape is None or shape.geom_type.name != "CYLINDER":
+            QMessageBox.information(self, "Thread", "Select one round face: the outside of a rod or the "
+                                                    "wall of a hole.")
+            return
+        size = threads.default_size(shape)
+        sig = refs.face_signature(refs.Topology(self.doc.part), shape)
+        f = Feature("thread", thread=threads.new_thread(size), value=0.0, ref_sigs=[sig])
+        f.thread["span"] = threads.Round(shape).t1 - threads.Round(shape).t0
+        self._thread_session(f, "Thread", new=True)
+
+    def _thread_session(self, f: Feature, title: str, new: bool):
+        t = f.thread
+        span = float(t.get("span", 0.0))
+        items = [Choice("size", "Size", [(k, f"{k}x{p:g}") for k, p in threads.COARSE.items()], t["size"]),
+                 Number("length", "Length", f.value if f.value > 0 else span, lo=1e-3, hi=1e5),
+                 Choice("hand", "Hand", self.THREAD_HANDS, "left" if t.get("left") else "right"),
+                 Choice("lead_in", "Lead-in", self.ON_OFF, "on" if t.get("lead_in", True) else "off")]
+
+        def apply(f, v):
+            whole = float(f.thread.get("span", span))
+            f.value = 0.0 if v["length"] >= whole - 1e-6 else v["length"]  # all of it follows the face
+            f.thread = {**f.thread, "size": v["size"], "left": v["hand"] == "left", "lead_in": v["lead_in"] == "on"}
+
+        self._begin_session(title, items, f, new, apply)
 
     def pushpull(self):
         if len(self.view.sel_faces) != 1:

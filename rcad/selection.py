@@ -149,6 +149,9 @@ class SelectionMixin:
                 more = [("▦ Pattern", lambda: self.pattern(), "Repeat the step that made this face (e.g. a hole)"),
                         ("⇋ Mirror", lambda: self.mirror_step(), "Mirror the step that made this face across a plane"),
                         ("⟋ Axis", self.construct_axis, "A construction axis along this round face's axis")]
+                if mesh._face_shapes[face].geom_type.name == "CYLINDER":
+                    more.insert(0, ("🔩 Thread", self.thread, "An ISO thread on this round face (a rod's outside "
+                                                             "or a hole's wall)"))
                 return ("face", face), np.asarray(mesh.faces[face].center, float), shell, more, None
             tools = [("✏️ Sketch", self._sketch_on_selected_face, "Start a sketch on this face"),
                      ("↕️ Push/Pull", self.pushpull, "Move this face along its normal")]
