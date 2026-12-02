@@ -162,21 +162,22 @@ class ModelToolsMixin:
                                       profiles=profiles), title, new=True, show_mode=show_mode)
 
     # ---- tool settings bar sessions
-    EXTRUDE_MODES = [("auto", "Auto"), ("add", "Add"), ("cut", "Cut")]
+    EXTRUDE_MODES = [("auto", "Auto"), ("add", "Add"), ("cut", "Cut"), ("new", "New body")]
     REVOLVE_AXES = [("u", "Sketch U axis"), ("v", "Sketch V axis")]
     ADD_CUT = [("add", "Add"), ("cut", "Cut")]
+    REVOLVE_MODES = ADD_CUT + [("new", "New body")]
 
     def _extrude_session(self, f: Feature, title: str, new: bool, show_mode: bool = True):
         items = [Number("distance", "Distance", f.value, lo=-1e5, hi=1e5),
                  Number("taper", "Taper", f.taper, "angle", lo=-Sketch.MAX_TAPER, hi=Sketch.MAX_TAPER)]
         if show_mode:
             items.append(Choice("mode", "Operation", self.EXTRUDE_MODES,
-                                "auto" if f.auto else "cut" if f.cut else "add"))
+                                "new" if f.new_body else "auto" if f.auto else "cut" if f.cut else "add"))
 
         def apply(f, v):
             f.value, f.taper = v["distance"], v["taper"]
             mode = v.get("mode", "auto")
-            f.auto, f.cut = mode == "auto", mode == "cut"
+            f.auto, f.cut, f.new_body = mode == "auto", mode == "cut", mode == "new"
 
         def done(f):
             self._last_extrude = f.value
@@ -188,10 +189,11 @@ class ModelToolsMixin:
         items = [Number("angle", "Angle", f.value, "angle", lo=1.0, hi=360.0),
                  Choice("axis", "Axis", self.REVOLVE_AXES + steps,
                         f"ref:{f.datum_ref}" if f.datum_ref >= 0 else f.axis),
-                 Choice("mode", "Operation", self.ADD_CUT, "cut" if f.cut else "add")]
+                 Choice("mode", "Operation", self.REVOLVE_MODES,
+                        "new" if f.new_body else "cut" if f.cut else "add")]
 
         def apply(f, v):
-            f.value, f.cut = v["angle"], v["mode"] == "cut"
+            f.value, f.cut, f.new_body = v["angle"], v["mode"] == "cut", v["mode"] == "new"
             if v["axis"].startswith("ref:"):  # about a construction axis step
                 f.datum_ref = int(v["axis"].split(":")[1])
             else:
@@ -224,6 +226,10 @@ class ModelToolsMixin:
         """A new move/mirror/split feature on the selected bodies (for mirror and split, with a flat
         face selected too: across that face's plane), or None (with a hint) if none are."""
         bodies, face = self._bodies_and_face()
+        if kind == "combine" and bodies and (face is not None or len(bodies) < 2):
+            QMessageBox.information(self, "Combine", "Select two or more bodies: double-click one, then "
+                                                     "Ctrl+double-click the others (Ctrl+A selects all).")
+            return None
         if not bodies or (face is not None and kind == "move"):
             extra = "" if kind == "move" else " Select a flat face too to use its plane."
             QMessageBox.information(self, kind.title(), "Select a body first: double-click it (Ctrl adds more), "
@@ -264,6 +270,42 @@ class ModelToolsMixin:
                 f.plane = "XY"
                 f.value = self._bodies_middle(f, "XY")
         self._split_session(f, "Split", new=True)
+
+    COMBINE_OPS = [("union", "Union"), ("subtract", "Subtract"), ("intersect", "Intersect")]
+
+    def combine_bodies(self, op: str = "union"):
+        """Union, subtract or intersect the selected bodies (subtract: from the largest at first)."""
+        f = self._body_feature("combine")
+        if f is None:
+            return
+        f.op, f.copy = op, False
+        sigs = f.ref_sigs
+        big = max(range(len(sigs)), key=lambda k: sigs[k]["volume"])
+        f.ref_sigs = [sigs[big]] + sigs[:big] + sigs[big + 1:]
+        self._combine_session(f, "Combine", new=True)
+
+    def _combine_session(self, f: Feature, title: str, new: bool):
+        def size(g):
+            return " × ".join(f"{b - a:g}" for a, b in zip(np.round(g["min"], 3), np.round(g["max"], 3)))
+
+        order = list(range(len(f.ref_sigs)))  # which first-shown body is at each place in ref_sigs
+        bodies = [(str(k), f"Body {k + 1} ({size(g)})") for k, g in enumerate(f.ref_sigs)]
+        items = [Choice("op", "Operation", self.COMBINE_OPS, f.op),
+                 Choice("first", "From", bodies, "0"),
+                 Choice("copy", "Keep", self.KEEP_TOOLS, "keep" if f.copy else "use")]
+
+        def apply(f, v):
+            f.op, f.copy = v["op"], v["copy"] == "keep"
+            at = order.index(int(v["first"]))
+            if at:  # this body first: the others are taken from it
+                order.insert(0, order.pop(at))
+                f.ref_sigs.insert(0, f.ref_sigs.pop(at))
+            self.tool_bar.show_item("first", f.op == "subtract")
+            self.tool_bar.show_item("copy", f.op != "union")
+
+        self._begin_session(title, items, f, new, apply)
+
+    KEEP_TOOLS = [("use", "Use up"), ("keep", "Keep")]
 
     @staticmethod
     def _bodies_middle(f: Feature, plane: str) -> float:

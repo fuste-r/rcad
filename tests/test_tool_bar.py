@@ -92,7 +92,10 @@ def test_operation_word_cycles_and_previews(qapp, monkeypatch):
     bar.fields["distance"].setText("5")
     assert w.doc.part.volume == pytest.approx(40 * 30 * 5, rel=1e-6)  # cut the top half off
     button.click()
-    assert button.text() == "Auto"
+    assert button.text() == "New body" and f.new_body and not f.cut
+    assert len(w.doc.part.solids()) == 2  # the 5 mm block sits apart inside the first
+    button.click()
+    assert button.text() == "Auto" and not f.new_body
 
 
 def test_failing_settings_block_done_and_are_dropped_when_left(qapp, monkeypatch):

@@ -110,6 +110,12 @@ class SelectionMixin:
             tools = [("✥ Move", self.move_bodies, "Move or rotate the selected bodies (or a copy)"),
                      ("⇋ Mirror", self.mirror_bodies, "Mirror the selected bodies across a plane")]
             more = [("⫽ Split", self.split_bodies, "Cut the selected bodies in two along a plane")]
+            if len(bodies) > 1:
+                tools += [("∪ Union", lambda: self.combine_bodies("union"), "Union: join the selected bodies into one"),
+                          ("− Subtract", lambda: self.combine_bodies("subtract"),
+                           "Subtract: take the other bodies away from the largest"),
+                          ("∩ Intersect", lambda: self.combine_bodies("intersect"),
+                           "Intersect: keep only what the selected bodies share")]
             more += self.body_look_tools(bodies)
             return ("bodies", tuple(bodies), tuple(label for label, _, _ in more)), anchor, tools, more, None
         if v.sel_edges and not v.sel_faces and mesh is not None:

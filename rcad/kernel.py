@@ -21,8 +21,8 @@ from .sketch import Sketch, SketchPlane
 from .units import MM, UNITS, Unit
 
 FORMAT_VERSION = 1
-KINDS = ("sketch", "extrude", "revolve", "sweep", "loft", "pushpull", "fillet", "chamfer", "move", "mirror", "split", "hole",
-         "shell", "thicken", "pattern", "plane", "axis", "import")
+KINDS = ("sketch", "extrude", "revolve", "sweep", "loft", "pushpull", "fillet", "chamfer", "move", "mirror", "split", "combine",
+         "hole", "shell", "thicken", "pattern", "plane", "axis", "import")
 
 
 @dataclass
@@ -60,6 +60,8 @@ class Feature:
     datum_ref: int = -1  # the plane step a sketch (or plane) is on; the axis step a pattern or revolve uses
     taper: float = 0.0  # extrude: degrees the sides lean in toward the far end (< 0: out)
     keep: str = "both"  # split: "both" pieces, or only the one "above" or "below" the plane (along its normal)
+    new_body: bool = False  # extrude/revolve: a body of its own, kept apart even where it overlaps others
+    op: str = "union"  # combine: "union", "subtract" (the rest from the first body) or "intersect"; `copy` keeps the tools
 
     def label(self, unit: Unit = MM) -> str:
         if self.kind == "sketch":
@@ -68,10 +70,12 @@ class Feature:
             part = f", {len(self.profiles)} region(s)" if self.profiles is not None else ""
             cut = self.resolved_cut if self.auto and self.resolved_cut is not None else self.cut
             mode = " auto" if self.auto else ""
+            if self.new_body:
+                cut, mode = False, " new body"
             taper = f", taper {self.taper:g}°" if self.taper else ""
             return f"{'Cut' if cut else 'Extrude'}{mode} ({unit.fmt(self.value)}{taper}{part}) of #{self.sketch_ref}"
         if self.kind == "revolve":
-            mode = "Cut" if self.cut else "Revolve"
+            mode = "Cut" if self.cut else "Revolve new body" if self.new_body else "Revolve"
             part = f", {len(self.profiles)} region(s)" if self.profiles is not None else ""
             axis = f"axis #{self.datum_ref}" if self.datum_ref >= 0 else f"{self.axis.upper()} axis"
             return f"{mode} ({self.value:g} deg, {axis}{part}) of #{self.sketch_ref}"
@@ -101,6 +105,13 @@ class Feature:
         if self.kind == "thicken":
             way = "out" if self.value > 0 else "in"
             return f"Thicken {way} {unit.fmt(abs(self.value))} x{len(self.ref_sigs)}"
+        if self.kind == "combine":
+            n = sum(1 for g in self.ref_sigs if g.get("kind", "body") == "body")
+            keep = ("" if not self.copy or self.op == "union" else
+                    " (keep originals)" if self.op == "intersect" else " (keep tools)")
+            if self.op == "subtract":
+                return f"Subtract {n - 1} from a body{keep}"
+            return f"{self.op.title()} x{n}{keep}"
         if self.kind in ("mirror", "split"):
             across = (f"plane #{self.datum_ref}" if self.plane == "ref" else "a face" if self.plane == "face"
                       else f"{self.plane} at {unit.fmt(self.value)}")
@@ -136,6 +147,10 @@ class Feature:
             d["taper"] = self.taper
         if self.keep != "both":
             d["keep"] = self.keep
+        if self.kind == "combine":
+            d["op"] = self.op
+        if self.new_body:
+            d["new_body"] = True
         if self.sketch:
             d["sketch"] = self.sketch.to_dict()
         return d
@@ -159,7 +174,8 @@ class Feature:
                        rot_axis=d.get("rot_axis", "z"), plane=d.get("plane", "YZ"), copy=d.get("copy", False),
                        hole=d.get("hole"), pattern=d.get("pattern"), datum=d.get("datum"),
                        datum_ref=d.get("datum_ref", -1), imported=d.get("imported"), taper=float(d.get("taper", 0.0)),
-                       keep=d.get("keep", "both"))
+                       keep=d.get("keep", "both"), op=d.get("op", "union"),
+                       new_body=bool(d.get("new_body", False)))
 
 
 @dataclass
@@ -774,6 +790,8 @@ class Document:
                 solid = sketch.solid(f.value, f.profiles, f.taper)
                 if solid is None:
                     raise ValueError("sketch has no matching closed region or distance is zero")
+                if f.new_body:
+                    return self._apart(part, solid)
                 cut = f.cut
                 if f.auto:
                     cut = f.resolved_cut = part is not None and _mostly_inside(part, solid)
@@ -799,6 +817,8 @@ class Document:
                 face = sketch.plane.b123d().from_local_coords(face)
                 revolved = Solid.revolve(face, f.value, axis)
                 solid = revolved if solid is None else solid.fuse(revolved).clean()
+            if f.new_body:
+                return self._apart(part, solid)
             return self._combine(part, solid, f.cut)
         if f.kind == "sweep":
             profile_sketch = self._sketch_for_feature(f.sketch_ref, "sweep profile")
@@ -896,6 +916,8 @@ class Document:
             return self._move_bodies(part, f)
         if f.kind == "split":
             return self._split(part, f)
+        if f.kind == "combine":
+            return self._combine_bodies(part, f)
         raise ValueError(f"unknown feature {f.kind}")
 
     AXES = {"x": (1.0, 0.0, 0.0), "y": (0.0, 1.0, 0.0), "z": (0.0, 0.0, 1.0)}
@@ -999,6 +1021,57 @@ class Document:
                 raise ValueError(f"the plane doesn't cut {what}")
             out += {"both": above + below, "above": above, "below": below}[f.keep]
         return out[0] if len(out) == 1 else Compound(out)
+
+    OPS = ("union", "subtract", "intersect")
+
+    def _combine_bodies(self, part, f: Feature) -> Shape:
+        """Union, subtract or intersect the picked bodies. Subtract takes the others from the first
+        picked body; with `copy` the tools (subtract) or all the originals (intersect) stay too. The other bodies
+        are left as they are, apart from the result."""
+        if part is None:
+            raise ValueError("nothing to combine")
+        if f.op not in self.OPS:
+            raise ValueError("the operation must be union, subtract or intersect")
+        solids = part.solids()
+        picked = self._picked_bodies(part, f)
+        if len(picked) < 2:
+            raise ValueError("pick two or more bodies")
+        out = [s for j, s in enumerate(solids) if j not in picked]
+        first, tools = solids[picked[0]], [solids[i] for i in picked[1:]]
+        if f.op == "union":
+            result = first.fuse(*tools).clean().solids()
+            if len(result) == len(picked):
+                raise ValueError("the bodies don't touch")
+            return self._bodies(out + list(result))
+        if f.op == "subtract":
+            result = first.cut(*tools).clean()
+            if abs(_volume([result]) - first.volume) < 1e-9 * max(first.volume, 1.0):
+                raise ValueError("the other bodies don't overlap the first one")
+            pieces = list(result.solids())
+        else:
+            pieces = [first]
+            for t in tools:  # what every body shares
+                got = []
+                for p in pieces:
+                    r = p.intersect(t)
+                    for x in ([] if r is None else r if isinstance(r, list) else [r]):
+                        got += [q.clean() for q in x.solids() if q.volume > 1e-9]
+                if not got:
+                    raise ValueError("the bodies don't all overlap")
+                pieces = got
+        if not pieces:
+            raise ValueError("nothing is left")
+        kept = ([first] if f.op == "intersect" else []) + tools if f.copy else []
+        return self._bodies(out + pieces + kept)
+
+    @classmethod
+    def _apart(cls, part, solid):
+        """`solid` added as a body (or bodies) of its own, not joined to what it touches."""
+        return cls._bodies((part.solids() if part is not None else []) + list(solid.solids()))
+
+    @staticmethod
+    def _bodies(solids: list):
+        return solids[0] if len(solids) == 1 else Compound(solids)
 
     def _datum_at(self, i: int, kind: str, what: str) -> dict:
         """Where construction step i (a plane or an axis) is; raises if it is gone or failed."""
