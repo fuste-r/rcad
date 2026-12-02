@@ -565,6 +565,15 @@ class ModelToolsMixin:
             return
         self._shell_session(Feature("thicken", value=self._last_shell, ref_sigs=sigs), "Thicken", new=True)
 
+    def offset_faces(self):
+        """Move the selected faces (flat or curved) out or in, the faces around them following."""
+        sigs = self._picked_face_sigs()
+        if not sigs:
+            QMessageBox.information(self, "Offset face", "Select the faces to move (Ctrl+click for more).")
+            return
+        self._value_session(Feature("offset_face", value=1.0, ref_sigs=sigs), "Offset face", "Distance (+ out)",
+                            new=True, lo=-1e5, hi=1e5, nonzero=True)
+
     def pushpull(self):
         if len(self.view.sel_faces) != 1:
             QMessageBox.information(self, "↕️", "Select exactly one planar face.")

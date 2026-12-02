@@ -138,7 +138,9 @@ class SelectionMixin:
                              "edge, or through the centres of two round edges"))
             return ("edges", tuple(edges)), np.asarray(mesh.edges[edges[0]].mid, float), tools, more, delete
         shell = [("◫ Shell", self.shell, "Hollow the body out, leaving the selected faces open"),
-                 ("⇡ Thicken", self.thicken, "Grow the selected faces outward (or inward) by a thickness")]
+                 ("⇡ Thicken", self.thicken, "Grow the selected faces outward (or inward) by a thickness"),
+                 ("⇱ Offset", self.offset_faces, "Move the selected faces out (or in), the faces around them "
+                  "following")]
         if len(v.sel_faces) == 1 and not v.sel_edges and mesh is not None:
             face = next(iter(v.sel_faces))
             if not 0 <= face < len(mesh.faces):

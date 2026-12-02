@@ -14,6 +14,8 @@ from build123d import (Axis, Compound, Edge, GeomType, Keep, Kind, Plane, Shape,
 
 from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
 from OCP.BRepExtrema import BRepExtrema_DistShapeShape
+from OCP.BRepOffset import BRepOffset_MakeOffset, BRepOffset_Skin
+from OCP.GeomAbs import GeomAbs_Intersection
 from OCP.gp import gp_Pnt
 
 from . import construction, holes, imports, patterns, projection, refs
@@ -22,7 +24,7 @@ from .units import MM, UNITS, Unit
 
 FORMAT_VERSION = 1
 KINDS = ("sketch", "extrude", "revolve", "sweep", "loft", "pushpull", "fillet", "chamfer", "move", "mirror", "split", "combine",
-         "hole", "shell", "thicken", "pattern", "plane", "axis", "import")
+         "hole", "shell", "thicken", "offset_face", "pattern", "plane", "axis", "import")
 
 
 @dataclass
@@ -102,6 +104,8 @@ class Feature:
         if self.kind == "shell":
             side = "inside" if self.value > 0 else "outside"
             return f"Shell {unit.fmt(abs(self.value))} {side}, {len(self.ref_sigs)} open face(s)"
+        if self.kind == "offset_face":
+            return f"Offset face {'+' if self.value >= 0 else '-'}{unit.fmt(abs(self.value))} x{len(self.ref_sigs)}"
         if self.kind == "thicken":
             way = "out" if self.value > 0 else "in"
             return f"Thicken {way} {unit.fmt(abs(self.value))} x{len(self.ref_sigs)}"
@@ -864,6 +868,8 @@ class Document:
             return self._hole(part, f)
         if f.kind in ("shell", "thicken"):
             return self._shell(part, f)
+        if f.kind == "offset_face":
+            return self._offset_faces(part, f)
         if f.kind == "pattern":
             return self._pattern(part, f)
         if f.kind == "import":
@@ -1138,14 +1144,12 @@ class Document:
         return part.clean()
 
     @staticmethod
-    def _shell(part, f: Feature):
-        """Shell: hollow the body the picked faces are on, leaving them open, with walls `value`
-        thick (> 0: inside the old outline, < 0: outside it). Thicken: grow each picked face (flat
-        or curved) out by `value` (< 0: into the body)."""
+    def _picked_faces(part, f: Feature, what_value: str) -> list:
+        """The faces (flat or curved) f's signatures refer to on `part`; the signatures follow them."""
         if part is None:
-            raise ValueError(f"nothing to {f.kind}")
+            raise ValueError(f"nothing to {f.kind.replace('_', ' ')}")
         if abs(f.value) < 1e-9:
-            raise ValueError("the thickness must not be zero")
+            raise ValueError(f"the {what_value} must not be zero")
         if not f.ref_sigs:
             raise ValueError("no faces picked")
         topo = refs.Topology(part)
@@ -1157,6 +1161,52 @@ class Document:
                 raise refs.RefError(f"{what} now matches the same face as another picked face")
             faces.append(face)
         f.ref_sigs = [refs.face_signature(topo, face) for face in faces]  # follow the faces
+        return faces
+
+    @staticmethod
+    def _offset_faces(part, f: Feature):
+        """Move each picked face `value` along its normal (> 0: out of the body, < 0: in), the faces
+        around it stretching or shrinking to follow. Faces that run smoothly into a picked one (a
+        fillet's chain) move with it."""
+        faces = Document._picked_faces(part, f, "distance")
+        solids = part.solids()
+        per_body: dict[int, list] = {}
+        for face in faces:
+            k = next((k for k, s in enumerate(solids) if any(face.wrapped.IsSame(g.wrapped) for g in s.faces())), None)
+            if k is None:
+                raise ValueError("a picked face is on no body")
+            per_body.setdefault(k, []).append(face)
+        out = list(solids)
+        for k, picked in per_body.items():
+            body = solids[k]
+            how = f"{'out' if f.value > 0 else 'in'} by {abs(f.value):g} mm"
+            try:
+                m = BRepOffset_MakeOffset()
+                m.Initialize(body.wrapped, 0.0, 1e-6, BRepOffset_Skin, False, False, GeomAbs_Intersection,
+                             False, False)
+                for face in picked:
+                    m.SetOffsetOnFace(face.wrapped, f.value)
+                m.MakeOffsetShape()
+                moved = Shape.cast(m.Shape()) if m.IsDone() else None
+                got = [] if moved is None else [q for q in moved.solids() if q.volume > 1e-9]
+                ok = len(got) == 1 and got[0].is_valid
+            except Exception:
+                ok = False
+            if not ok:
+                raise ValueError(f"can't move {'that face' if len(picked) == 1 else 'those faces'} {how}: "
+                                 "try a smaller distance")
+            new = got[0]
+            if abs(new.volume - body.volume) < 1e-9 or (new.volume > body.volume) != (f.value > 0):
+                raise ValueError(f"can't move {'that face' if len(picked) == 1 else 'those faces'} {how}")
+            out[k] = new
+        return out[0] if len(out) == 1 else Compound(out)  # bodies stay apart
+
+    @staticmethod
+    def _shell(part, f: Feature):
+        """Shell: hollow the body the picked faces are on, leaving them open, with walls `value`
+        thick (> 0: inside the old outline, < 0: outside it). Thicken: grow each picked face (flat
+        or curved) out by `value` (< 0: into the body)."""
+        faces = Document._picked_faces(part, f, "thickness")
         if f.kind == "thicken":
             try:
                 grown = [Solid.thicken(face, f.value) for face in faces]

@@ -288,6 +288,8 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
             act("⇋ Mirror step", lambda: self.mirror_step(), "Mirror a step (the one that made the selected "
                 "face, or the one picked in Layers) across a plane"),
             act("⇡ Thicken", self.thicken, "Grow the selected faces (flat or curved) by a thickness"),
+            act("⇱ Offset face", self.offset_faces, "Move the selected faces (flat or curved) out or in; the faces "
+                "around them stretch to follow"),
             act("◐ Fillet", self.fillet, "Round the selected edges"),
             act("◺ Chamfer", self.chamfer, "Bevel the selected edges"),
             act("✥ Move body", self.move_bodies, "Move or rotate the selected bodies (double-click selects one)"),
@@ -916,6 +918,9 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
             return
         if f.kind == "hole":
             self._hole_session(f, "Edit hole", new=False)
+            return
+        if f.kind == "offset_face":
+            self._value_session(f, "Edit offset face", "Distance (+ out)", new=False, lo=-1e5, hi=1e5, nonzero=True)
             return
         if f.kind in ("shell", "thicken"):
             self._shell_session(f, f"Edit {f.kind}", new=False)
