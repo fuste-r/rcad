@@ -23,7 +23,7 @@
 - [x] Add an offset tool for lines, arcs and circles (one dimension edits the whole offset).
 - [ ] Add a split tool and projected model edges; link an offset circle's radius to its original's.
 - [x] Add radius, tangent (line–arc and arc–arc), and concentric sketch constraints.
-- [ ] Add an angle constraint, equal radius, and expression support for dimensions other than distance.
+- [x] Add an angle constraint, equal radius, and expression support for dimensions other than distance (any dimension typed with a variable keeps the formula).
 
 ## P1: Feel and flow (ideas from superGeometry.app)
 

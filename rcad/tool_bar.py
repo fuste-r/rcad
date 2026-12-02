@@ -24,6 +24,7 @@ class Number:
     quantity: str = "length"  # "length" (mm), "angle" (degrees) or "count" (a whole number)
     lo: float | None = None
     hi: float | None = None
+    text: str | None = None  # shown instead of the value (a dimension's formula)
 
 
 @dataclass
@@ -136,6 +137,8 @@ class ToolSettingsBar(QFrame):
                 self._layout.addWidget(label)
                 f = ScrubField(item.value, item.quantity, self._unit_fn(), self._variables_fn(),
                                item.lo, item.hi, parent=self)
+                if item.text:
+                    f.setText(item.text)
                 f.setFixedWidth(84)
                 f.textChanged.connect(self._changed)
                 f.validity_changed.connect(self._update_tick)
@@ -195,6 +198,10 @@ class ToolSettingsBar(QFrame):
         for key, (_b, item) in self.choices.items():
             out[key] = item.current
         return out
+
+    def text(self, key: str) -> str:
+        """A number's text as typed."""
+        return self.fields[key].text()
 
     def show_item(self, key: str, visible: bool):
         """Show or hide one setting (and its label), e.g. one that doesn't apply to the choice made."""

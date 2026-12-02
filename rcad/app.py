@@ -323,10 +323,11 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
         constraints = []
         for item in [
                 ("Horizontal", "horizontal"), ("Vertical", "vertical"), ("Coincident", "coincident"),
-                ("Parallel", "parallel"), ("Perpendicular", "perpendicular"), ("Equal", "equal"), None,
+                ("Parallel", "parallel"), ("Perpendicular", "perpendicular"), ("Equal", "equal"),
+                ("Equal radius", "equal_radius"), None,
                 ("Tangent", "tangent"), ("Concentric", "concentric"), None,
                 ("Distance", "distance"), ("Spacing", "spacing"), ("Diameter", "diameter"), ("Radius", "radius"),
-                ("Expression", "expression"), None,
+                ("Angle", "angle"), ("Expression", "expression"), None,
                 ("Symmetry", "symmetry"), ("Fixed", "fixed"), ("Point on line", "point_on_line")]:
             if item is None:
                 constraints.append(None)
@@ -437,6 +438,8 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
             sketch.variables = variables
             sketch.points = [list(point) for point in solved.points]
             sketch.circles = list(solved.circles)
+            for c, t in zip(sketch.constraints, solved.constraints):
+                c.value = t.value  # dimensions that follow the variables
             sketch.status = solved.status
             sketch.dof = solved.dof
             sketch.version += 1

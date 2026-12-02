@@ -15,6 +15,7 @@ from py_slvs import slvs
 
 from .units import MM, Unit
 from .expression_eval import _evaluate_expression
+from .typed_values import evaluate_kept
 
 BASE_GROUP, SKETCH_GROUP = 1, 2
 
@@ -41,7 +42,15 @@ CONSTRAINT_KINDS = {
     "tangent_arcs": ("aa", False),  # two arcs that share an end point
     "expression": ("pp", True),
     "symmetry": ("ppl", False),
+    "angle": ("ll", True),  # degrees between the lines' directions (start to end), 0 < angle < 180
+    "equal_radius": ("cc", False),
+    "equal_radius_ca": ("ca", False),
+    "equal_radius_aa": ("aa", False),
 }
+
+# what a dimension's value measures (its kept text is read as this)
+QUANTITY = {"angle": "angle"}
+EQUAL_RADIUS = ("equal_radius", "equal_radius_ca", "equal_radius_aa")
 
 def reflect_point_across_line(p, a, b):
     """Reflect point p across the line from a to b (2D coordinates).
@@ -105,11 +114,15 @@ class Constraint:
     kind: str
     refs: list[int]
     value: float | None = None
-    expression: str | None = None  # expression using variables, when not None
+    expression: str | None = None  # text using variables, when not None: a dimension's value follows it
     group: str | None = None  # dimensions made together (an offset's distances): edited and shown as one
 
     def label(self, unit: Unit = MM) -> str:
-        v = f" = {unit.fmt(self.value)}" if self.value is not None else ""
+        shown = None if self.value is None else (
+            f"{round(self.value, 2):g}°" if QUANTITY.get(self.kind) == "angle" else unit.fmt(self.value))
+        v = f" = {shown}" if shown is not None else ""
+        if self.expression is not None and shown is not None:
+            v = f" = {self.expression} ({shown})"
         return f"{self.kind} {self.refs}{v}"
 
 
@@ -268,6 +281,8 @@ class Sketch:
         for ci, c in enumerate(self.constraints):
             r = c.refs
             k = c.kind
+            if c.expression is not None and c.value is not None:  # a dimension typed with variables
+                c.value = evaluate_kept(c.expression, self.variables, QUANTITY.get(k, "length"))
             if k == "coincident":
                 h = s.addPointsCoincident(pts[r[0]], pts[r[1]], wp, g)
             elif k == "horizontal":
@@ -341,6 +356,12 @@ class Sketch:
                     raise ValueError("tangent arcs must share an end point")
                 p = shared.pop()
                 h = s.addCurvesTangent(p == e1, p == e2, arcs[r[0]], arcs[r[1]], wp, g)
+            elif k == "angle":
+                h = s.addAngle(c.value, angle_turned(self, r[0], r[1]), lines[r[0]], lines[r[1]], wp, g)
+            elif k in EQUAL_RADIUS:
+                curves = {"c": circles, "a": arcs}
+                (t0, t1) = CONSTRAINT_KINDS[k][0]
+                h = s.addEqualRadius(curves[t0][r[0]], curves[t1][r[1]], g)
             else:
                 raise ValueError(f"unknown constraint {k}")
             for handle in h if isinstance(h, tuple) else (h,):
@@ -588,6 +609,31 @@ def _fuse(faces: list[Face]) -> list[Face]:
         return list(faces)
     merged = faces[0].fuse(*faces[1:]).clean()
     return merged.faces()
+
+
+def angle_turned(sk: Sketch, l0: int, l1: int) -> bool:
+    """Whether an angle between two lines is the other side of their directions (180° less it):
+    lines that meet are measured at the corner, both away from the shared point, and one drawn
+    into the corner runs the other way."""
+    (a0, b0), (a1, b1) = sk.lines[l0], sk.lines[l1]
+    shared = {a0, b0} & {a1, b1}
+    if not shared:
+        return False
+    p = shared.pop()
+    return (a0 == p) != (a1 == p)
+
+
+def line_angle(sk: Sketch, l0: int, l1: int) -> float:
+    """Degrees between two lines, 0 to 180: at their corner when they meet (as you see it), else
+    between their directions (each from its start to its end)."""
+    (a0, b0), (a1, b1) = sk.lines[l0], sk.lines[l1]
+    d0 = np.subtract(sk.points[b0], sk.points[a0])
+    d1 = np.subtract(sk.points[b1], sk.points[a1])
+    n = float(np.linalg.norm(d0) * np.linalg.norm(d1))
+    if n < 1e-12:
+        return 0.0
+    a = math.degrees(math.acos(max(-1.0, min(1.0, float(d0 @ d1) / n))))
+    return 180.0 - a if angle_turned(sk, l0, l1) else a
 
 
 def end_direction(sk: Sketch, p: int, prefer=None):

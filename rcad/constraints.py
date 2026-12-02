@@ -8,7 +8,8 @@ from PySide6.QtCore import QPoint, QTimer
 from PySide6.QtWidgets import QMenu
 
 from .dialogs import ExpressionDialog
-from .sketch import Constraint, CONSTRAINT_KINDS, reflect_point_across_line
+from .sketch import Constraint, CONSTRAINT_KINDS, QUANTITY, line_angle, reflect_point_across_line
+from .typed_values import keepable, names_variable
 from .tool_bar import Number
 
 
@@ -21,30 +22,35 @@ class ConstraintsMixin:
         "perpendicular": "Perpendicular", "equal": "Equal", "distance": "Distance", "spacing": "Spacing",
         "diameter": "Diameter", "expression": "Expression", "fixed": "Fixed", "point_on_line": "Point on line",
         "midpoint": "Midpoint", "point_on_circle": "Point on circle", "point_on_arc": "Point on arc",
-        "radius": "Radius", "tangent": "Tangent", "concentric": "Concentric",
+        "radius": "Radius", "tangent": "Tangent", "concentric": "Concentric", "angle": "Angle",
+        "equal_radius": "Equal radius", "equal_radius_ca": "Equal radius", "equal_radius_aa": "Equal radius",
     }
 
     def _sketch_quick_kinds(self, pts, lines, circles, arcs=()) -> list[str]:
         """Constraints that fit a sketch selection, likeliest first (same rules as add_constraint)."""
+        if len(arcs) + len(circles) > 2 and not pts and not lines:
+            return ["equal_radius"]
         if arcs:
             if len(arcs) == 1 and not pts and not lines and not circles:
                 return ["radius"]
             if len(arcs) == 1 and len(lines) == 1 and not pts and not circles:
                 return ["tangent"]
             if len(arcs) == 2 and not pts and not lines and not circles:
-                return ["tangent", "concentric"]
+                return ["tangent", "equal_radius", "concentric"]
             if len(arcs) + len(circles) == 2 and not pts and not lines:
-                return ["concentric"]
+                return ["equal_radius", "concentric"]
             if len(pts) == 1 and len(arcs) == 1 and not lines and not circles:
                 return ["point_on_arc"]
             return []
         if len(circles) == 2 and not pts and not lines:
-            return ["concentric"]
+            return ["equal_radius", "concentric"]
         if lines and not pts and not circles:
             if len(lines) == 1:
                 return ["distance", "horizontal", "vertical"]
             if len(lines) == 2:
-                return ["parallel", "perpendicular", "equal", "spacing"]
+                if _parallel(self.sketch, *lines):  # D: the gap between them
+                    return ["parallel", "perpendicular", "equal", "spacing"]
+                return ["parallel", "perpendicular", "equal", "angle", "spacing"]
         if pts and not lines and not circles:
             if len(pts) == 2:
                 return ["coincident", "distance", "horizontal", "vertical", "expression", "fixed"]
@@ -66,7 +72,8 @@ class ConstraintsMixin:
         arcs = [i for k, i in sel if k == "a"]
         new: list[Constraint] = []
         value = None
-        if arcs and kind not in ("radius", "tangent", "concentric", "point_on_arc", "symmetry", "fixed"):
+        if arcs and kind not in ("radius", "tangent", "concentric", "point_on_arc", "symmetry", "fixed",
+                                 "equal_radius"):
             self.statusBar().showMessage(f"'{kind}' does not apply to arcs.", 6000)
             return
         try:
@@ -85,6 +92,18 @@ class ConstraintsMixin:
                         self.statusBar().showMessage("The arcs must share an end.", 6000)
                         return
                     new = [Constraint("tangent_arcs", arcs)]
+            elif kind == "equal_radius":
+                curves = [("c", i) for i in circles] + [("a", i) for i in arcs]
+                if len(curves) >= 2 and not pts and not lines:
+                    (t0, i0), rest = curves[0], curves[1:]
+                    new = [_equal_radius(t0, i0, t, i) for t, i in rest]
+            elif kind == "angle":
+                if len(lines) == 2 and not pts and not circles:
+                    if _parallel(sk, *lines):
+                        self.statusBar().showMessage("The lines are parallel: there is no angle to set.", 6000)
+                        return
+                    cur = line_angle(sk, *lines)
+                    return self._constraint_session("Angle", Constraint("angle", lines, cur), new=True)
             elif kind == "concentric":
                 centres = [sk.circles[i][0] for i in circles] + [sk.arcs[i][0] for i in arcs]
                 if len(centres) == 2 and not pts and not lines and centres[0] != centres[1]:
@@ -225,7 +244,8 @@ class ConstraintsMixin:
         except IndexError:
             new = []
         if not new:
-            needs = {"concentric": "two circles or arcs"}.get(kind) or CONSTRAINT_KINDS[kind][0]
+            needs = {"concentric": "two circles or arcs", "equal_radius": "two or more circles or arcs",
+                     "angle": "two lines"}.get(kind) or CONSTRAINT_KINDS[kind][0]
             self.statusBar().showMessage(f"Select the right items for '{kind}' ({needs}).", 6000)
             return
         self._add_strict(new, kind)
@@ -281,7 +301,7 @@ class ConstraintsMixin:
         self.constraints.setCurrentRow(i)
         sk = self.sketch
         c = sk.constraints[i]
-        if c.expression is not None:
+        if c.expression is not None and c.value is None:  # a two-point expression
             dialog = ExpressionDialog(self, c.expression)
             if dialog.exec():
                 expr = dialog.expression()
@@ -384,11 +404,15 @@ class ConstraintsMixin:
             sk.constraints.append(c)
         self.view.set_dim_active(next((i for i, x in enumerate(sk.constraints) if x is c), None))
 
+        quantity = QUANTITY.get(c.kind, "length")
+
         def preview(values):
             old_value, points = c.value, [list(p) for p in sk.points]
             tangent = _tangent_lines(sk, c)
             before = {li: _direction(sk, li) for li in tangent}
             c.value = values["value"]
+            text = self.tool_bar.text("value")  # typed with variables: the dimension keeps the text
+            c.expression = keepable(text, self.unit, quantity) if names_variable(text, self.doc.variables) else None
             for other in sk.constraints:  # an offset's distances change together
                 if c.group and other.group == c.group and other.value is not None:
                     other.value = c.value
@@ -418,8 +442,26 @@ class ConstraintsMixin:
         def done():
             self.view.set_dim_active(None)
 
-        items = [Number("value", "Value", c.value, lo=1e-6, hi=1e6)]
+        if quantity == "angle":
+            item = Number("value", "Angle", c.value, "angle", lo=0.01, hi=179.99)
+        else:
+            item = Number("value", "Value", c.value, lo=1e-6, hi=1e6)
+        item.text = c.expression
+        items = [item]
         self._open_session(title, items, preview, lambda: None, restore, done)
+
+
+def _parallel(sk, l0, l1) -> bool:
+    a = line_angle(sk, l0, l1)
+    return a < 1e-6 or a > 180 - 1e-6
+
+
+def _equal_radius(t0, i0, t1, i1) -> Constraint:
+    """Equal radius between a circle ("c") or arc ("a") and another; circles come first."""
+    if t0 == "a" and t1 == "c":
+        (t0, i0), (t1, i1) = (t1, i1), (t0, i0)
+    kind = {"cc": "equal_radius", "ca": "equal_radius_ca", "aa": "equal_radius_aa"}[t0 + t1]
+    return Constraint(kind, [i0, i1])
 
 
 def _tangent_lines(sk, c) -> list[int]:

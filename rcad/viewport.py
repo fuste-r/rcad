@@ -15,7 +15,7 @@ from .kernel import MeshData
 from .sketch import Sketch
 from .theme import LIGHT, Theme
 from .units import MM, Unit
-from .value_box import ValueBox
+from .value_box import ValueBox, format_angle
 
 DRAG_PX = 4
 
@@ -50,12 +50,14 @@ class DimLabel(QLabel):
                               "conflict": ("#ffffff", "rgba(220,30,30,230)", "#ffffff")}[look]
             self.setStyleSheet(f"color: {fg}; background: {bg}; border: 1px solid {border};"
                                " border-radius: 3px; padding: 0px 3px; font-size: 10px; font-weight: 600;")
+            self.adjustSize()  # the style changes the text's size
             return
         fg, bg, border = {"normal": ("#ff3c3c", "rgba(0,0,0,120)", "transparent"),
                           "hover": ("#ffffff", "rgba(200,40,40,200)", "#ff8080"),
                           "active": ("#ffffff", "rgba(230,120,20,220)", "#ffc080"),
                           "conflict": ("#ffffff", "rgba(220,30,30,230)", "#ffffff")}[look]
         self.setStyleSheet(self.STYLE.format(fg=fg, bg=bg, border=border))
+        self.adjustSize()  # the style changes the text's size
 
     @property
     def look(self) -> str | None:
@@ -1674,6 +1676,8 @@ class Viewport(QOpenGLWidget):
         "tangent": ("T", (1.0, 0.65, 0.2)), "tangent_arcs": ("T", (1.0, 0.65, 0.2)),
         "symmetry": ("⇋", (0.25, 0.85, 0.85)), "fixed": ("Fix", (0.7, 0.7, 0.7)),
         "expression": ("ƒ", (1.0, 0.24, 0.24)),
+        "equal_radius": ("=R", (0.3, 0.85, 0.45)), "equal_radius_ca": ("=R", (0.3, 0.85, 0.45)),
+        "equal_radius_aa": ("=R", (0.3, 0.85, 0.45)),
     }
 
     def mark_color(self, kind: str):
@@ -1702,6 +1706,14 @@ class Viewport(QOpenGLWidget):
             q = screen(sk.points[pi])
             return None if q is None else q + np.array([9.0, -16.0])
 
+        def beside_curve(t, i):  # just outside the top of a circle, or the middle of an arc
+            if t == "c":
+                (cu, cv), rad = sk.points[sk.circles[i][0]], sk.circles[i][1]
+                q = screen((cu, cv + rad))
+                return None if q is None else q + np.array([0.0, -12.0])
+            q = screen(sk.arc_polyline(i, 3)[1])
+            return None if q is None else q + np.array([0.0, -12.0])
+
         k, r = c.kind, c.refs
         if k in ("horizontal", "vertical"):
             spots = [beside_line(r[0])]
@@ -1712,6 +1724,9 @@ class Viewport(QOpenGLWidget):
         elif k in ("phorizontal", "pvertical", "expression", "symmetry"):  # between the two points
             a, b = screen(sk.points[r[0]]), screen(sk.points[r[1]])
             spots = [None if a is None or b is None else (a + b) / 2 + np.array([0.0, -14.0])]
+        elif k in ("equal_radius", "equal_radius_ca", "equal_radius_aa"):
+            types = {"equal_radius": "cc", "equal_radius_ca": "ca", "equal_radius_aa": "aa"}[k]
+            spots = [beside_curve(t, i) for t, i in zip(types, r)]
         elif k == "tangent":
             shared = set(sk.lines[r[0]]) & set(sk.arcs[r[1]][1:])
             spots = [beside_point(min(shared))] if shared else []
@@ -1812,14 +1827,19 @@ class Viewport(QOpenGLWidget):
                     mid = (center[0]+0.5, center[1])
                 elif c.kind == "radius":
                     mid = self.sketch.arc_polyline(c.refs[0], 3)[1]  # the arc's middle
+                elif c.kind == "angle":
+                    mid = _angle_spot(self.sketch, *c.refs)
                 else:
                     continue
                 pt = np.array(pl.to3d(*mid), dtype=float).reshape(1,3)
                 sx, sy = self.camera.project(pt, w, h)[0][:2]
                 if np.isnan(sx) or np.isnan(sy):
                     continue
-                prefix = {"radius": "R ", "diameter": "Ø "}.get(c.kind, "")
-                positions.append((cid, int(sx), int(sy), prefix + self.unit.fmt(c.value)))
+                prefix = {"radius": "R ", "diameter": "Ø ", "angle": "∠ "}.get(c.kind, "")
+                shown = format_angle(c.value) if c.kind == "angle" else self.unit.fmt(c.value)
+                if c.expression is not None:  # follows variables: show the formula too
+                    shown = f"{c.expression} = {shown}"
+                positions.append((cid, int(sx), int(sy), prefix + shown))
             except Exception:
                 continue
         while len(self._dim_labels) < len(positions):
@@ -1848,3 +1868,24 @@ class Viewport(QOpenGLWidget):
             return
         self.camera.zoom(e.angleDelta().y() / 120)
         self.update()
+
+
+def _angle_spot(sk, l0, l1):
+    """Where an angle's label goes: inside the corner the two lines make, a little way from it."""
+    (a0, b0), (a1, b1) = (np.asarray(sk.points[i], float) for i in sk.lines[l0]), \
+        (np.asarray(sk.points[i], float) for i in sk.lines[l1])
+    d0, d1 = b0 - a0, b1 - a1
+    den = d0[0] * d1[1] - d0[1] * d1[0]
+    m0, m1 = (a0 + b0) / 2, (a1 + b1) / 2
+    if abs(den) < 1e-12:
+        return tuple((m0 + m1) / 2)
+    t = ((a1 - a0)[0] * d1[1] - (a1 - a0)[1] * d1[0]) / den
+    corner = a0 + t * d0
+    u0, u1 = m0 - corner, m1 - corner
+    n0, n1 = np.linalg.norm(u0), np.linalg.norm(u1)
+    if n0 < 1e-9 or n1 < 1e-9:
+        return tuple(corner)
+    bis = u0 / n0 + u1 / n1
+    nb = np.linalg.norm(bis)
+    reach = 0.35 * min(n0, n1, 40.0)
+    return tuple(corner + (bis / nb if nb > 1e-9 else u0 / n0) * reach)

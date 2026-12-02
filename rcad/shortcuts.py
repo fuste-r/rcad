@@ -35,7 +35,7 @@ SHORTCUTS = [
     ("sketch", "G", "Fillet: round the selected corner, or click corners", "sketch_fillet"),
     ("sketch", "T", "Trim", "tool:trim"),
     ("sketch", "O", "Offset the selected curves", "offset_selection"),
-    ("sketch", "D", "Dimension the selection (length, distance, Ø or radius)", "shortcut_dimension"),
+    ("sketch", "D", "Dimension the selection (length, distance, Ø, radius, or the angle or gap between two lines)", "shortcut_dimension"),
     ("sketch", "H", "Make the selected line(s) or points horizontal", "constraint:horizontal"),
     ("sketch", "V", "Make the selected line(s) or points vertical", "constraint:vertical"),
     ("sketch", "Q", "Construction geometry on or off", None),
@@ -46,7 +46,7 @@ SHORTCUTS = [
     ("both", "? or F1", "This list", None),
 ]
 
-DIMENSIONS = ("distance", "diameter", "radius")
+DIMENSIONS = ("distance", "diameter", "radius", "angle", "spacing")
 
 
 def key_name(event) -> str | None:
@@ -167,6 +167,6 @@ class ShortcutsMixin:
         kinds = self._sketch_quick_kinds(*([i for k, i in sel if k == c] for c in "plca"))
         kind = next((k for k in kinds if k in DIMENSIONS), None)
         if kind is None:
-            self.statusBar().showMessage("Select a line, two points, a circle or an arc to dimension.", 5000)
+            self.statusBar().showMessage("Select a line, two points, two lines, a circle or an arc to dimension.", 5000)
             return
         self.add_constraint(kind)
