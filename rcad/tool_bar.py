@@ -21,7 +21,7 @@ class Number:
     key: str
     label: str
     value: float
-    quantity: str = "length"  # "length" (mm), "angle" (degrees) or "count" (a whole number)
+    quantity: str = "length"  # "length" (mm), "angle" (degrees), "count" (a whole number) or "ratio"
     lo: float | None = None
     hi: float | None = None
     text: str | None = None  # shown instead of the value (a dimension's formula)
@@ -47,6 +47,8 @@ class ScrubField(NumberField):
     def scrub_step(self, modifiers) -> float:
         if self.quantity == "count":
             return 10.0 if modifiers & Qt.ControlModifier else 1.0
+        if self.quantity == "ratio":
+            return 0.001 if modifiers & Qt.ShiftModifier else 0.1 if modifiers & Qt.ControlModifier else 0.01
         step = ANGLE_STEP if self.quantity == "angle" else self.unit.snap / 10 * self.unit.mm
         if modifiers & Qt.ShiftModifier:
             step /= 10

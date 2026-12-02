@@ -14,7 +14,7 @@ from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QWidget
 
 from .typed_values import (UNIT_MM, _NUM, _NUM_UNIT, _NUM_DEG, _evaluate, format_angle,  # noqa: F401
-                           parse_angle, parse_count, parse_length)
+                           parse_angle, parse_count, parse_length, parse_ratio)
 from .units import Unit
 
 SCRUB_START_PX = 3
@@ -388,11 +388,15 @@ class NumberField(QLineEdit):
     def format(self, value: float) -> str:
         if self.quantity == "count":
             return str(int(round(value)))
+        if self.quantity == "ratio":
+            return f"{round(value, 4):g}"
         return format_angle(value) if self.quantity == "angle" else self.unit.fmt(value)
 
     def _parse(self, text: str) -> float:
         if self.quantity == "count":
             return parse_count(text, self.variables)
+        if self.quantity == "ratio":
+            return parse_ratio(text, self.variables)
         if self.quantity == "angle":
             return parse_angle(text, self.variables)
         return parse_length(text, self.unit, self.variables)

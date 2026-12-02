@@ -74,6 +74,9 @@ class SelectionMixin:
             if lines or circles or arcs:
                 more.append(("⧉ Offset", self.offset_selection,
                              "A parallel copy at a distance that stays at that distance"))
+                more.append(("✥ Move", self.move_sketch_selection, "Move, turn or scale the selection (M)"))
+                more.append(("⁂ Pattern", self.pattern_sketch_selection,
+                             "Copies in a row, or round the point selected with them (Shift+P)"))
             delete = ("🗑", self.delete_selection, "Delete the selected sketch items")
             return ("sketch", tuple(sel)), anchor, tools[:2], more, delete
         if v.sel_plane is not None:

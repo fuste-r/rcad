@@ -41,6 +41,7 @@ from .tool_bar import ToolSettingsBar
 from .tool_line import ToolLine
 from .units import MM, UNITS
 from .rebuilding import RebuildMixin
+from .sketch_transform_tools import SketchTransformMixin
 from .value_box import FieldSet, NumberField
 from .viewport import Viewport
 
@@ -48,7 +49,7 @@ from .viewport import Viewport
 __all__ = ['MainWindow', 'main', 'Document', 'SweepDialog', 'LoftDialog', 'ExpressionDialog', 'VariablesDialog']
 
 
-class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin, ModelToolsMixin, SessionsMixin,
+class MainWindow(SketchTransformMixin, FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin, ModelToolsMixin, SessionsMixin,
                  ConstructionMixin, ShortcutsMixin, LooksMixin, RebuildMixin, QMainWindow):
     def __init__(self):
         super().__init__()
@@ -114,6 +115,7 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
         self._chain_item = None  # the newest line or arc of the chain being drawn
         self._trim_stroke = []  # trim tool: sketch points along the current drag
         self._last_offset = 2.0  # offset distance used last (mm)
+        self._last_pattern = {"type": "linear", "count": 3.0, "spacing": 20.0, "direction": 0.0, "total": 360.0}
         self._last_hole = ("M3", "plain")  # hole size and type used last
         self._last_shell = 2.0  # shell wall / thicken thickness used last (mm)
         self._face_click = None  # (face, world point) of the last click on a model face
@@ -346,6 +348,10 @@ class MainWindow(FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin,
                 "used for snapping and constraints, never part of a region"),
             act("⧉ Offset", self.offset_selection,
                 "A parallel copy of the selected lines, arcs and circles, kept at a distance"),
+            act("✥ Move / rotate / scale (M)", self.move_sketch_selection,
+                "Move, turn or scale the selected sketch items about their middle"),
+            act("⁂ Pattern (Shift+P)", self.pattern_sketch_selection,
+                "Copies of the selected sketch items in a row or round a point, tied to the original"),
             act("🗑 Delete selection", self.delete_selection, "Delete selected sketch items"),
             act("🗑 Delete constraint", self.delete_constraint, "Delete the constraint highlighted in the list"),
         ])

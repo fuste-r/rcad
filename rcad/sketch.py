@@ -46,6 +46,10 @@ CONSTRAINT_KINDS = {
     "equal_radius": ("cc", False),
     "equal_radius_ca": ("ca", False),
     "equal_radius_aa": ("aa", False),
+    # a pattern's copies, tied to what they copy (no mark; the pattern's dimension drives them):
+    "translate": ("pppp", False),  # q is p moved as b is from a
+    "rotate": ("ppppp", False),  # q is p turned about c as b is from a: refs c, p, q, a, b
+    "half_turn": ("ppp", False),  # q is p turned half round c: refs c, p, q
 }
 
 # what a dimension's value measures (its kept text is read as this)
@@ -358,6 +362,18 @@ class Sketch:
                 h = s.addCurvesTangent(p == e1, p == e2, arcs[r[0]], arcs[r[1]], wp, g)
             elif k == "angle":
                 h = s.addAngle(c.value, angle_turned(self, r[0], r[1]), lines[r[0]], lines[r[1]], wp, g)
+            elif k == "translate":
+                p, q, a, b = (pts[i] for i in r)
+                step, first = s.addLineSegment(p, q, g), s.addLineSegment(a, b, g)
+                h = (s.addParallel(step, first, wp, g), s.addEqualLength(step, first, wp, g))
+            elif k == "rotate":
+                cc, p, q, a, b = (pts[i] for i in r)
+                cp, cq = s.addLineSegment(cc, p, g), s.addLineSegment(cc, q, g)
+                ca, cb = s.addLineSegment(cc, a, g), s.addLineSegment(cc, b, g)
+                h = (s.addEqualLength(cp, cq, wp, g), s.addEqualAngle(False, cp, cq, ca, cb, wp, g))
+            elif k == "half_turn":
+                cc, p, q = (pts[i] for i in r)
+                h = s.addMidPoint(cc, s.addLineSegment(p, q, g), wp, g)
             elif k in EQUAL_RADIUS:
                 curves = {"c": circles, "a": arcs}
                 (t0, t1) = CONSTRAINT_KINDS[k][0]

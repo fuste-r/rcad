@@ -59,6 +59,15 @@ def parse_count(text: str, variables: dict[str, float] | None = None) -> float:
     return float(round(v))
 
 
+def parse_ratio(text: str, variables: dict[str, float] | None = None) -> float:
+    """Evaluate typed text that is a plain number (a scale factor; `150%` allowed)."""
+    text = text.strip()
+    if not text:
+        raise ValueError("Empty value")
+    expr = re.sub(r"%", "/100", text)
+    return _evaluate(text, expr, {k: float(v) for k, v in (variables or {}).items()})
+
+
 def format_angle(deg: float) -> str:
     return f"{round(deg, 2):g}°"
 
