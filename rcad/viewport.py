@@ -15,6 +15,7 @@ from .kernel import MeshData
 from .sketch import Sketch
 from .theme import LIGHT, Theme
 from .units import MM, Unit
+from . import section_view
 from .value_box import ValueBox, format_angle
 
 DRAG_PX = 4
@@ -101,6 +102,7 @@ class Viewport(QOpenGLWidget):
     fillet_cancel = Signal()  # Esc during a drag: undo the live fillet
     value_edit = Signal(str, float)  # kind ("extrude"|"fillet"|"chamfer"), new mm typed after the drag
     value_scrub = Signal(str, float)  # kind, live mm while the box left after a drag is scrubbed
+    section_dragged = Signal(float)  # the section plane's arrow was dragged this far (mm) along its normal
 
     def __init__(self):
         super().__init__()
@@ -183,6 +185,8 @@ class Viewport(QOpenGLWidget):
         self.value_box.scrub_finished.connect(self._on_box_scrub_finished)
         self.fields = None  # FieldSet for sketch drawing tools, set by the app
         self.paint_hooks = []  # callables run after each paint to keep overlays beside the model
+        self.section = None  # the section view's cut: {"origin", "normal" (toward what is cut away)} or None
+        self._section_drag = None  # (last screen point) while its arrow is dragged
         self.shortcut_handler = None  # handler(key event) -> True if it was a shortcut (set by the app)
         self.cheat_sheet = None  # the shortcut list overlay (set by the app), closed by a click
         self._value_post = None  # {"kind", "base", "dir", "value"} after a committed drag
@@ -312,13 +316,22 @@ class Viewport(QOpenGLWidget):
         return (None, None) if k is None else (int(self.mesh.tri_face[k]), t)
 
     def _ray(self, o, d):
-        """(triangle, distance) of the nearest shown triangle the ray hits, or (None, None)."""
-        if self._pick_tris is None:
-            return ray_triangles(o, d, self._tri)
-        if not len(self._pick_tris):
-            return None, None
-        k, t = ray_triangles(o, d, self._tri[self._pick_tris])
-        return (None, None) if k is None else (int(self._pick_tris[k]), t)
+        """(triangle, distance) of the nearest shown triangle the ray hits, or (None, None). With a
+        section on, what is cut away is passed through."""
+        keep = self._pick_tris if self._pick_tris is not None else np.arange(len(self._tri))
+        if self.section is not None and len(keep):
+            keep = keep[~section_view.cut_away(self.section, self._tri[keep].reshape(-1, 3)).reshape(-1, 3).all(1)]
+        for _ in range(64):
+            if not len(keep):
+                return None, None
+            k, t = ray_triangles(o, d, self._tri[keep])
+            if k is None:
+                return None, None
+            hit = np.asarray(o, float) + t * np.asarray(d, float)
+            if self.section is None or not section_view.cut_away(self.section, hit.reshape(1, 3))[0]:
+                return int(keep[k]), t
+            keep = np.delete(keep, k)  # its part on the cut-away side: look further along the ray
+        return None, None
 
     def pick_edge(self, x, y, px=7.0) -> int | None:
         hit = self._edge_hit(x, y)
@@ -348,6 +361,8 @@ class Viewport(QOpenGLWidget):
             return None
         w, h = self.width(), self.height()
         keep = self._pick_segs if self._pick_segs is not None else np.arange(len(self._segs))
+        if self.section is not None and len(keep):  # edges cut away by the section can't be picked
+            keep = keep[~section_view.cut_away(self.section, self._segs[keep].reshape(-1, 3)).reshape(-1, 2).all(1)]
         if not len(keep):
             return None
         a = self.camera.project(self._segs[keep, 0], w, h)
@@ -493,6 +508,7 @@ class Viewport(QOpenGLWidget):
         self._draw_region_arrow()
         self._draw_sketch()
         self._draw_step_uses()
+        section_view.draw_plane(self)
         self._draw_origin()
         self._draw_cube()
 
@@ -534,6 +550,7 @@ class Viewport(QOpenGLWidget):
     def _draw_model(self):
         if not len(self._verts):
             return
+        section_view.clip_on(self)
         GL.glEnable(GL.GL_POLYGON_OFFSET_FILL)
         GL.glPolygonOffset(1.0, 1.0)
         GL.glEnableClientState(GL.GL_VERTEX_ARRAY)
@@ -590,6 +607,8 @@ class Viewport(QOpenGLWidget):
                 GL.glDisableClientState(c)
             GL.glDepthMask(GL.GL_TRUE)
             GL.glDisable(GL.GL_BLEND)
+        section_view.clip_off()
+        section_view.draw_caps(self, colours)
         GL.glDisable(GL.GL_LIGHTING)
         self._draw_corners()
         GL.glEnable(GL.GL_LIGHTING)
@@ -1200,6 +1219,9 @@ class Viewport(QOpenGLWidget):
         if self._value_post is not None:
             self.dismiss_value_box()
         self._cube_press = e.button() == Qt.LeftButton and viewcube.inside(p.x(), p.y(), self._cube_rect())
+        if e.button() == Qt.LeftButton and not self._cube_press and section_view.near_handle(self, p.x(), p.y()):
+            self._section_drag = (p.x(), p.y())  # the section's arrow: drag the cut along it
+            return
         self._press = (p, e.button(), e.modifiers())
         self._last = p
         self._dragged = False
@@ -1283,6 +1305,12 @@ class Viewport(QOpenGLWidget):
 
     def mouseMoveEvent(self, e):
         p = e.position()
+        if self._section_drag is not None:
+            amount = section_view.drag_amount(self, self._section_drag, (p.x(), p.y()))
+            self._section_drag = (p.x(), p.y())
+            if amount:
+                self.section_dragged.emit(amount)
+            return
         if self._press is None:
             r = self._cube_rect()
             over = viewcube.inside(p.x(), p.y(), r)
@@ -1594,6 +1622,9 @@ class Viewport(QOpenGLWidget):
         self.fillet_commit.emit(r, st["mids"], st["kind"])  # 0 rolls back a live preview
 
     def mouseReleaseEvent(self, e):
+        if self._section_drag is not None:
+            self._section_drag = None
+            return
         double, self._double = self._double, False
         if self._box_origin is not None and self._press is not None and self._dragged:
             p, (x0, y0) = e.position(), self._box_origin

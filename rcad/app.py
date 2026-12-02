@@ -41,6 +41,7 @@ from .tool_bar import ToolSettingsBar
 from .tool_line import ToolLine
 from .units import MM, UNITS
 from .rebuilding import RebuildMixin
+from .section_view import SectionMixin
 from .sketch_transform_tools import SketchTransformMixin
 from .value_box import FieldSet, NumberField
 from .viewport import Viewport
@@ -49,7 +50,7 @@ from .viewport import Viewport
 __all__ = ['MainWindow', 'main', 'Document', 'SweepDialog', 'LoftDialog', 'ExpressionDialog', 'VariablesDialog']
 
 
-class MainWindow(SketchTransformMixin, FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin, ModelToolsMixin, SessionsMixin,
+class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin, ModelToolsMixin, SessionsMixin,
                  ConstructionMixin, ShortcutsMixin, LooksMixin, RebuildMixin, QMainWindow):
     def __init__(self):
         super().__init__()
@@ -98,6 +99,7 @@ class MainWindow(SketchTransformMixin, FilesMixin, SelectionMixin, ConstraintsMi
         self.view.value_edit.connect(self.on_value_edit)
         self.view.variables_source = lambda: self.doc.variables
         self.view.value_scrub.connect(self.on_value_scrub)
+        self.view.section_dragged.connect(self.drag_section)
         self._value_feature = None  # feature made by the last drag; its value box can retype it
         self._scrub_prev = None  # (feature, value before the scrub) while its value box is scrubbed
         # Sizes typed while drawing in a sketch (rectangle W/H, line length/angle, circle Ø)
@@ -306,6 +308,8 @@ class MainWindow(SketchTransformMixin, FilesMixin, SelectionMixin, ConstraintsMi
         ])
         line.add_separator("model")
         line.add_action("model", act("⛶ Fit", self.view.frame_all, "Fit the model in view (Home)"))
+        line.add_action("model", act("◧ Section", self.section_view, "Cut the model open on screen along a "
+                                     "plane (the selected plane or flat face, or XY, XZ, YZ); display only"))
         line.add_action("model", act("⌨ Keys", lambda: self.cheat_sheet.show_for(self.mode),
                                      "The keyboard shortcuts (? or F1)"))
 
@@ -823,6 +827,10 @@ class MainWindow(SketchTransformMixin, FilesMixin, SelectionMixin, ConstraintsMi
         if self.isolated is not None and self.mode == "model" and self._session is None and nothing_picked:
             self.show_all_bodies()  # with nothing selected, Esc ends isolating
             return
+        if self.view.section is not None and self.mode == "model" and self._session is None and nothing_picked:
+            self.section_off()  # then the section view
+            self.statusBar().showMessage("Section off.", 3000)
+            return
         if self._session is not None:  # Esc: the open tool is cancelled and the feature put back
             self._cancel_session()
             return
@@ -1128,6 +1136,7 @@ def main():
     fmt = QSurfaceFormat()
     fmt.setRenderableType(QSurfaceFormat.OpenGL)
     fmt.setDepthBufferSize(24)
+    fmt.setStencilBufferSize(8)  # the section view's caps
     QSurfaceFormat.setDefaultFormat(fmt)
     app = QApplication(sys.argv)
     w = MainWindow()
