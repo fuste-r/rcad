@@ -4,7 +4,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
-from .sketch import Constraint, Sketch
+from .sketch import Constraint, Sketch, nearest_on_edge
 
 START = -1  # alignment reference: the drawing's pending start point (it may not exist yet)
 
@@ -17,6 +17,7 @@ class Snap:
     line: int | None = None  # line for midpoint / on_line
     circle: int | None = None  # circle for on_circle
     arc: int | None = None  # arc for on_arc
+    spline: int | None = None  # spline for on_spline (the point lands on it but isn't held there)
     tangent: int | None = None  # kind "tangent": the arc a line drawn from its end leaves tangentially
     align: list[tuple[str, int]] = field(default_factory=list)  # ("h" same v | "v" same u, point or START)
 
@@ -40,7 +41,8 @@ class Snap:
 
     def describe(self, sk: Sketch) -> str:
         names = {"point": "point", "midpoint": "midpoint", "on_line": "on line", "on_circle": "on circle",
-                 "on_arc": "on arc", "tangent": "tangent to the arc"}
+                 "on_arc": "on arc", "tangent": "tangent to the arc",
+                 "on_spline": "on spline (placed there, not held to it)"}
         parts = [names[self.kind]] if self.kind in names else []
         for axis, ref in self.align:
             what = ("the start" if ref == START
@@ -172,6 +174,18 @@ def _nearest_curve(sk: Sketch, uv, tol):
             continue  # beside the arc's gap
         best_d = abs(d0 - r)
         best = ("arc", i, (cu + (uv[0] - cu) * r / d0, cv + (uv[1] - cv) * r / d0))
+    for i in range(len(sk.splines)):
+        poly = [tuple(sk.points[p]) for p in sk.splines[i]] + sk.spline_polyline(i, 24)
+        xs = [q[0] for q in poly]
+        ys = [q[1] for q in poly]
+        if not (min(xs) - best_d <= uv[0] <= max(xs) + best_d and min(ys) - best_d <= uv[1] <= max(ys) + best_d):
+            continue
+        e = sk.spline_edge(i)
+        if e is None:
+            continue
+        _, foot, d = nearest_on_edge(e, uv)  # onto the curve itself
+        if d <= best_d:
+            best, best_d = ("spline", i, foot), d
     return best
 
 

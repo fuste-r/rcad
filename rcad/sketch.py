@@ -760,6 +760,22 @@ def angle_turned(sk: Sketch, l0: int, l1: int) -> bool:
     return (a0 == p) != (a1 == p)
 
 
+def nearest_on_edge(edge, uv):
+    """The point of `edge` nearest uv: (its normalized parameter 0..1, as `edge @ t` takes, the
+    point, the distance)."""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
+    from OCP.BRepExtrema import BRepExtrema_DistShapeShape
+    v = BRepBuilderAPI_MakeVertex(gp_Pnt(float(uv[0]), float(uv[1]), 0.0)).Vertex()
+    x = BRepExtrema_DistShapeShape(edge.wrapped, v)
+    x.Perform()
+    q = x.PointOnShape1(1)
+    try:  # (edge @ t measures t along the curve's length, not OpenCascade's own parameter)
+        t = edge.param_at_point(Vector(q.X(), q.Y(), 0.0))
+    except Exception:  # not quite on it: the nearer end
+        t = 0.0 if math.dist((q.X(), q.Y()), tuple(edge @ 0)[:2]) < math.dist((q.X(), q.Y()), tuple(edge @ 1)[:2]) else 1.0
+    return min(1.0, max(0.0, float(t))), (q.X(), q.Y()), x.Value()
+
+
 def line_angle(sk: Sketch, l0: int, l1: int) -> float:
     """Degrees between two lines, 0 to 180: at their corner when they meet (as you see it), else
     between their directions (each from its start to its end)."""

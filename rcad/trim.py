@@ -1,11 +1,16 @@
-"""Trim: remove the piece of a sketch line, circle or arc between the places where other curves
-cross it (or out to its free end)."""
+"""Trim: remove the piece of a sketch line, circle, arc or spline between the places where other
+curves cross it (or out to its free end). What is left of a spline is a spline again, through a few
+new points that follow the old curve closely."""
 from __future__ import annotations
 
 import math
 from dataclasses import dataclass
 
-from .sketch import CONSTRAINT_KINDS, Constraint, Sketch
+import numpy as np
+from build123d import Edge, Plane
+from OCP.BRepExtrema import BRepExtrema_DistShapeShape
+
+from .sketch import CONSTRAINT_KINDS, Constraint, Sketch, nearest_on_edge
 
 EPS = 1e-7
 TAU = 2 * math.pi
@@ -13,23 +18,26 @@ TAU = 2 * math.pi
 
 @dataclass
 class Cut:
-    param: float  # where along the target: 0..1 on a line, the angle from its start on a circle or arc
+    param: float  # where along the target: 0..1 on a line or spline, the angle from its start on a circle or arc
     uv: tuple[float, float]
     cutter: tuple[str, int]  # the curve that crosses there
 
 
 @dataclass
 class Piece:
-    kind: str  # "l" | "c" | "a": the curve it belongs to
+    kind: str  # "l" | "c" | "a" | "s": the curve it belongs to
     index: int
     lo: Cut | None  # None: the curve's own start (a line's or arc's first end)
     hi: Cut | None  # None: the curve's own end
     polyline: list  # sketch points along the piece, for showing it
 
 
-# -- the curves as geometry: ("seg", A, B) or ("circ", centre, r, start angle, sweep)
+# -- the curves as geometry: ("seg", A, B), ("circ", centre, r, start angle, sweep) or
+# ("spl", edge, closed): a spline's edge, its parameter 0..1 from start to end
 
 def _shape(sk: Sketch, kind: str, i: int):
+    if kind == "s":
+        return ("spl", sk.spline_edge(i), sk.spline_closed(i))
     if kind == "l":
         a, b = sk.lines[i]
         return ("seg", tuple(sk.points[a]), tuple(sk.points[b]))
@@ -44,9 +52,33 @@ def _curves(sk: Sketch):
     yield from (("l", i) for i in range(len(sk.lines)))
     yield from (("c", i) for i in range(len(sk.circles)))
     yield from (("a", i) for i in range(len(sk.arcs)))
+    yield from (("s", i) for i in range(len(sk.splines)) if sk.spline_edge(i) is not None)
+
+
+def _edge(shape) -> Edge:
+    """Any curve as an edge on the plane, for exact crossings with a spline."""
+    if shape[0] == "spl":
+        return shape[1]
+    if shape[0] == "seg":
+        return Edge.make_line((*shape[1], 0), (*shape[2], 0))
+    (cx, cy), r, a0, sweep = shape[1:]
+    if sweep >= TAU - 1e-12:
+        return Edge.make_circle(r, Plane(origin=(cx, cy, 0)))
+    pts = [(cx + r * math.cos(a0 + sweep * t), cy + r * math.sin(a0 + sweep * t), 0) for t in (0, 0.5, 1)]
+    return Edge.make_three_point_arc(*pts)
+
+
+def _spline_t(edge, p) -> float:
+    return nearest_on_edge(edge, p)[0]
+
+
+def _spline_dist(edge, p) -> float:
+    return nearest_on_edge(edge, p)[2]
 
 
 def _param(shape, p) -> float:
+    if shape[0] == "spl":
+        return _spline_t(shape[1], p)
     if shape[0] == "seg":
         (ax, ay), (bx, by) = shape[1], shape[2]
         dx, dy = bx - ax, by - ay
@@ -57,6 +89,8 @@ def _param(shape, p) -> float:
 
 def _on(shape, p, tol=1e-6) -> bool:
     """Is p on the curve (within its ends)?"""
+    if shape[0] == "spl":
+        return _spline_dist(shape[1], p) <= tol
     if shape[0] == "seg":
         t = _param(shape, p)
         (ax, ay), (bx, by) = shape[1], shape[2]
@@ -73,6 +107,18 @@ def _on(shape, p, tol=1e-6) -> bool:
 def _meet(s1, s2) -> list:
     """Points where two curves cross (within their ends)."""
     out = []
+    if s1[0] == "spl" or s2[0] == "spl":
+        try:
+            ext = BRepExtrema_DistShapeShape(_edge(s1).wrapped, _edge(s2).wrapped)
+            ext.Perform()
+            if ext.IsDone() and ext.Value() < 1e-7:
+                for k in range(1, ext.NbSolution() + 1):
+                    q = ext.PointOnShape1(k)
+                    if not any(math.dist((q.X(), q.Y()), o) < 1e-6 for o in out):
+                        out.append((q.X(), q.Y()))
+        except Exception:
+            return []
+        return out
     if s1[0] == "seg" and s2[0] == "seg":
         (ax, ay), (bx, by) = s1[1], s1[2]
         (cx, cy), (dx, dy) = s2[1], s2[2]
@@ -107,6 +153,8 @@ def _meet(s1, s2) -> list:
 
 
 def _ends(shape):
+    if shape[0] == "spl":
+        return [] if shape[2] else [tuple(shape[1] @ 0)[:2], tuple(shape[1] @ 1)[:2]]
     if shape[0] == "seg":
         return [shape[1], shape[2]]
     c, r, a0, sweep = shape[1:]
@@ -129,9 +177,9 @@ def cuts(sk: Sketch, kind: str, i: int) -> list[Cut]:
             if any(math.dist(p, f.uv) < 1e-6 for f in found):
                 continue
             found.append(Cut(t, p, other))
-    span = 1.0 if target[0] == "seg" else target[4]
-    full = kind == "c"
-    tiny = 1e-9 if target[0] == "seg" else 1e-9 / max(target[2], 1e-12)
+    span = 1.0 if target[0] in ("seg", "spl") else target[4]
+    full = kind == "c" or (kind == "s" and target[2])
+    tiny = 1e-9 if target[0] in ("seg", "spl") else 1e-9 / max(target[2], 1e-12)
     keep = [f for f in found if full or tiny < f.param < span - tiny]
     return sorted(keep, key=lambda f: f.param)
 
@@ -141,7 +189,9 @@ def piece_at(sk: Sketch, uv, tol: float) -> Piece | None:
     best = None
     for item in _curves(sk):
         shape = _shape(sk, *item)
-        if shape[0] == "seg":
+        if shape[0] == "spl":
+            d = _spline_dist(shape[1], uv)
+        elif shape[0] == "seg":
             t = min(1.0, max(0.0, _param(shape, uv)))
             (ax, ay), (bx, by) = shape[1], shape[2]
             d = math.dist(uv, (ax + t * (bx - ax), ay + t * (by - ay)))
@@ -157,7 +207,7 @@ def piece_at(sk: Sketch, uv, tol: float) -> Piece | None:
     _, (kind, i), shape = best
     t = _param(shape, uv)
     cs = cuts(sk, kind, i)
-    if kind == "c":
+    if kind == "c" or (kind == "s" and shape[2]):
         if len(cs) < 2:
             lo = hi = None  # nothing (or one point) cuts it: the whole circle
         else:
@@ -171,7 +221,21 @@ def piece_at(sk: Sketch, uv, tol: float) -> Piece | None:
     return Piece(kind, i, lo, hi, _polyline(shape, lo, hi))
 
 
+def _span(lo, hi, closed):
+    """The stretch of a spline's parameter from lo to hi (round past its start when closed)."""
+    t0, t1 = (lo.param if lo else 0.0), (hi.param if hi else 1.0)
+    if closed and t1 <= t0:
+        t1 += 1.0
+    return t0, t1
+
+
+def _along(edge, t0, t1, n):
+    return [tuple(edge @ (t % 1.0 if t > 1.0 else t))[:2] for t in np.linspace(t0, t1, n)]
+
+
 def _polyline(shape, lo, hi, n=48):
+    if shape[0] == "spl":
+        return _along(shape[1], *_span(lo, hi, shape[2]), n)
     if shape[0] == "seg":
         (ax, ay), (bx, by) = shape[1], shape[2]
         t0, t1 = (lo.param if lo else 0.0), (hi.param if hi else 1.0)
@@ -200,13 +264,14 @@ def _cut_point(sk: Sketch, cut: Cut, keep: list) -> int:
             return i
     p = sk.add_point(*cut.uv)
     kind, j = cut.cutter
-    keep.append(Constraint({"l": "point_on_line", "c": "point_on_circle", "a": "point_on_arc"}[kind], [p, j]))
+    if kind != "s":  # (nothing holds a point on a spline: it stays where it was cut)
+        keep.append(Constraint({"l": "point_on_line", "c": "point_on_circle", "a": "point_on_arc"}[kind], [p, j]))
     return p
 
 
 def _uses(sk: Sketch, p: int) -> bool:
     return (any(p in ab for ab in sk.lines) or any(p == c for c, _ in sk.circles)
-            or any(p in arc for arc in sk.arcs))
+            or any(p in arc for arc in sk.arcs) or any(p in sp for sp in sk.splines))
 
 
 def _retarget_tangents(sk: Sketch, kind: str, old: int, new: int, joint: int):
@@ -298,6 +363,8 @@ def trim(sk: Sketch, piece: Piece) -> TrimResult:
                     sk.constraints.append(Constraint("point_on_arc", [con.refs[0], j]))
                     converted.add(id(con))
             sk.delete("c", i)
+    elif kind == "s":
+        orphans |= _trim_spline(sk, i, lo, hi, keep, construction)
     else:
         c, s, e = sk.arcs[i]
         if lo is None and hi is None:
@@ -333,3 +400,37 @@ def trim(sk: Sketch, piece: Piece) -> TrimResult:
     dropped = [c.kind for c in before if id(c) not in after and id(c) not in converted]
     sk.version += 1
     return TrimResult(keep, dropped)
+
+
+SPLINE_TOL = 1e-3  # mm: how closely what is left of a trimmed spline follows the old curve
+
+
+def _trim_spline(sk: Sketch, i: int, lo, hi, keep: list, construction: bool) -> set:
+    """Replace spline i by what is left of it (one or two splines through new points); returns the
+    points that may now be unused."""
+    from .drawing_import import fit_spline
+    pts, closed, edge = sk.splines[i], sk.spline_closed(i), sk.spline_edge(i)
+    tangents = [(c.refs[0], p) for c in sk.constraints if c.kind == "tangent_spline" and c.refs[1] == i
+                for p in (pts[0], pts[-1]) if p in sk.lines[c.refs[0]]]
+    if closed:
+        keep_spans = [] if lo is None or hi is None else [(hi, lo)]  # from hi round to lo
+    else:
+        keep_spans = [(None, lo)] * (lo is not None) + [(hi, None)] * (hi is not None)
+    new = []
+    for a, b in keep_spans:
+        t0, t1 = _span(a, b, closed)
+        samples = _along(edge, t0, t1, 400)
+        fit = fit_spline(samples, SPLINE_TOL, most=96) or samples[:: max(1, len(samples) // 64)] + [samples[-1]]
+        first = _cut_point(sk, a, keep) if a is not None else pts[0]
+        last = _cut_point(sk, b, keep) if b is not None else pts[-1]
+        idx = [first] + [sk.add_point(*q) for q in fit[1:-1]] + [last]
+        new.append(idx)
+    sk.delete("s", i)  # (its tangent marks go with it: put back below where an end is kept)
+    for idx in new:
+        j = sk.add_spline(idx)
+        if construction:
+            sk.construction.add(("s", j))
+        for line, p in tangents:
+            if p in (idx[0], idx[-1]):
+                sk.constraints.append(Constraint("tangent_spline", [line, j]))
+    return set(pts)
