@@ -14,6 +14,7 @@ from build123d import (Axis, Compound, Edge, GeomType, Keep, Kind, Plane, Shape,
 
 from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
 from OCP.BRepExtrema import BRepExtrema_DistShapeShape
+from OCP.BRepAlgoAPI import BRepAlgoAPI_Defeaturing
 from OCP.BRepOffset import BRepOffset_MakeOffset, BRepOffset_Skin
 from OCP.GeomAbs import GeomAbs_Intersection
 from OCP.gp import gp_Pnt
@@ -24,7 +25,7 @@ from .units import MM, UNITS, Unit
 
 FORMAT_VERSION = 1
 KINDS = ("sketch", "extrude", "revolve", "sweep", "loft", "pushpull", "fillet", "chamfer", "move", "mirror", "split", "combine",
-         "hole", "shell", "thicken", "offset_face", "thread", "pattern", "plane", "axis", "import")
+         "hole", "shell", "thicken", "offset_face", "thread", "delete_face", "pattern", "plane", "axis", "import")
 
 
 @dataclass
@@ -107,6 +108,8 @@ class Feature:
         if self.kind == "shell":
             side = "inside" if self.value > 0 else "outside"
             return f"Shell {unit.fmt(abs(self.value))} {side}, {len(self.ref_sigs)} open face(s)"
+        if self.kind == "delete_face":
+            return f"Delete face x{len(self.ref_sigs)}"
         if self.kind == "offset_face":
             return f"Offset face {'+' if self.value >= 0 else '-'}{unit.fmt(abs(self.value))} x{len(self.ref_sigs)}"
         if self.kind == "thicken":
@@ -877,6 +880,8 @@ class Document:
             return self._offset_faces(part, f)
         if f.kind == "thread":
             return self._thread(part, f)
+        if f.kind == "delete_face":
+            return self._delete_faces(part, f)
         if f.kind == "pattern":
             return self._pattern(part, f)
         if f.kind == "import":
@@ -1151,11 +1156,11 @@ class Document:
         return part.clean()
 
     @staticmethod
-    def _picked_faces(part, f: Feature, what_value: str) -> list:
+    def _picked_faces(part, f: Feature, what_value: str | None = None) -> list:
         """The faces (flat or curved) f's signatures refer to on `part`; the signatures follow them."""
         if part is None:
             raise ValueError(f"nothing to {f.kind.replace('_', ' ')}")
-        if abs(f.value) < 1e-9:
+        if what_value and abs(f.value) < 1e-9:
             raise ValueError(f"the {what_value} must not be zero")
         if not f.ref_sigs:
             raise ValueError("no faces picked")
@@ -1169,6 +1174,42 @@ class Document:
             faces.append(face)
         f.ref_sigs = [refs.face_signature(topo, face) for face in faces]  # follow the faces
         return faces
+
+    @staticmethod
+    def _delete_faces(part, f: Feature):
+        """Remove the picked faces (a fillet, a chamfer, a hole's wall, a boss...): the faces around
+        them extend until they meet and close the gap."""
+        faces = Document._picked_faces(part, f)
+        solids = part.solids()
+        per_body: dict[int, list] = {}
+        for face in faces:
+            k = next((k for k, s in enumerate(solids) if any(face.wrapped.IsSame(g.wrapped) for g in s.faces())), None)
+            if k is None:
+                raise ValueError("a picked face is on no body")
+            per_body.setdefault(k, []).append(face)
+        out = list(solids)
+        for k, picked in per_body.items():
+            body = solids[k]
+            which = "that face" if len(picked) == 1 else "those faces"
+            try:
+                d = BRepAlgoAPI_Defeaturing()
+                d.SetShape(body.wrapped)
+                for face in picked:
+                    d.AddFaceToRemove(face.wrapped)
+                d.SetRunParallel(True)
+                d.Build()
+                got = [q for q in Shape.cast(d.Shape()).solids() if q.volume > 1e-9] if d.IsDone() else []
+            except Exception:
+                got = []
+            if len(got) != 1 or not got[0].is_valid:
+                raise ValueError(f"can't remove {which}: the faces around them don't meet")
+            new = got[0]
+            kept = any(face.wrapped.IsSame(g.wrapped) for face in picked for g in new.faces())
+            if kept or (abs(new.volume - body.volume) < 1e-9 and len(new.faces()) == len(body.faces())):
+                raise ValueError(f"can't remove {which}: the faces around them don't meet "
+                                 "(remove the whole feature, e.g. a fillet's faces together)")
+            out[k] = new
+        return out[0] if len(out) == 1 else Compound(out)
 
     @staticmethod
     def _thread(part, f: Feature):

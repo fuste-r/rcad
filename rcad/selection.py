@@ -141,6 +141,8 @@ class SelectionMixin:
                  ("⇡ Thicken", self.thicken, "Grow the selected faces outward (or inward) by a thickness"),
                  ("⇱ Offset", self.offset_faces, "Move the selected faces out (or in), the faces around them "
                   "following")]
+        remove = ("⌫ Delete face", self.delete_faces, "Remove the selected faces; the faces around them extend "
+                  "to close the gap")
         if len(v.sel_faces) == 1 and not v.sel_edges and mesh is not None:
             face = next(iter(v.sel_faces))
             if not 0 <= face < len(mesh.faces):
@@ -152,6 +154,7 @@ class SelectionMixin:
                 if mesh._face_shapes[face].geom_type.name == "CYLINDER":
                     more.insert(0, ("🔩 Thread", self.thread, "An ISO thread on this round face (a rod's outside "
                                                              "or a hole's wall)"))
+                more.append(remove)
                 return ("face", face), np.asarray(mesh.faces[face].center, float), shell, more, None
             tools = [("✏️ Sketch", self._sketch_on_selected_face, "Start a sketch on this face"),
                      ("↕️ Push/Pull", self.pushpull, "Move this face along its normal")]
@@ -159,6 +162,7 @@ class SelectionMixin:
             more.append(("▦ Pattern", lambda: self.pattern(), "Repeat the step that made this face"))
             more.append(("⇋ Mirror", lambda: self.mirror_step(), "Mirror the step that made this face across a plane"))
             more.append(("▱ Plane", self.construct_plane, "A construction plane offset from this face"))
+            more.append(remove)
             return ("face", face), np.asarray(mesh.faces[face].center, float), tools, more, None
         if len(v.sel_faces) > 1 and not v.sel_edges and mesh is not None:
             faces = sorted(f for f in v.sel_faces if 0 <= f < len(mesh.faces))
@@ -167,6 +171,7 @@ class SelectionMixin:
                 if len(faces) == 2 and all(mesh.faces[f].normal is not None for f in faces):
                     more = [("▱ Plane", self.construct_plane, "A construction plane midway between these faces"),
                             ("⟋ Axis", self.construct_axis, "A construction axis where these faces meet")]
+                more.append(remove)
                 return ("faces", tuple(faces)), np.asarray(mesh.faces[faces[0]].center, float), shell, more, None
         feats = self.doc.features
         if (not v.sel_faces and not v.sel_edges and 0 <= self.region_sketch < len(feats)

@@ -290,6 +290,8 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
             act("⇡ Thicken", self.thicken, "Grow the selected faces (flat or curved) by a thickness"),
             act("🔩 Thread", self.thread, "An ISO metric thread on the selected round face: outside on a "
                 "rod, inside a hole"),
+            act("⌫ Delete face", self.delete_faces, "Remove the selected faces (a fillet, chamfer, hole or "
+                "boss); the faces around them extend to close the gap"),
             act("⇱ Offset face", self.offset_faces, "Move the selected faces (flat or curved) out or in; the faces "
                 "around them stretch to follow"),
             act("◐ Fillet", self.fillet, "Round the selected edges"),
@@ -920,6 +922,9 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
             return
         if f.kind == "hole":
             self._hole_session(f, "Edit hole", new=False)
+            return
+        if f.kind == "delete_face":
+            self._begin_session("Delete face", [], f, False, lambda f, v: None)
             return
         if f.kind == "thread":
             self._thread_session(f, "Edit thread", new=False)

@@ -574,6 +574,16 @@ class ModelToolsMixin:
         self._value_session(Feature("offset_face", value=1.0, ref_sigs=sigs), "Offset face", "Distance (+ out)",
                             new=True, lo=-1e5, hi=1e5, nonzero=True)
 
+    def delete_faces(self):
+        """Remove the selected faces; the faces around them extend to close the gap."""
+        sigs = self._picked_face_sigs()
+        if not sigs:
+            QMessageBox.information(self, "Delete face", "Select the faces to remove, e.g. all of a fillet's or "
+                                                         "a hole's faces (Ctrl+click for more).")
+            return
+        self._clear_model_selection()  # they are gone once it's done
+        self._begin_session("Delete face", [], Feature("delete_face", ref_sigs=sigs), True, lambda f, v: None)
+
     THREAD_HANDS = [("right", "Right-hand"), ("left", "Left-hand")]
     ON_OFF = [("on", "On"), ("off", "Off")]
 

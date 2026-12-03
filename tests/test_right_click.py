@@ -126,7 +126,7 @@ def test_right_click_on_the_model_selects_and_offers_tools(qapp, quiet):
     _right(w, (20, 15, 10))  # the top face
     assert len(w.view.sel_faces) == 1
     assert _menu(w) == ["✏️ Sketch", "↕️ Push/Pull", "⊚ Hole", "◫ Shell", "⇡ Thicken", "⇱ Offset", "▦ Pattern", "⇋ Mirror",
-                        "▱ Plane"]
+                        "▱ Plane", "⌫ Delete face"]
     next(a for a in w.selection_menu.actions() if "Push/Pull" in a.text()).trigger()
     assert w.tool_bar.active
     w.tool_bar.finish()
