@@ -226,7 +226,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
                                     ("💾", self.file_save, QKeySequence.Save, "Save"),
                                     ("📋", self.file_save_as, QKeySequence.SaveAs, "Save as"),
                                     ("📥", self.file_import, QKeySequence("Ctrl+I"),
-                                     "Import the solid bodies of a STEP file (Ctrl+I)"),
+                                     "Import the solid bodies of a STEP file, or a DXF or SVG drawing into a sketch (Ctrl+I)"),
                                     ("📤", self.file_export, None, "Export the model as STEP, STL or 3MF (bodies kept apart, in their colours)")]:
             a = self._act(text, slot, tip, shortcut=sc)
             file_tb.addAction(a)
@@ -370,6 +370,8 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
                 "Move, turn or scale the selected sketch items about their middle"),
             act("⁂ Pattern (Shift+P)", self.pattern_sketch_selection,
                 "Copies of the selected sketch items in a row or round a point, tied to the original"),
+            act("📥 Import drawing…", lambda: self.import_drawing(),
+                "Bring the lines, circles and arcs of a DXF or SVG drawing into this sketch"),
             act("🗑 Delete selection", self.delete_selection, "Delete selected sketch items"),
             act("🗑 Delete constraint", self.delete_constraint, "Delete the constraint highlighted in the list"),
         ])

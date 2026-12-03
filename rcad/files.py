@@ -6,9 +6,10 @@ import time
 
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 
-from . import dxf, imports
+from . import drawing_import, dxf, imports
 from .kernel import Document, Feature
 from .recovery import find_recoveries
+from .tool_bar import Choice, Number
 
 
 FILE_FILTER = "rCad project (*.rcad)"
@@ -150,12 +151,18 @@ class FilesMixin:
         return True
 
     def file_import(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Import", "", "STEP (*.step *.stp)")
+        drawings = "Drawings (*.dxf *.svg)"
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Import", "", f"{drawings};;STEP (*.step *.stp)" if self.mode == "sketch"
+            else f"STEP and drawings (*.step *.stp *.dxf *.svg);;STEP (*.step *.stp);;{drawings}")
         if path:
             self.import_file(path)
 
     def import_file(self, path: str) -> bool:
-        """Add the solid bodies of a STEP file as an import step (at the rollback marker)."""
+        """Add the solid bodies of a STEP file as an import step (at the rollback marker); a DXF or SVG
+        drawing goes into the open sketch (or a new one)."""
+        if os.path.splitext(path)[1].lower() in drawing_import.FORMATS:
+            return self.import_drawing(path)
         try:
             data = imports.read(path)
         except ValueError as e:
@@ -168,6 +175,60 @@ class FilesMixin:
         self.view.frame_all()
         n = data["bodies"]
         self.statusBar().showMessage(f"Imported {data['name']}: {n} bod{'y' if n == 1 else 'ies'}.", 6000)
+        return True
+
+    def import_drawing(self, path: str | None = None) -> bool:
+        """Bring a DXF or SVG drawing into the open sketch (outside a sketch: a new one on the chosen
+        plane), previewed in the settings bar with its scale and a move."""
+        if path is None:
+            path, _ = QFileDialog.getOpenFileName(self, "Import drawing", "", "Drawings (*.dxf *.svg)")
+            if not path:
+                return False
+        try:
+            d = drawing_import.read(path)
+        except ValueError as e:
+            QMessageBox.warning(self, "Import failed", str(e))
+            return False
+        if self.mode != "sketch":
+            self.new_sketch()
+            if self.mode != "sketch":
+                return False
+            self.doc.features[self.sketch_index].name = os.path.splitext(d.name)[0]
+        sk, put_back, restore = self._sketch_session_start()
+        x0, y0, x1, y1 = d.bounds()
+        svg = path.lower().endswith(".svg")  # a page's corner means nothing: centre it
+        added = set()
+
+        def preview(values):
+            put_back()
+            k = values["scale"]
+            du, dv = values["dx"], values["dy"]
+            if values["place"] == "centre":
+                du, dv = du - k * (x0 + x1) / 2, dv - k * (y0 + y1) / 2
+            try:
+                added.clear()
+                added.update(drawing_import.place(sk, d, k, du, dv))
+            except ValueError as e:
+                return f"Can't place it: {e}"
+            if not self._solve_sketch():
+                return f"Can't solve the sketch ({sk.status})"
+            self.view.sketch_sel = set(added)
+            return None
+
+        def done():
+            self.view.sketch_sel = set()
+            self.refresh()  # the sketch's row says how constrained it is now
+            self.view.frame_all()
+            n = len(added)
+            extra = f"; {d.approximated} curve{'s' if d.approximated != 1 else ''} as short lines" \
+                if d.approximated else ""
+            self.statusBar().showMessage(f"Imported {d.name}: {n} piece{'s' if n != 1 else ''}{extra}.", 8000)
+
+        places = [("file", "As in the file"), ("centre", "Centred on the origin")]
+        bar = [Choice("place", "Place", places, "centre" if svg else "file"),
+               Number("scale", "Scale", 1.0, "ratio", lo=1e-6, hi=1e6),
+               Number("dx", "ΔX", 0.0), Number("dy", "ΔY", 0.0)]
+        self._open_session(f"Import {d.name}", bar, preview, lambda: None, restore, done)
         return True
 
     def closeEvent(self, e):
