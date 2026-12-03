@@ -66,6 +66,7 @@ class Feature:
     keep: str = "both"  # split: "both" pieces, or only the one "above" or "below" the plane (along its normal)
     new_body: bool = False  # extrude/revolve: a body of its own, kept apart even where it overlaps others
     op: str = "union"  # combine: "union", "subtract" (the rest from the first body) or "intersect"; `copy` keeps the tools
+    folder: str = ""  # the history folder it is in (a key of Document.folders), "" for none
 
     def label(self, unit: Unit = MM) -> str:
         if self.kind == "sketch":
@@ -163,6 +164,8 @@ class Feature:
             d["op"] = self.op
         if self.new_body:
             d["new_body"] = True
+        if self.folder:
+            d["folder"] = self.folder
         if self.sketch:
             d["sketch"] = self.sketch.to_dict()
         return d
@@ -187,7 +190,7 @@ class Feature:
                        hole=d.get("hole"), pattern=d.get("pattern"), datum=d.get("datum"),
                        datum_ref=d.get("datum_ref", -1), imported=d.get("imported"), taper=float(d.get("taper", 0.0)),
                        keep=d.get("keep", "both"), op=d.get("op", "union"), thread=d.get("thread"),
-                       new_body=bool(d.get("new_body", False)))
+                       new_body=bool(d.get("new_body", False)), folder=str(d.get("folder") or ""))
 
 
 @dataclass
@@ -495,6 +498,8 @@ class Document:
     _last_versions: list[int] = field(default_factory=list, repr=False)  # feature version at last rebuild
     looks: list[dict] = field(default_factory=list)  # body colours: {"sig": body signature, "color", "alpha"}
     _looks_for: tuple = field(default=(None, None), repr=False)  # (part, {body: look}) last worked out
+    # history folders: {id: {"name", "open"}}; a folder's steps (Feature.folder == id) are always in a row
+    folders: dict = field(default_factory=dict)
 
     def uses(self, i: int) -> list[int]:
         """The steps step i is built from (its profile, sweep path, loft sections, the steps a pattern
@@ -527,6 +532,7 @@ class Document:
         order = list(range(len(self.features) - 1))
         order.insert(pos, len(self.features) - 1)
         self._renumber(order)
+        self._settle_folder(pos, f.folder)
         if self.rollback is not None:
             self.set_rollback(pos + 1)
         return pos
@@ -562,6 +568,7 @@ class Document:
             self.rollback -= sum(1 for j in drop if j < self.rollback)
         self._renumber([j for j in range(len(self.features)) if j not in drop])
         self.set_rollback(self.rollback)
+        self.tidy_folders()
 
     def move_check(self, i: int, j: int) -> str | None:
         """Why step i can't be moved to position j (None if it can): a step must stay after the
@@ -571,6 +578,13 @@ class Document:
             return "there is no such step"
         order = list(range(n))
         order.insert(j, order.pop(i))
+        return self.reorder_check(order)
+
+    def reorder_check(self, order: list[int]) -> str | None:
+        """Why the steps can't be put in `order` (old indices, each once), None if they can."""
+        n = len(self.features)
+        if sorted(order) != list(range(n)):
+            return "there is no such step"
         at = {old: k for k, old in enumerate(order)}
         for k in range(n):
             for r in self.uses(k):
@@ -581,13 +595,97 @@ class Document:
         return None
 
     def move(self, i: int, j: int) -> None:
-        """Move step i to position j, keeping references right. Raises ValueError if it can't go there."""
-        why = self.move_check(i, j)
-        if why:
-            raise ValueError(why)
+        """Move step i to position j, keeping references right. Raises ValueError if it can't go there.
+        It joins the folder it lands inside, and leaves its own when it lands outside it."""
         order = list(range(len(self.features)))
         order.insert(j, order.pop(i))
+        self.reorder(order, moved={i})
+
+    def reorder(self, order: list[int], moved=()) -> None:
+        """Put the steps in `order` (old indices). The `moved` steps (old indices) take the folder of
+        where they land; the others keep theirs. Raises ValueError if a step would come before a
+        sketch it is built from."""
+        why = self.reorder_check(order)
+        if why:
+            raise ValueError(why)
+        moved_now = [order.index(i) for i in moved]
         self._renumber(order)
+        for k in sorted(moved_now):
+            self._settle_folder(k, self.features[k].folder)
+        self.tidy_folders()
+
+    # -- folders: steps grouped under one name in the history; a folder's steps are always in a row
+    def _settle_folder(self, k: int, own: str) -> None:
+        """Step k has just landed where it is: inside a folder (between two of its steps) it joins
+        it; next to steps of its own folder it stays; anywhere else it is in no folder."""
+        near = [self.features[m].folder for m in (k - 1, k + 1) if 0 <= m < len(self.features)]
+        if len(near) == 2 and near[0] and near[0] == near[1]:
+            self.features[k].folder = near[0]
+        elif own not in near:
+            self.features[k].folder = ""
+
+    def folder_steps(self, fid: str) -> list[int]:
+        return [k for k, f in enumerate(self.features) if f.folder == fid]
+
+    def group(self, steps, name: str = "") -> str:
+        """Put the steps (which must be next to each other) in a new folder; returns its id. Steps
+        already in a folder move to the new one."""
+        steps = sorted(set(steps))
+        if not steps or any(not 0 <= k < len(self.features) for k in steps):
+            raise ValueError("pick the steps to put in a folder")
+        if steps != list(range(steps[0], steps[-1] + 1)):
+            raise ValueError("the steps of a folder have to be next to each other (drag them together first)")
+        n = 1
+        while f"f{n}" in self.folders:
+            n += 1
+        fid = f"f{n}"
+        self.folders[fid] = {"name": name or f"Folder {n}", "open": True}
+        for k in steps:
+            self.features[k].folder = fid
+        self.tidy_folders()
+        return fid
+
+    def set_folders(self, folders) -> None:
+        """The folders from a saved project (anything malformed is dropped)."""
+        self.folders = {str(k): {"name": str(v.get("name") or "Folder"), "open": bool(v.get("open", True))}
+                        for k, v in (folders or {}).items() if isinstance(v, dict)} if isinstance(folders, dict) else {}
+        self.tidy_folders()
+
+    def ungroup(self, fid: str) -> None:
+        for f in self.features:
+            if f.folder == fid:
+                f.folder = ""
+        self.folders.pop(fid, None)
+
+    def move_folder(self, fid: str, j: int) -> None:
+        """Move a folder's steps together so the first lands at position j (counted among the
+        other steps). Raises ValueError if a step would come before a sketch it is built from."""
+        inside = self.folder_steps(fid)
+        rest = [k for k in range(len(self.features)) if k not in inside]
+        j = max(0, min(j, len(rest)))
+        self.reorder(rest[:j] + inside + rest[j:])
+
+    def tidy_folders(self) -> None:
+        """Keep folders whole: one that was split gets a folder of its own for each later part (with
+        the same name), steps naming a folder that doesn't exist leave it, and empty folders go."""
+        seen, last = set(), None
+        for k, f in enumerate(self.features):
+            if f.folder and f.folder not in self.folders:
+                f.folder = ""
+            if f.folder and f.folder in seen and f.folder != last:  # a second run of it
+                old, n = f.folder, 1
+                while f"f{n}" in self.folders:
+                    n += 1
+                self.folders[f"f{n}"] = dict(self.folders[old])
+                m = k
+                while m < len(self.features) and self.features[m].folder == old:
+                    self.features[m].folder = f"f{n}"
+                    m += 1
+            if f.folder:
+                seen.add(f.folder)
+            last = f.folder
+        used = {f.folder for f in self.features}
+        self.folders = {k: v for k, v in self.folders.items() if k in used}
 
     def invalidate_from(self, i: int) -> None:
         """Mark the cache invalid from feature i onward (their inputs changed)."""
@@ -1348,6 +1446,7 @@ class Document:
         return {"format": "rcad", "version": FORMAT_VERSION, "units": self.units,
                 "features": [f.to_dict() for f in self.features],
                 "variables": self.variables, "rollback": self.rollback,
+                **({"folders": {k: dict(v) for k, v in self.folders.items()}} if self.folders else {}),
                 **({"looks": [dict(lk) for lk in self.looks]} if self.looks else {})}
 
     def save(self, path: str, backup: bool = True) -> None:
@@ -1372,6 +1471,7 @@ class Document:
         doc.looks = [dict(lk) for lk in d.get("looks", []) if isinstance(lk, dict) and "sig" in lk]
         rollback = d.get("rollback")
         doc.set_rollback(rollback if isinstance(rollback, int) else None)
+        doc.set_folders(d.get("folders"))
         if not isinstance(doc.variables, dict):
             doc.variables = {}
         for f in doc.features:
