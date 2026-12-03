@@ -417,7 +417,7 @@ class Viewport(QOpenGLWidget):
         return pl, pts
 
     def pick_sketch(self, x, y, px=8.0):
-        """Nearest sketch entity as ('p'|'l'|'c'|'a', index); points win over lines over circles and arcs."""
+        """Nearest sketch entity as ('p'|'l'|'c'|'a'|'s', index); points win over lines over circles and arcs."""
         sk = self.sketch
         if sk is None or not sk.points:
             return None
@@ -443,13 +443,14 @@ class Viewport(QOpenGLWidget):
                 dd = point_segment_dist(m, ring[:-1], ring[1:]).min()
                 if dd < best_d:
                     best, best_d = ("c", i), dd
-        for i in range(len(sk.arcs)):
-            ring = self.camera.project(np.array([pl.to3d(*q) for q in sk.arc_polyline(i)]), w, h)
-            ring = ring[~np.isnan(ring).any(1)]
-            if len(ring) > 1:
-                dd = point_segment_dist(m, ring[:-1], ring[1:]).min()
-                if dd < best_d:
-                    best, best_d = ("a", i), dd
+        for kind, n, poly in (("a", len(sk.arcs), sk.arc_polyline), ("s", len(sk.splines), sk.spline_polyline)):
+            for i in range(n):
+                ring = self.camera.project(np.array([pl.to3d(*q) for q in poly(i)]), w, h)
+                ring = ring[~np.isnan(ring).any(1)]
+                if len(ring) > 1:
+                    dd = point_segment_dist(m, ring[:-1], ring[1:]).min()
+                    if dd < best_d:
+                        best, best_d = (kind, i), dd
         return best
 
     def nearest_sketch_point(self, x, y, px=10.0) -> int | None:
@@ -1006,6 +1007,8 @@ class Viewport(QOpenGLWidget):
             stroke("c", i, self._circle_world(pl, sk.points[c], r))
         for i in range(len(sk.arcs)):
             stroke("a", i, [pl.to3d(*q) for q in sk.arc_polyline(i)])
+        for i in range(len(sk.splines)):
+            stroke("s", i, [pl.to3d(*q) for q in sk.spline_polyline(i)])
         GL.glLineWidth(2.5)
         GL.glPointSize(8)
         GL.glBegin(GL.GL_POINTS)
@@ -1710,6 +1713,7 @@ class Viewport(QOpenGLWidget):
         "point_on_circle": ("∈", (0.75, 0.5, 1.0)), "point_on_arc": ("∈", (0.75, 0.5, 1.0)),
         "midpoint": ("M", (0.75, 0.5, 1.0)),
         "tangent": ("T", (1.0, 0.65, 0.2)), "tangent_arcs": ("T", (1.0, 0.65, 0.2)),
+        "tangent_spline": ("T", (1.0, 0.65, 0.2)),
         "symmetry": ("⇋", (0.25, 0.85, 0.85)), "fixed": ("Fix", (0.7, 0.7, 0.7)),
         "expression": ("ƒ", (1.0, 0.24, 0.24)),
         "equal_radius": ("=R", (0.3, 0.85, 0.45)), "equal_radius_ca": ("=R", (0.3, 0.85, 0.45)),
@@ -1769,6 +1773,9 @@ class Viewport(QOpenGLWidget):
         elif k == "tangent_arcs":
             shared = set(sk.arcs[r[0]][1:]) & set(sk.arcs[r[1]][1:])
             spots = [beside_point(min(shared))] if shared else []
+        elif k == "tangent_spline":
+            ends = {sk.splines[r[1]][0], sk.splines[r[1]][-1]}
+            spots = [beside_point(p) for p in sorted(set(sk.lines[r[0]]) & ends)]
         else:
             spots = []
         return [q for q in spots if q is not None]

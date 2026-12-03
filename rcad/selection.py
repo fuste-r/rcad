@@ -52,28 +52,31 @@ class SelectionMixin:
             lines = [i for k, i in sel if k == "l"]
             circles = [i for k, i in sel if k == "c"]
             arcs = [i for k, i in sel if k == "a"]
+            splines = [i for k, i in sel if k == "s"]
             try:
                 uvs = [sk.points[i] for i in pts]
                 uvs += [np.mean([sk.points[a], sk.points[b]], axis=0) for a, b in (sk.lines[i] for i in lines)]
                 uvs += [sk.points[sk.circles[i][0]] for i in circles]
                 uvs += [sk.arc_polyline(i, 3)[1] for i in arcs]
+                uvs += [sk.spline_polyline(i, 3)[1] for i in splines]
             except IndexError:
                 return None
             if not uvs:
                 return None
             anchor = np.asarray(sk.plane.to3d(*np.mean(uvs, axis=0)), float)
             tools = [(self.CONSTRAINT_LABELS[k], lambda k=k: self.add_constraint(k), f"Add a {k} constraint")
-                     for k in self._sketch_quick_kinds(pts, lines, circles, arcs)]
+                     for k in self._sketch_quick_kinds(pts, lines, circles, arcs, splines)]
             more = tools[2:]
-            if lines or circles or arcs:
+            if lines or circles or arcs or splines:
                 curves = [(k, i) for k, i in sel if k != "p"]
                 on = not all(sk.is_construction(k, i) for k, i in curves)
                 more.append(("┄ Construction" if on else "━ Normal geometry", self.toggle_construction,
                              "Reference geometry: dashed, for snapping and constraints, never part of a region"
                              if on else "Make the selected reference geometry normal again (Q)"))
-            if lines or circles or arcs:
+            if (lines or circles or arcs) and not splines:
                 more.append(("⧉ Offset", self.offset_selection,
                              "A parallel copy at a distance that stays at that distance"))
+            if lines or circles or arcs or splines:
                 more.append(("✥ Move", self.move_sketch_selection, "Move, turn or scale the selection (M)"))
                 more.append(("⁂ Pattern", self.pattern_sketch_selection,
                              "Copies in a row, or round the point selected with them (Shift+P)"))
@@ -362,7 +365,8 @@ class SelectionMixin:
                 self.set_tool("select")
             sk = self.sketch
             v.sketch_sel = ({("p", i) for i in range(len(sk.points))} | {("l", i) for i in range(len(sk.lines))}
-                            | {("c", i) for i in range(len(sk.circles))} | {("a", i) for i in range(len(sk.arcs))})
+                            | {("c", i) for i in range(len(sk.circles))} | {("a", i) for i in range(len(sk.arcs))}
+                            | {("s", i) for i in range(len(sk.splines))})
         else:
             self._clear_model_selection()
             if self.doc.mesh is not None:
@@ -394,6 +398,7 @@ class SelectionMixin:
                 if inside([to3((u + r * np.cos(t), vv + r * np.sin(t))) for t in ring]):
                     found.add(("c", i))
             found |= {("a", i) for i in range(len(sk.arcs)) if inside([to3(q) for q in sk.arc_polyline(i, 24)])}
+            found |= {("s", i) for i in range(len(sk.splines)) if inside([to3(q) for q in sk.spline_polyline(i, 24)])}
             if not mods & Qt.ControlModifier:
                 v.sketch_sel.clear()
             v.sketch_sel |= found

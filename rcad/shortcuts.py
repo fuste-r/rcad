@@ -31,6 +31,8 @@ SHORTCUTS = [
     ("sketch", "C", "Circle", "tool:circle"),
     ("sketch", "A", "Arc", "tool:arc"),
     ("sketch", "Shift+A", "Tangent arc", "tool:tarc"),
+    ("sketch", "B", "Spline: click points; double-click, Enter or Esc finishes, the first point closes it", "tool:spline"),
+    ("sketch", "Enter", "Finish the spline being drawn", "finish_spline"),
     ("sketch", "Y", "Polygon (type the number of sides)", "tool:polygon"),
     ("sketch", "G", "Fillet: round the selected corner, or click corners", "sketch_fillet"),
     ("sketch", "T", "Trim", "tool:trim"),
@@ -62,7 +64,7 @@ def key_name(event) -> str | None:
     k = event.key()
     if event.text() == "?" or k == Qt.Key_F1:
         return "?"
-    named = {Qt.Key_Home: "Home", Qt.Key_Delete: "Delete"}
+    named = {Qt.Key_Home: "Home", Qt.Key_Delete: "Delete", Qt.Key_Return: "Enter", Qt.Key_Enter: "Enter"}
     if k in named:
         return named[k]
     if Qt.Key_A <= k <= Qt.Key_Z:
@@ -168,7 +170,7 @@ class ShortcutsMixin:
         """D: the dimension that fits the sketch selection (a line's length, two points' distance,
         a circle's Ø, an arc's radius)."""
         sel = sorted(self.view.sketch_sel)
-        kinds = self._sketch_quick_kinds(*([i for k, i in sel if k == c] for c in "plca"))
+        kinds = self._sketch_quick_kinds(*([i for k, i in sel if k == c] for c in "plcas"))
         kind = next((k for k in kinds if k in DIMENSIONS), None)
         if kind is None:
             self.statusBar().showMessage("Select a line, two points, two lines, a circle or an arc to dimension.", 5000)

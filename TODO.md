@@ -67,7 +67,8 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 - [ ] Move/rotate gimbals for bodies (with a Copy option) and for faces; replace a face with another surface.
 - [x] Sketch polygon (any number of sides, stays regular) and sketch fillet (a corner rounded by a tangent arc with a radius dimension).
 - [x] Sketch move/rotate/scale (M) and linear and circular sketch patterns (Shift+P) whose copies stay tied to the original.
-- [ ] More sketch tools: splines (including freehand strokes cleaned up into a few lines, arcs, and curves), ellipses and sketch chamfer.
+- [x] Sketch splines through points (closed loops, tangent to a line at an end, DXF/SVG in and out).
+- [ ] More sketch tools: trimming and offsetting splines, freehand strokes cleaned up into lines, arcs and curves, ellipses and sketch chamfer.
 - [x] Per-body colour and transparency, plus isolate.
 - [x] Export 3MF, keeping each body apart with its name and colour.
 - [x] Export sketches as DXF, with construction geometry on its own layer.

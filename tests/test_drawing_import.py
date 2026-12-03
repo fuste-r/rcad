@@ -41,7 +41,7 @@ def a_dxf(tmp_path, units=4):
 
 def test_a_dxf_in_millimetres_and_inches(tmp_path):
     d = drawing_import.read(a_dxf(tmp_path))
-    assert d.name == "plate.dxf" and d.approximated == 1  # the spline
+    assert d.name == "plate.dxf" and d.approximated == 0 and len(d.splines) == 1  # the spline, through its fit points
     assert ((20.0, 10.0), 5.0, False) in d.circles
     # the bulge from (40, 20) to (0, 20): a half circle bulging up, and the mirrored arc
     assert degrees(d) == [((20, 20), 20, 0, 180), ((-60, 0), 10, 90, 180)]
@@ -96,7 +96,7 @@ def test_an_svg_in_millimetres_y_up(tmp_path):
     d = drawing_import.read(str(path))
     assert [(tuple(round(x, 9) for x in c), round(r, 9)) for c, r, _ in d.circles] == [((70, -25), 10)]
     assert degrees(d) == [((40, -40), 10, 0, 180)]  # bulging up the page
-    assert d.approximated == 1 and d.bounds() == pytest.approx((10, -47.886, 90, 0), abs=1e-3)  # the curve dips to 47.9 down the page
+    assert d.approximated == 0 and len(d.splines) == 1 and d.bounds() == pytest.approx((10, -47.886, 90, 0), abs=1e-3)  # the curve dips to 47.9 down the page
     sk = sketch()
     drawing_import.place(sk, d)
     assert sk.solve()

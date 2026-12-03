@@ -622,6 +622,9 @@ class SketchToolsMixin:
         if self.pending is None:
             self._pending_snap = snap if pi is None else None
         self.view.snap_mark = None
+        if self.tool == "spline":
+            self._spline_click(pi, uv, snap)
+            return
         if self.tool == "line":
             if self.pending is None:
                 self.pending = (pi, uv)
@@ -843,7 +846,9 @@ class SketchToolsMixin:
                                                 self.view.width(), self.view.height())[0][:2]
             self.fields.place(x, y)
         self.view.preview = []
-        if self.tool == "line":
+        if self.tool == "spline":
+            self._spline_preview(uv)
+        elif self.tool == "line":
             self.view.preview = [np.array([pl.to3d(*p0), pl.to3d(*uv)])]
         elif self.tool == "rect":
             c = [(p0[0], p0[1]), (uv[0], p0[1]), (uv[0], uv[1]), (p0[0], uv[1]), (p0[0], p0[1])]
@@ -1068,9 +1073,9 @@ class SketchToolsMixin:
         if self.mode != "sketch":
             return
         sk = self.sketch
-        curves = [(k, i) for k, i in self.view.sketch_sel if k in ("l", "c", "a")]
+        curves = [(k, i) for k, i in self.view.sketch_sel if k in ("l", "c", "a", "s")]
         if not curves:
-            self.statusBar().showMessage("Select lines, circles or arcs to make them construction geometry.", 6000)
+            self.statusBar().showMessage("Select lines, circles, arcs or splines to make them construction geometry.", 6000)
             return
         self._push_sketch_undo()
         on = not all(sk.is_construction(k, i) for k, i in curves)
@@ -1089,7 +1094,7 @@ class SketchToolsMixin:
             return
         self._push_sketch_undo()
         sk = self.sketch
-        for kind in ("l", "c", "a", "p"):  # deleting points last keeps the other indices stable
+        for kind in ("l", "c", "a", "s", "p"):  # deleting points last keeps the other indices stable
             for idx in sorted((i for k, i in self.view.sketch_sel if k == kind), reverse=True):
                 sk.delete(kind, idx)
         sk.version += 1
@@ -1097,7 +1102,7 @@ class SketchToolsMixin:
         self._solve_sketch()
 
     def _sketch_chain(self, hit) -> set:
-        """The lines and arcs joined end to end (through shared points) with a sketch line, arc or
+        """The lines, arcs and splines joined end to end (through shared points) with a sketch line, arc or
         point; a circle alone."""
         kind, i = hit
         if kind == "c":
@@ -1105,6 +1110,7 @@ class SketchToolsMixin:
         sk = self.sketch
         ends = {("l", j): set(ab) for j, ab in enumerate(sk.lines)}
         ends.update({("a", j): {a, b} for j, (_, a, b) in enumerate(sk.arcs)})
+        ends.update({("s", j): {sp[0], sp[-1]} for j, sp in enumerate(sk.splines)})
         points = {i} if kind == "p" else set(ends[hit])
         chain = set() if kind == "p" else {hit}
         grew = True

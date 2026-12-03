@@ -1,6 +1,6 @@
 """2D drawings brought into a sketch: DXF (lines, circles, arcs, polylines with their bulges, block
-inserts; ellipses and splines as short lines) and SVG (straight paths and shapes, circles and round
-arcs as such; Bézier curves and ellipses as short lines). Everything is converted to millimetres.
+inserts, splines; ellipses as splines) and SVG (straight paths and shapes, circles and round arcs as
+such; Bézier curves and ellipses as splines). Everything is converted to millimetres.
 
 A drawing is read into plain geometry, then placed into a sketch (scaled and moved), with ends that
 meet joined into one point so closed outlines become regions."""
@@ -9,6 +9,8 @@ from __future__ import annotations
 import math
 import os
 from dataclasses import dataclass, field
+
+import numpy as np
 
 FORMATS = {".dxf": "dxf", ".svg": "svg"}
 CURVE_TOL = 0.02  # mm: how far the short lines standing in for a curve may stray from it
@@ -25,10 +27,24 @@ class Drawing:
     lines: list = field(default_factory=list)  # ((u, v), (u, v), construction)
     circles: list = field(default_factory=list)  # ((u, v), r, construction)
     arcs: list = field(default_factory=list)  # ((u, v), r, a0, a1, construction)
-    approximated: int = 0  # curves stood in for by short lines
+    splines: list = field(default_factory=list)  # ([(u, v), ...] through which it runs, construction)
+    approximated: int = 0  # curves stood in for by short lines (a spline couldn't follow them)
 
     def count(self) -> int:
-        return len(self.lines) + len(self.circles) + len(self.arcs)
+        return len(self.lines) + len(self.circles) + len(self.arcs) + len(self.splines)
+
+    def add_curve(self, samples, construction=False):
+        """A smooth curve given as points close along it: a spline through a few of them (closed
+        when it ends where it starts), or short lines if no spline follows it closely enough."""
+        samples = [tuple(q) for k, q in enumerate(samples) if k == 0 or math.dist(q, samples[k - 1]) > 1e-9]
+        if len(samples) < 2:
+            return
+        fit = fit_spline(samples)
+        if fit is None:
+            self.add_polyline(samples, construction)
+            self.approximated += 1
+        else:
+            self.splines.append((fit, construction))
 
     def bounds(self):
         xs, ys = [], []
@@ -38,6 +54,12 @@ class Drawing:
         for c, r, _ in self.circles:
             xs += [c[0] - r, c[0] + r]
             ys += [c[1] - r, c[1] + r]
+        for pts, _ in self.splines:
+            from .spline_tool import curve_through
+            closed = len(pts) > 3 and math.dist(pts[0], pts[-1]) < 1e-9
+            along = curve_through(pts, closed)
+            xs += [q[0] for q in along]
+            ys += [q[1] for q in along]
         for c, r, a0, a1, _ in self.arcs:  # its ends, and the sides of its circle it passes
             turns = [a0, a1] + [q * math.pi / 2 for q in range(math.ceil(a0 / (math.pi / 2)),
                                                                  math.floor(a1 / (math.pi / 2)) + 1)]
@@ -79,6 +101,41 @@ def read(path: str) -> Drawing:
     if d.count() > MAX_ITEMS:
         raise ValueError(f"{base} has {d.count()} pieces: more than {MAX_ITEMS}")
     return d
+
+
+def fit_spline(samples, tol: float = CURVE_TOL, most: int = 64):
+    """A few of the points along a curve (always its ends) that a spline through them follows to
+    within tol; None when even `most` of them don't."""
+    from .spline_tool import curve_through
+    s = np.asarray(samples, float)
+    closed = len(s) > 3 and np.linalg.norm(s[0] - s[-1]) < 1e-9
+    run = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(s, axis=0), axis=1))])
+    if run[-1] < 1e-9:
+        return None
+    k = 4 if closed else 2
+    while k <= most:
+        at = np.linspace(0, run[-1], k)
+        pick = sorted({int(np.argmin(np.abs(run - t))) for t in at} | {0, len(s) - 1})
+        pts = [tuple(s[i]) for i in pick]
+        if closed:
+            pts[-1] = pts[0]
+        if len(set(pts)) >= (3 if closed else 2):
+            along = np.asarray(curve_through(pts, closed, n=max(64, 8 * len(s))), float)
+            if len(along) > 1 and _off(s, along) <= tol:
+                return pts
+        k = max(k + 1, int(k * 1.5))
+    return None
+
+
+def _off(points, poly) -> float:
+    """How far the farthest of the points is from the polyline."""
+    a, b = poly[:-1], poly[1:]
+    ab = b - a
+    worst = 0.0
+    for p in points:
+        t = np.clip(((p - a) * ab).sum(1) / np.maximum((ab * ab).sum(1), 1e-18), 0, 1)
+        worst = max(worst, float(np.min(np.linalg.norm(a + ab * t[:, None] - p, axis=1))))
+    return worst
 
 
 # -- DXF
@@ -141,6 +198,11 @@ def _dxf_entity(d: Drawing, e, k: float, depth: int):
             if not getattr(v.dxf, "layer", "") or v.dxf.layer == "0":
                 v.dxf.layer = e.dxf.layer
             _dxf_entity(d, v, k, depth + 1)
+    elif t == "SPLINE" and len(e.fit_points) >= 2 and not _flip(e):  # through its fit points, as drawn
+        pts = [(p[0] * k, p[1] * k) for p in e.fit_points]
+        if e.closed and math.dist(pts[0], pts[-1]) > 1e-9:
+            pts.append(pts[0])
+        d.splines.append((pts, cons))
     elif t in ("ELLIPSE", "SPLINE"):
         _approximate(d, e, k, cons)
 
@@ -148,11 +210,10 @@ def _dxf_entity(d: Drawing, e, k: float, depth: int):
 def _approximate(d: Drawing, e, k: float, cons: bool):
     from ezdxf import path as ezpath
     try:
-        pts = [(p[0] * k, p[1] * k) for p in ezpath.make_path(e).flattening(CURVE_TOL / max(k, 1e-9))]
+        pts = [(p[0] * k, p[1] * k) for p in ezpath.make_path(e).flattening(CURVE_TOL / 4 / max(k, 1e-9))]
     except Exception:
         return
-    d.add_polyline(pts, cons)
-    d.approximated += 1
+    d.add_curve(pts, cons)
 
 
 # -- SVG
@@ -183,7 +244,7 @@ def _read_svg(path: str) -> Drawing:
                 continue
         p = Path(el) if not isinstance(el, Path) else el
         p = p.reify() if hasattr(p, "reify") else p
-        run, start = [], None
+        run, start, curve = [], None, None
         for s in p:
             if isinstance(s, Move):
                 d.add_polyline(run)
@@ -209,16 +270,37 @@ def _read_svg(path: str) -> Drawing:
                 else:
                     d.add_arc(c, r, a0, a1)
                 run = [en]
-            else:  # Bézier curves and squashed arcs: short lines
+            else:  # Bézier curves and squashed arcs: a spline, carried on while they join smoothly
                 if s.start is None or s.end is None:
                     continue
-                if not run:
-                    run = [uv(s.start)]
-                n = max(2, min(400, int(math.ceil(s.length(error=1e-4) * mm / max(CURVE_TOL * 20, 1e-6)))))
-                run += [uv(s.point(i / n)) for i in range(1, n + 1)]
-                d.approximated += 1
+                d.add_polyline(run)
+                n = max(8, min(400, int(math.ceil(s.length(error=1e-4) * mm / 0.1))))
+                along = [uv(s.point(i / n)) for i in range(n + 1)]
+                if curve and _smooth(curve, along):
+                    curve += along[1:]
+                else:
+                    if curve:
+                        d.add_curve(curve)
+                    curve = along
+                run = [uv(s.end)]
+                continue
+            if curve:
+                d.add_curve(curve)
+                curve = None
+        if curve:
+            d.add_curve(curve)
         d.add_polyline(run)
     return d
+
+
+def _smooth(before, after) -> bool:
+    """Whether a curve carries on from `before` into `after` without a corner (within about 2°)."""
+    if len(before) < 2 or len(after) < 2 or math.dist(before[-1], after[0]) > 1e-6:
+        return False
+    a = np.subtract(before[-1], before[-2])
+    b = np.subtract(after[1], after[0])
+    na, nb = np.linalg.norm(a), np.linalg.norm(b)
+    return na > 1e-12 and nb > 1e-12 and float(a @ b) / (na * nb) > math.cos(math.radians(2))
 
 
 def _round(arc) -> bool:
@@ -274,5 +356,17 @@ def place(sk, d: Drawing, scale: float = 1.0, du: float = 0.0, dv: float = 0.0) 
         added.add(("a", k))
         if cons:
             sk.construction.add(("a", k))
+    for pts, cons in d.splines:
+        closed = len(pts) > 3 and math.dist(pts[0], pts[-1]) < 1e-9
+        idx = [point(q) if k in (0, len(pts) - 1) else sk.add_point(q[0] * scale + du, q[1] * scale + dv)
+               for k, q in enumerate(pts)]
+        if closed:
+            idx[-1] = idx[0]
+        if len(set(idx)) < 2:
+            continue
+        k = sk.add_spline(idx)
+        added.add(("s", k))
+        if cons:
+            sk.construction.add(("s", k))
     sk.version += 1
     return added

@@ -26,8 +26,10 @@ class ConstraintsMixin:
         "equal_radius": "Equal radius", "equal_radius_ca": "Equal radius", "equal_radius_aa": "Equal radius",
     }
 
-    def _sketch_quick_kinds(self, pts, lines, circles, arcs=()) -> list[str]:
+    def _sketch_quick_kinds(self, pts, lines, circles, arcs=(), splines=()) -> list[str]:
         """Constraints that fit a sketch selection, likeliest first (same rules as add_constraint)."""
+        if splines:
+            return ["tangent"] if len(splines) == 1 and len(lines) == 1 and not (pts or circles or arcs) else []
         if len(arcs) + len(circles) > 2 and not pts and not lines:
             return ["equal_radius"]
         if arcs:
@@ -70,8 +72,25 @@ class ConstraintsMixin:
         lines = [i for k, i in sel if k == "l"]
         circles = [i for k, i in sel if k == "c"]
         arcs = [i for k, i in sel if k == "a"]
+        splines = [i for k, i in sel if k == "s"]
         new: list[Constraint] = []
         value = None
+        if splines:
+            if kind == "tangent" and len(splines) == 1 and len(lines) == 1 and not (pts or circles or arcs):
+                sp = sk.splines[splines[0]]
+                if not set(sk.lines[lines[0]]) & {sp[0], sp[-1]}:
+                    self.statusBar().showMessage("The spline must end where the line ends.", 6000)
+                    return
+                if sk.spline_closed(splines[0]):
+                    self.statusBar().showMessage("A closed spline has no end to make tangent.", 6000)
+                    return
+                sk.constraints.append(Constraint("tangent_spline", [lines[0], splines[0]]))
+                sk.version += 1
+                self._solve_sketch()
+                return
+            self.statusBar().showMessage(
+                "Splines take a tangent with a line at their end; their points take the rest.", 6000)
+            return
         if arcs and kind not in ("radius", "tangent", "concentric", "point_on_arc", "symmetry", "fixed",
                                  "equal_radius"):
             self.statusBar().showMessage(f"'{kind}' does not apply to arcs.", 6000)

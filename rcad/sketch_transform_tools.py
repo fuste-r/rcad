@@ -41,7 +41,7 @@ class SketchTransformMixin:
         """M: move, turn and scale the selected sketch items about their middle, previewed live."""
         if self.mode != "sketch":
             return
-        items = {(k, i) for k, i in self.view.sketch_sel if k in "plca"}
+        items = {(k, i) for k, i in self.view.sketch_sel if k in "plcas"}
         if not items:
             self.statusBar().showMessage("Select sketch items to move, turn or scale.", 6000)
             return
@@ -84,7 +84,7 @@ class SketchTransformMixin:
         the one point selected on its own, else the origin), tied to the original."""
         if self.mode != "sketch":
             return
-        sel = {(k, i) for k, i in self.view.sketch_sel if k in "plca"}
+        sel = {(k, i) for k, i in self.view.sketch_sel if k in "plcas"}
         curves = {(k, i) for k, i in sel if k != "p"}
         used = set(item_points(self.sketch, curves))
         lone = sorted(i for k, i in sel if k == "p" and i not in used)

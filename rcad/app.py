@@ -39,6 +39,7 @@ from .tool_bar import ToolSettingsBar
 from .tool_line import ToolLine
 from .units import MM, UNITS
 from .rebuilding import RebuildMixin
+from .spline_tool import SplineToolMixin
 from .history_panel import HistoryPanelMixin
 from .section_view import SectionMixin
 from .sketch_transform_tools import SketchTransformMixin
@@ -50,7 +51,7 @@ __all__ = ['MainWindow', 'main', 'Document', 'SweepDialog', 'LoftDialog', 'Expre
 
 
 class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin, ModelToolsMixin, SessionsMixin,
-                 ConstructionMixin, ShortcutsMixin, LooksMixin, RebuildMixin, HistoryPanelMixin, QMainWindow):
+                 ConstructionMixin, ShortcutsMixin, LooksMixin, RebuildMixin, HistoryPanelMixin, SplineToolMixin, QMainWindow):
     def __init__(self):
         super().__init__()
         self.doc = Document()
@@ -330,7 +331,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
         draw = []
         for name, text in [("select", "⌖ Select"), ("line", "╱ Line"), ("rect", "⬜ Rectangle"),
                            ("circle", "◯ Circle"), ("polygon", "⬡ Polygon"), ("arc", "◠ Arc"),
-                           ("tarc", "◡ Tangent arc"), ("fillet", "◜ Fillet"), ("trim", "✂ Trim"),
+                           ("tarc", "◡ Tangent arc"), ("spline", "⌒ Spline"), ("fillet", "◜ Fillet"), ("trim", "✂ Trim"),
                            ("project", "⬚ Project")]:
             a = act(text, (lambda _=False: self.sketch_fillet()) if name == "fillet"
                     else (lambda _=False, n=name: self.set_tool(n)), checkable=True)
@@ -474,6 +475,8 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
     # ---- state / refresh
     def set_mode(self, mode):
         self._settle_session()
+        if self._spline_pts is not None and self.mode == "sketch":
+            self.finish_spline()
         self.fields.stop()
         self.mode = mode
         sketching = mode == "sketch"
@@ -504,7 +507,8 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
         for i, c in enumerate(sk.constraints):
             self.constraints.addItem(f"{i}: {c.label(self.unit)}")
         self.sketch_status.setText(f"{sk.status}  |  {len(sk.points)} points, {len(sk.lines)} lines, "
-                                   f"{len(sk.circles)} circles, {len(sk.arcs)} arcs")
+                                   f"{len(sk.circles)} circles, {len(sk.arcs)} arcs"
+                                   + (f", {len(sk.splines)} splines" if sk.splines else ""))
 
     @property
     def sketch(self) -> Sketch:
@@ -527,7 +531,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
     def _restore_sketch(self, d, index):
         sk = self.doc.features[index].sketch
         restored = Sketch.from_dict(d)
-        for name in ("plane", "points", "lines", "circles", "arcs", "construction", "constraints", "selection",
+        for name in ("plane", "points", "lines", "circles", "arcs", "splines", "construction", "constraints", "selection",
                      "projected"):
             setattr(sk, name, getattr(restored, name))
         sk.solve()
@@ -733,6 +737,8 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
                                     and {self.tool, name} <= {"line", "tarc"}) else None
         if chain is None:
             self._chain_item = None
+        if self._spline_pts is not None and self.mode == "sketch":
+            self.finish_spline()  # another tool: the spline drawn so far is kept
         self.tool_actions[name].setChecked(True)
         self.draw_button.setText(f"Draw: {self.tool_actions[name].text().split(' ', 1)[1]} ▾")
         self.tool = name
@@ -776,6 +782,9 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
             return
         if self._session is not None:  # Esc: the open tool is cancelled and the feature put back
             self._cancel_session()
+            return
+        if self.mode == "sketch" and self._spline_pts is not None:
+            self.finish_spline()  # Esc ends a spline, keeping what was drawn
             return
         if self.mode == "sketch" and self.pending is None and self.tool != "select":
             self.set_tool("select")  # Esc with nothing in progress leaves the drawing tool

@@ -40,6 +40,7 @@ CONSTRAINT_KINDS = {
     "radius": ("a", True),
     "tangent": ("la", False),  # a line and an arc that share an end point
     "tangent_arcs": ("aa", False),  # two arcs that share an end point
+    "tangent_spline": ("ls", False),  # a spline leaves (or meets) a line at their shared end along it
     "expression": ("pp", True),
     "symmetry": ("ppl", False),
     "angle": ("ll", True),  # degrees between the lines' directions (start to end), 0 < angle < 180
@@ -137,7 +138,9 @@ class Sketch:
     lines: list[tuple[int, int]] = field(default_factory=list)
     circles: list[tuple[int, float]] = field(default_factory=list)  # (center point, radius)
     arcs: list[tuple[int, int, int]] = field(default_factory=list)  # (center, start, end), counter-clockwise
-    construction: set = field(default_factory=set)  # ("l" | "c" | "a", index): reference geometry, no regions
+    # smooth curves through their points, in order; closed when the first point is also the last
+    splines: list[tuple[int, ...]] = field(default_factory=list)
+    construction: set = field(default_factory=set)  # ("l" | "c" | "a" | "s", index): reference geometry, no regions
     constraints: list[Constraint] = field(default_factory=list)
     selection: list[tuple[float, float]] = field(default_factory=list)  # points inside the highlighted regions
     variables: dict[str, float] = field(default_factory=dict)  # expression variables
@@ -147,6 +150,7 @@ class Sketch:
     version: int = 0  # incremented on edit to enable shape caching
     failed: list = field(default_factory=list, repr=False, compare=False)  # constraints the last failed solve named
     _region_cache: tuple | None = field(default=None, init=False, repr=False, compare=False)
+    _spline_cache: dict = field(default_factory=dict, init=False, repr=False, compare=False)
 
     # -- editing
     def add_point(self, u: float, v: float) -> int:
@@ -165,6 +169,77 @@ class Sketch:
         """An arc around `center` running counter-clockwise from `start` to `end` (radius: center to start)."""
         self.arcs.append((center, start, end))
         return len(self.arcs) - 1
+
+    def add_spline(self, pts) -> int:
+        """A smooth curve through the points, in order (closed: the first point again at the end)."""
+        pts = tuple(pts)
+        if len(set(pts)) < 2:
+            raise ValueError("a spline needs at least two points")
+        self.splines.append(pts)
+        return len(self.splines) - 1
+
+    def spline_closed(self, i: int) -> bool:
+        pts = self.splines[i]
+        return len(pts) > 3 and pts[0] == pts[-1]
+
+    def spline_tangents(self, i: int):
+        """The directions the spline starts and ends along: a line it is tangent to at that end sets
+        it (None: free)."""
+        pts = self.splines[i]
+        ends = [None, None]
+        if self.spline_closed(i):
+            return ends
+        for c in self.constraints:
+            if c.kind != "tangent_spline" or c.refs[1] != i or c.refs[0] >= len(self.lines):
+                continue
+            a, b = self.lines[c.refs[0]]
+            for k, p in ((0, pts[0]), (1, pts[-1])):
+                if p in (a, b):
+                    o = b if p == a else a
+                    d = np.subtract(self.points[p], self.points[o])  # along the line, out past p
+                    n = float(np.linalg.norm(d))
+                    if n > 1e-12:
+                        ends[k] = tuple(d / n) if k == 0 else tuple(-d / n)
+        return ends
+
+    def spline_edge(self, i: int) -> Edge | None:
+        """Spline i as an edge on the local plane (z = 0); None when its points have all met."""
+        pts = self.splines[i]
+        closed = self.spline_closed(i)
+        uv = [tuple(self.points[p]) for p in (pts[:-1] if closed else pts)]
+        tangents = self.spline_tangents(i)
+        key = (tuple(uv), closed, tuple(tangents))
+        if key in self._spline_cache:
+            return self._spline_cache[key]
+        clean = [q for k, q in enumerate(uv) if k == 0 or math.dist(q, uv[k - 1]) > 1e-9]
+        if closed and len(clean) > 1 and math.dist(clean[0], clean[-1]) < 1e-9:
+            clean.pop()
+        edge = None
+        if len(clean) >= (3 if closed else 2):
+            v3 = [(u, v, 0.0) for u, v in clean]
+            try:
+                if closed:
+                    edge = Edge.make_spline(v3, periodic=True)
+                elif all(t is None for t in tangents):
+                    edge = Edge.make_spline(v3)
+                else:  # a free end takes the direction toward its neighbour, bent as the curve would be
+                    free = Edge.make_spline(v3)
+                    t0 = tangents[0] or tuple(free.tangent_at(0))[:2]
+                    t1 = tangents[1] or tuple(free.tangent_at(1))[:2]
+                    edge = Edge.make_spline(v3, tangents=[(*t0[:2], 0.0), (*t1[:2], 0.0)])
+            except Exception:
+                edge = None
+        if len(self._spline_cache) > 256:
+            self._spline_cache.clear()
+        self._spline_cache[key] = edge
+        return edge
+
+    def spline_polyline(self, i: int, n: int = 96) -> list[tuple[float, float]]:
+        """Points along spline i in sketch coordinates, from its start to its end."""
+        e = self.spline_edge(i)
+        if e is None:
+            return [tuple(self.points[p]) for p in self.splines[i]]
+        return [(q.X, q.Y) for q in (e @ t for t in np.linspace(0, 1, n))]
 
     def arc_geometry(self, i: int):
         """(center uv, radius, start angle, sweep) of arc i, angles in radians, sweep in (0, 2 pi]."""
@@ -193,6 +268,8 @@ class Sketch:
                 out.add(self.circles[r][0])
             elif t == "a":
                 out |= set(self.arcs[r])
+            elif t == "s":
+                out |= set(self.splines[r])
         return out
 
     def clashing(self, new: list[Constraint]) -> list[int]:
@@ -219,6 +296,8 @@ class Sketch:
         out = {("l", i) for i, (a, b) in enumerate(self.lines) if math.dist(self.points[a], self.points[b]) < tol}
         out |= {("c", i) for i, (_, r) in enumerate(self.circles) if r < tol}
         out |= {("a", i) for i, (c, a, _) in enumerate(self.arcs) if math.dist(self.points[c], self.points[a]) < tol}
+        out |= {("s", i) for i, pts in enumerate(self.splines)
+                if max(math.dist(self.points[pts[0]], self.points[p]) for p in pts) < tol}
         return out
 
     def is_construction(self, kind: str, i: int) -> bool:
@@ -238,7 +317,7 @@ class Sketch:
 
     def set_construction(self, items, on: bool):
         for k, i in items:
-            if k in ("l", "c", "a"):
+            if k in ("l", "c", "a", "s"):
                 (self.construction.add if on else self.construction.discard)((k, i))
 
     def add_rect(self, u0, v0, u1, v1):
@@ -251,8 +330,19 @@ class Sketch:
         del self.constraints[i]
 
     def delete(self, kind: str, idx: int):
-        """Delete a point ('p'), line ('l') or circle ('c') with everything that depends on it."""
+        """Delete a point ('p'), line ('l'), circle ('c'), arc ('a') or spline ('s') with everything
+        that depends on it. A spline loses a point it runs through (and goes with too few left)."""
         if kind == "p":
+            for i in reversed(range(len(self.splines))):
+                pts = self.splines[i]
+                if idx not in pts:
+                    continue
+                closed = self.spline_closed(i)
+                left = [p for p in (pts[:-1] if closed else pts) if p != idx]
+                if len(left) < (3 if closed else 2):
+                    self.delete("s", i)
+                else:
+                    self.splines[i] = tuple(left + [left[0]] if closed else left)
             for i in sorted((i for i, (a, b) in enumerate(self.lines) if idx in (a, b)), reverse=True):
                 self.delete("l", i)
             for i in sorted((i for i, (c, _) in enumerate(self.circles) if c == idx), reverse=True):
@@ -263,6 +353,9 @@ class Sketch:
             self.lines = [(a - (a > idx), b - (b > idx)) for a, b in self.lines]
             self.circles = [(c - (c > idx), r) for c, r in self.circles]
             self.arcs = [tuple(p - (p > idx) for p in arc) for arc in self.arcs]
+            self.splines = [tuple(p - (p > idx) for p in sp) for sp in self.splines]
+        elif kind == "s":
+            del self.splines[idx]
         elif kind == "l":
             del self.lines[idx]
         elif kind == "c":
@@ -390,6 +483,10 @@ class Sketch:
             elif k == "half_turn":
                 cc, p, q = (pts[i] for i in r)
                 h = s.addMidPoint(cc, s.addLineSegment(p, q, g), wp, g)
+            elif k == "tangent_spline":
+                if not set(self.lines[r[0]]) & {self.splines[r[1]][0], self.splines[r[1]][-1]}:
+                    raise ValueError("a spline must end on the line it is tangent to")
+                continue  # the spline's end direction follows the line: nothing for the solver
             elif k in EQUAL_RADIUS:
                 curves = {"c": circles, "a": arcs}
                 (t0, t1) = CONSTRAINT_KINDS[k][0]
@@ -434,12 +531,16 @@ class Sketch:
             m = (cu + r * math.cos(a0 + sweep / 2), cv + r * math.sin(a0 + sweep / 2), 0)
             # through the end points exactly, so the arc meets lines that end there
             edges.append(Edge.make_three_point_arc((*self.points[a], 0), m, (*self.points[b], 0)))
+        for i in range(len(self.splines)):
+            if ("s", i) not in self.construction and (e := self.spline_edge(i)) is not None:
+                edges.append(e)
         return edges
 
     def regions(self) -> list["Region"]:
         """The smallest areas the sketch's curves enclose. Curves split each other where they cross, so
         overlapping shapes give one region per piece; open ends that enclose nothing are ignored."""
         key = (tuple(map(tuple, self.points)), tuple(self.lines), tuple(self.circles), tuple(self.arcs),
+               tuple(self.splines), tuple(tuple(self.spline_tangents(i)) for i in range(len(self.splines))),
                frozenset(self.construction))
         if self._region_cache is None or self._region_cache[0] != key:
             self._region_cache = (key, _arrangement(self._curves()), {})
@@ -538,6 +639,7 @@ class Sketch:
     def to_dict(self) -> dict:
         return {"plane": asdict(self.plane), "points": [list(p) for p in self.points], "lines": [list(l) for l in self.lines],
                 "circles": [list(c) for c in self.circles], "arcs": [list(a) for a in self.arcs],
+                **({"splines": [list(sp) for sp in self.splines]} if self.splines else {}),
                 "construction": sorted([k, i] for k, i in self.construction),
                 "constraints": [asdict(c) for c in self.constraints], "selection": [list(p) for p in self.selection],
                 "version": self.version, **({"projected": [{"sig": pr["sig"], "item": list(pr["item"])} for pr in self.projected]}
@@ -551,6 +653,7 @@ class Sketch:
         sk.lines = [tuple(l) for l in d["lines"]]
         sk.circles = [tuple(c) for c in d["circles"]]
         sk.arcs = [tuple(a) for a in d.get("arcs", [])]
+        sk.splines = [tuple(sp) for sp in d.get("splines", [])]
         sk.construction = {(k, i) for k, i in d.get("construction", [])}
         sk.constraints = [Constraint(**c) for c in d["constraints"]]
         sk.selection = [tuple(p) for p in d.get("selection", [])]

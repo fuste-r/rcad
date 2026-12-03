@@ -13,7 +13,7 @@ CONSTRUCTION = "Construction"
 
 
 def write(sk: Sketch, path: str) -> dict:
-    """Write the sketch to path; returns how many of each were written {"lines", "circles", "arcs"}."""
+    """Write the sketch to path; returns how many of each were written {"lines", "circles", "arcs", "splines"}."""
     import ezdxf
     from ezdxf import units
     doc = ezdxf.new("R2010", setup=True)  # setup: the standard line types (DASHED)
@@ -23,7 +23,7 @@ def write(sk: Sketch, path: str) -> dict:
     doc.layers.add(CONSTRUCTION, color=8, linetype="DASHED")
     msp = doc.modelspace()
     p = sk.points
-    counts = {"lines": 0, "circles": 0, "arcs": 0}
+    counts = {"lines": 0, "circles": 0, "arcs": 0, "splines": 0}
 
     def layer(kind, i):
         return {"layer": CONSTRUCTION if sk.is_construction(kind, i) else LAYER}
@@ -41,6 +41,14 @@ def write(sk: Sketch, path: str) -> dict:
         else:  # counter-clockwise from start to end, as in the sketch
             msp.add_arc((cu, cv), r, math.degrees(a0), math.degrees(a0 + sweep), dxfattribs=layer("a", i))
         counts["arcs"] += 1
+    for i, pts in enumerate(sk.splines):  # through its points (a closed one ends where it starts)
+        sp = msp.add_spline(fit_points=[tuple(p[q]) for q in pts], dxfattribs=layer("s", i))
+        t0, t1 = sk.spline_tangents(i)
+        if t0 is not None:
+            sp.dxf.start_tangent = (*t0, 0)
+        if t1 is not None:
+            sp.dxf.end_tangent = (*t1, 0)
+        counts["splines"] += 1
     tmp = path + ".tmp"
     doc.saveas(tmp)
     os.replace(tmp, path)  # never a half-written file
