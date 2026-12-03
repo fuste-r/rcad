@@ -11,6 +11,9 @@ from .kernel import Document, Feature
 from .recovery import find_recoveries
 from .tool_bar import Choice, Number
 
+SOLID_GLOBS = " ".join(f"*{ext}" for ext in imports.FORMATS)
+SOLIDS = f"Parts: STEP, IGES, BREP, STL ({SOLID_GLOBS})"
+
 
 FILE_FILTER = "rCad project (*.rcad)"
 
@@ -153,13 +156,14 @@ class FilesMixin:
     def file_import(self):
         drawings = "Drawings (*.dxf *.svg)"
         path, _ = QFileDialog.getOpenFileName(
-            self, "Import", "", f"{drawings};;STEP (*.step *.stp)" if self.mode == "sketch"
-            else f"STEP and drawings (*.step *.stp *.dxf *.svg);;STEP (*.step *.stp);;{drawings}")
+            self, "Import", "", f"{drawings};;{SOLIDS}" if self.mode == "sketch"
+            else f"Parts and drawings ({SOLID_GLOBS} *.dxf *.svg);;{SOLIDS};;{drawings}")
         if path:
             self.import_file(path)
 
     def import_file(self, path: str) -> bool:
-        """Add the solid bodies of a STEP file as an import step (at the rollback marker); a DXF or SVG
+        """Add the solid bodies of a STEP, IGES or BREP file, or an STL mesh made solid, as an import
+        step (at the rollback marker); a DXF or SVG
         drawing goes into the open sketch (or a new one)."""
         if os.path.splitext(path)[1].lower() in drawing_import.FORMATS:
             return self.import_drawing(path)

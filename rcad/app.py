@@ -228,7 +228,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
                                     ("💾", self.file_save, QKeySequence.Save, "Save"),
                                     ("📋", self.file_save_as, QKeySequence.SaveAs, "Save as"),
                                     ("📥", self.file_import, QKeySequence("Ctrl+I"),
-                                     "Import the solid bodies of a STEP file, or a DXF or SVG drawing into a sketch (Ctrl+I)"),
+                                     "Import a part (STEP, IGES, BREP, or an STL mesh made solid), or a DXF or SVG drawing into a sketch (Ctrl+I)"),
                                     ("📤", self.file_export, None, "Export the model as STEP, STL or 3MF (bodies kept apart, in their colours)")]:
             a = self._act(text, slot, tip, shortcut=sc)
             file_tb.addAction(a)

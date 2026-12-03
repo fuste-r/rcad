@@ -39,8 +39,8 @@ def test_reading_a_step_file(two_bodies, tmp_path):
 
 
 def test_what_cant_be_imported(tmp_path):
-    with pytest.raises(ValueError, match="only STEP"):
-        imports.read(str(tmp_path / "part.stl"))
+    with pytest.raises(ValueError, match="only STEP, IGES, BREP or STL"):
+        imports.read(str(tmp_path / "part.obj"))
     junk = tmp_path / "junk.step"
     junk.write_text("not a step file")
     with pytest.raises(ValueError, match="couldn't be read|no solid"):
