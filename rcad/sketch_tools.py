@@ -288,6 +288,14 @@ class SketchToolsMixin:
             if not self._project_at(x, y):
                 self._sketch_undo.get(self.sketch_index, [None]).pop()  # nothing changed: no undo step
             return
+        if self.tool == "chamfer":
+            corner = self._corner_at(x, y)
+            self._sketch_undo.get(self.sketch_index, [None]).pop()  # (the chamfer takes its own undo step)
+            if corner is None or len(sketch_shapes.corner_lines(sk, corner)) != 2:
+                self.statusBar().showMessage("Click a corner where two lines meet.", 4000)
+            else:
+                self._chamfer_corners([corner])
+            return
         if self.tool == "fillet":
             corner = self._corner_at(x, y)
             if corner is None or not self._fillet_corner(corner):

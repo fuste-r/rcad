@@ -35,6 +35,7 @@ SHORTCUTS = [
     ("sketch", "Enter", "Finish the spline being drawn", "finish_spline"),
     ("sketch", "Y", "Polygon (type the number of sides)", "tool:polygon"),
     ("sketch", "G", "Fillet: round the selected corner, or click corners", "sketch_fillet"),
+    ("sketch", "Shift+G", "Chamfer: bevel the selected corners (or a whole outline), or click corners", "sketch_chamfer"),
     ("sketch", "T", "Trim", "tool:trim"),
     ("sketch", "J", "Project model edges: click an edge, or a face for all its edges", "tool:project"),
     ("sketch", "O", "Offset the selected curves", "offset_selection"),

@@ -1,5 +1,5 @@
-"""Sketch shapes made in one go: a fillet that rounds the corner where two lines meet, and a regular
-polygon. Both are built from ordinary lines, arcs and constraints, so they stay what they are when
+"""Sketch shapes made in one go: a fillet that rounds the corner where two lines meet, a chamfer
+that bevels it, and a regular polygon. Both are built from ordinary lines, arcs and constraints, so they stay what they are when
 the sketch is dragged or dimensioned."""
 from __future__ import annotations
 
@@ -74,6 +74,63 @@ def fillet(sk: Sketch, p: int, r: float) -> int:
         dim = next(i for i, k in enumerate(sk.constraints) if k.kind == "radius" and k.refs == [arc])
     sk.version += 1
     return dim
+
+
+def chamfer_lines(sk: Sketch, p: int) -> list[int]:
+    """The two lines at corner p, the flatter one (nearer the sketch's horizontal) first, so every
+    corner of an outline is cut the same way round."""
+    def slope(i):
+        a, b = sk.lines[i]
+        du, dv = np.subtract(sk.points[b], sk.points[a])
+        return (round(abs(dv) / max(math.hypot(du, dv), 1e-12), 9), i)
+    return sorted(corner_lines(sk, p), key=slope)
+
+
+def chamfer(sk: Sketch, p: int, d1: float, d2: float) -> tuple[int, int]:
+    """Bevel corner p: both lines are cut back (d1 along the flatter line, d2 along the other) and a line joins the new ends. The corner point stays where the lines would meet,
+    and the two cut-back distances are dimensions from it. Returns those dimensions' indices."""
+    lines = chamfer_lines(sk, p)
+    if len(lines) != 2 or any(c == p for c, _ in sk.circles) or any(p in arc for arc in sk.arcs) \
+            or any(p in sp for sp in sk.splines):
+        raise ValueError("a chamfer needs a corner where exactly two lines meet")
+    if not (d1 > 0 and d2 > 0):
+        raise ValueError("the distances must be greater than zero")
+    P = np.asarray(sk.points[p], float)
+    ends = [np.asarray(sk.points[a if b == p else b], float) for a, b in (sk.lines[i] for i in lines)]
+    lengths = [float(np.linalg.norm(e - P)) for e in ends]
+    d = [(e - P) / max(n, 1e-12) for e, n in zip(ends, lengths)]
+    if abs(float(d[0][0] * d[1][1] - d[0][1] * d[1][0])) < 1e-9:
+        raise ValueError("the two lines are in line: there is no corner to bevel")
+    for want, n in ((d1, lengths[0]), (d2, lengths[1])):
+        if want > n * (1 - 1e-9):
+            raise ValueError(f"{want:g} mm is too far for a line {n:.4g} mm long")
+    tp = [sk.add_point(*map(float, P + d[k] * dist)) for k, dist in enumerate((d1, d2))]
+    for k, li in enumerate(lines):
+        a, b = sk.lines[li]
+        sk.lines[li] = (tp[k], b) if a == p else (a, tp[k])
+    sk.add_line(tp[0], tp[1])
+    sk.constraints += [Constraint("point_on_line", [p, lines[0]]), Constraint("point_on_line", [p, lines[1]]),
+                       Constraint("distance", [p, tp[0]], float(d1)), Constraint("distance", [p, tp[1]], float(d2))]
+    sk.version += 1
+    n = len(sk.constraints)
+    return n - 2, n - 1
+
+
+def chamfer_sizes(sk: Sketch, p: int, d: float, angle: float, swap: bool = False) -> tuple[float, float]:
+    """The two distances (first line, second line) of a chamfer at corner p that cuts d along the
+    first line (the second, swapped) and leaves it at `angle` degrees (inside the cut-off corner)."""
+    lines = chamfer_lines(sk, p)
+    if len(lines) != 2:
+        raise ValueError("a chamfer needs a corner where exactly two lines meet")
+    P = np.asarray(sk.points[p], float)
+    ends = [np.asarray(sk.points[a if b == p else b], float) for a, b in (sk.lines[i] for i in lines)]
+    u = [(e - P) / max(float(np.linalg.norm(e - P)), 1e-12) for e in ends]
+    corner = math.acos(max(-1.0, min(1.0, float(u[0] @ u[1]))))
+    a = math.radians(angle)
+    if not 0 < a < math.pi - corner - 1e-9:
+        raise ValueError(f"the angle must be between 0° and {math.degrees(math.pi - corner):.4g}° here")
+    other = d * math.sin(a) / math.sin(math.pi - corner - a)
+    return (other, d) if swap else (d, other)
 
 
 def polygon(sk: Sketch, centre: int, corner, n: int) -> tuple[int, list[int]]:

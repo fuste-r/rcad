@@ -80,6 +80,8 @@ class SelectionMixin:
                 more.append(("✥ Move", self.move_sketch_selection, "Move, turn or scale the selection (M)"))
                 more.append(("⁂ Pattern", self.pattern_sketch_selection,
                              "Copies in a row, or round the point selected with them (Shift+P)"))
+            if self._selected_corners():
+                more.append(("◸ Chamfer", self.sketch_chamfer, "Bevel the selected corners (Shift+G)"))
             delete = ("🗑", self.delete_selection, "Delete the selected sketch items")
             return ("sketch", tuple(sel)), anchor, tools[:2], more, delete
         if v.sel_plane is not None:

@@ -69,7 +69,8 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 - [x] Sketch move/rotate/scale (M) and linear and circular sketch patterns (Shift+P) whose copies stay tied to the original.
 - [x] Sketch splines through points (closed loops, tangent to a line at an end, DXF/SVG in and out).
 - [x] Trim splines (and trim other curves where splines cross them); snap onto splines.
-- [ ] More sketch tools: offsetting and mirroring splines, holding a point on a spline, freehand strokes cleaned up into lines, arcs and curves, ellipses and sketch chamfer.
+- [ ] More sketch tools: offsetting and mirroring splines, holding a point on a spline, freehand strokes cleaned up into lines, arcs and curves, and ellipses.
+- [x] Sketch chamfer: equal, two distances, or distance and angle; one corner or a whole outline.
 - [x] Per-body colour and transparency, plus isolate.
 - [x] Export 3MF, keeping each body apart with its name and colour.
 - [x] Export sketches as DXF, with construction geometry on its own layer.

@@ -115,12 +115,12 @@ def _sketch_with_rect_and_circle(monkeypatch):
 
 @pytest.mark.parametrize("selection, labels, more", [
     ({("l", 0)}, ["Distance", "Horizontal", "🗑", "⋯"], ["Vertical", "┄ Construction", "⧉ Offset", "✥ Move", "⁂ Pattern"]),
-    ({("l", 0), ("l", 1)}, ["Parallel", "Perpendicular", "🗑", "⋯"], ["Equal", "Angle", "Spacing", "┄ Construction", "⧉ Offset", "✥ Move", "⁂ Pattern"]),
+    ({("l", 0), ("l", 1)}, ["Parallel", "Perpendicular", "🗑", "⋯"], ["Equal", "Angle", "Spacing", "┄ Construction", "⧉ Offset", "✥ Move", "⁂ Pattern", "◸ Chamfer"]),  # they meet at a corner
     ({("p", 0), ("p", 2)}, ["Coincident", "Distance", "🗑", "⋯"],
-     ["Horizontal", "Vertical", "Expression", "Fixed"]),
-    ({("p", 0), ("l", 1)}, ["Point on line", "🗑", "⋯"], ["┄ Construction", "⧉ Offset", "✥ Move", "⁂ Pattern"]),
+     ["Horizontal", "Vertical", "Expression", "Fixed", "◸ Chamfer"]),  # two corners
+    ({("p", 0), ("l", 1)}, ["Point on line", "🗑", "⋯"], ["┄ Construction", "⧉ Offset", "✥ Move", "⁂ Pattern", "◸ Chamfer"]),
     ({("c", 0)}, ["Diameter", "🗑", "⋯"], ["┄ Construction", "⧉ Offset", "✥ Move", "⁂ Pattern"]),
-    ({("p", 0)}, ["Fixed", "🗑"], None),  # points alone can't be construction geometry
+    ({("p", 0)}, ["Fixed", "🗑", "⋯"], ["◸ Chamfer"]),  # a corner (points alone can't be construction geometry)
     ({("c", 0), ("l", 0)}, ["🗑", "⋯"], ["┄ Construction", "⧉ Offset", "✥ Move", "⁂ Pattern"]),  # no constraint fits: still deletable
 ])
 def test_sketch_selection_offers_fitting_constraints(qapp, monkeypatch, selection, labels, more):
