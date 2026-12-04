@@ -500,6 +500,7 @@ class Document:
     _looks_for: tuple = field(default=(None, None), repr=False)  # (part, {body: look}) last worked out
     # history folders: {id: {"name", "open"}}; a folder's steps (Feature.folder == id) are always in a row
     folders: dict = field(default_factory=dict)
+    views: dict = field(default_factory=dict)  # saved views: name -> Camera.state()
 
     def uses(self, i: int) -> list[int]:
         """The steps step i is built from (its profile, sweep path, loft sections, the steps a pattern
@@ -1447,7 +1448,8 @@ class Document:
                 "features": [f.to_dict() for f in self.features],
                 "variables": self.variables, "rollback": self.rollback,
                 **({"folders": {k: dict(v) for k, v in self.folders.items()}} if self.folders else {}),
-                **({"looks": [dict(lk) for lk in self.looks]} if self.looks else {})}
+                **({"looks": [dict(lk) for lk in self.looks]} if self.looks else {}),
+                **({"views": {k: dict(v) for k, v in self.views.items()}} if self.views else {})}
 
     def save(self, path: str, backup: bool = True) -> None:
         """Write the project so a crash or a full disk can never leave a half-written file: the
@@ -1469,6 +1471,10 @@ class Document:
             raise ValueError(f"unknown units {doc.units!r}")
         doc.variables = d.get("variables", {})
         doc.looks = [dict(lk) for lk in d.get("looks", []) if isinstance(lk, dict) and "sig" in lk]
+        views = d.get("views", {})
+        doc.views = {str(k): dict(v) for k, v in views.items()
+                     if isinstance(v, dict) and {"target", "dist", "right", "up", "back"} <= set(v)} \
+            if isinstance(views, dict) else {}
         rollback = d.get("rollback")
         doc.set_rollback(rollback if isinstance(rollback, int) else None)
         doc.set_folders(d.get("folders"))

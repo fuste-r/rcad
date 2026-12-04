@@ -42,6 +42,7 @@ from .rebuilding import RebuildMixin
 from .spline_tool import SplineToolMixin
 from .chamfer_tool import ChamferToolMixin
 from .split_tool import SplitToolMixin
+from .saved_views import SavedViewsMixin
 from .history_panel import HistoryPanelMixin
 from .section_view import SectionMixin
 from .sketch_transform_tools import SketchTransformMixin
@@ -53,7 +54,7 @@ __all__ = ['MainWindow', 'main', 'Document', 'SweepDialog', 'LoftDialog', 'Expre
 
 
 class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin, ModelToolsMixin, SessionsMixin,
-                 ConstructionMixin, ShortcutsMixin, LooksMixin, RebuildMixin, HistoryPanelMixin, SplineToolMixin, ChamferToolMixin, SplitToolMixin, QMainWindow):
+                 ConstructionMixin, ShortcutsMixin, LooksMixin, RebuildMixin, HistoryPanelMixin, SplineToolMixin, ChamferToolMixin, SplitToolMixin, SavedViewsMixin, QMainWindow):
     def __init__(self):
         super().__init__()
         self.doc = Document()
@@ -83,6 +84,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
         self.setCentralWidget(self.view)
         self.view.clicked.connect(self.on_click)
         self.view.double_clicked.connect(self.on_double_click)
+        self.view.views_menu.connect(self.show_views_menu)
         self.view.box_selected.connect(self.on_box_select)
         self.view.hovered.connect(self.on_hover)
         self.view.scrolled.connect(self.on_wheel_adjust)

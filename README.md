@@ -42,6 +42,8 @@ On Wayland with NVIDIA, if the OpenGL context fails to create, try `QT_QPA_PLATF
 | Pan | middle drag, or Shift + left drag |
 | Zoom | mouse wheel |
 | Standard view (Top, Bottom, Front, Back, Left, Right) | click a face of the cube in the top-right corner; drag the cube to orbit |
+| Turn the view | the buttons under the cube: ◀ ▶ turn a quarter turn to see the side on the left or right, ▲ ▼ the side above or below, ⟲ ⟳ roll the model a quarter turn on screen. Double-click the cube to fit the model without changing the direction you look from |
+| Saved views | ☰ under the cube → Save this view… and name it; the views you save are listed there to go back to (and Delete a view). They are kept in the project |
 | Reference planes | the Top (XY), Front (XZ), and Right (YZ) planes through the origin highlight under the pointer; click one (where no part of the model is in the way) and use ✏️ Sketch to sketch on it. P hides or shows them |
 | Multi-select | Ctrl + click |
 | Whole body / whole outline | double-click a face or edge (a sketch line selects every line connected to it); Ctrl adds |

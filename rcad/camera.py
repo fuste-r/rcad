@@ -44,6 +44,29 @@ class Camera:
         k = 2 * self.dist * FOV_TAN / max(h, 1)
         self.target += (-self.right * dx_px + self.up * dy_px) * k
 
+    def turn(self, axis: str, deg: float = 90.0):
+        """Turn the view about the screen's "up" axis (+: to see the side on the right), its "right"
+        axis (+: to see the side below) or the "roll" axis (the view direction; +: counter-clockwise)."""
+        a = np.radians(deg)
+        if axis == "up":
+            self.right, self.back = _rot(self.right, self.up, a), _rot(self.back, self.up, a)
+        elif axis == "right":
+            self.up, self.back = _rot(self.up, self.right, a), _rot(self.back, self.right, a)
+        else:
+            self.right, self.up = _rot(self.right, self.back, -a), _rot(self.up, self.back, -a)
+        self._orthonormalize()
+
+    def state(self) -> dict:
+        """The view, to save and go back to."""
+        return {"target": self.target.tolist(), "dist": float(self.dist), "right": self.right.tolist(),
+                "up": self.up.tolist(), "back": self.back.tolist()}
+
+    def set_state(self, d: dict):
+        self.target = np.asarray(d["target"], float)
+        self.dist = float(d["dist"])
+        self.right, self.up, self.back = (np.asarray(d[k], float) for k in ("right", "up", "back"))
+        self._orthonormalize()
+
     def zoom(self, steps: float):
         self.dist = float(np.clip(self.dist * 0.9 ** steps, 1.0, 1e5))
 

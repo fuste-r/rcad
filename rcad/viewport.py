@@ -7,7 +7,7 @@ from OpenGL import GL
 from PySide6.QtCore import QRect, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QPainter
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
-from PySide6.QtWidgets import QLabel, QRubberBand
+from PySide6.QtWidgets import QLabel, QRubberBand, QToolButton
 
 from . import datum, viewcube
 from .camera import Camera, FOV_TAN, point_segment_dist, ray_plane, ray_triangles
@@ -102,6 +102,7 @@ class Viewport(QOpenGLWidget):
     fillet_cancel = Signal()  # Esc during a drag: undo the live fillet
     value_edit = Signal(str, float)  # kind ("extrude"|"fillet"|"chamfer"), new mm typed after the drag
     value_scrub = Signal(str, float)  # kind, live mm while the box left after a drag is scrubbed
+    views_menu = Signal(object)  # the saved-views button under the cube was pressed: its global position
     section_dragged = Signal(float)  # the section plane's arrow was dragged this far (mm) along its normal
 
     def __init__(self):
@@ -122,6 +123,8 @@ class Viewport(QOpenGLWidget):
         self._cube_press = False
         self._cube_tex: dict[str, int] = {}
         self._cube_tex_key = None
+        self.cube_buttons = self._make_cube_buttons()
+        self._place_cube_buttons()
         self.unit_mm = 1.0  # millimetres per display unit; the grid steps in whole display units
         self.unit = MM  # display unit for dimension labels
         self.mesh: MeshData | None = None
@@ -1198,6 +1201,47 @@ class Viewport(QOpenGLWidget):
         GL.glDisable(GL.GL_TEXTURE_2D)
         GL.glDisable(GL.GL_BLEND)
 
+    # under the cube: (key, text, tip); turns are (axis, degrees)
+    CUBE_BUTTONS = [(("roll", 90), "⟲", "Roll the model a quarter turn anticlockwise on screen"),
+                    (("up", -90), "◀", "Turn to see the side on the left"),
+                    (("right", -90), "▲", "Turn to see the side above"),
+                    (("right", 90), "▼", "Turn to see the side below"),
+                    (("up", 90), "▶", "Turn to see the side on the right"),
+                    (("roll", -90), "⟳", "Roll the model a quarter turn clockwise on screen"),
+                    ("views", "☰", "Saved views: save this one, or go back to one")]
+
+    def _make_cube_buttons(self) -> dict:
+        out = {}
+        for key, text, tip in self.CUBE_BUTTONS:
+            b = QToolButton(self)
+            b.setText(text)
+            b.setToolTip(tip)
+            b.setAutoRaise(True)
+            b.setFixedSize(18, 18)
+            b.setStyleSheet("QToolButton { padding: 0; font-size: 11px; }")
+            if key == "views":
+                b.clicked.connect(lambda _=False, b=b: self.views_menu.emit(b.mapToGlobal(b.rect().bottomLeft())))
+            else:
+                b.clicked.connect(lambda _=False, k=key: self.turn_view(*k))
+            out[key] = b
+        return out
+
+    def _place_cube_buttons(self):
+        x, y, size = self._cube_rect()
+        buttons = list(getattr(self, "cube_buttons", {}).values())
+        step = size / max(len(buttons), 1)
+        for k, b in enumerate(buttons):
+            b.move(int(x + k * step + (step - b.width()) / 2), y + size + 2)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._place_cube_buttons()
+
+    def turn_view(self, axis: str, deg: float):
+        """A quarter turn (or any) of the view about the screen's up or right axis, or a roll."""
+        self.camera.turn(axis, deg)
+        self.update()
+
     def _snap_view(self, face: str):
         normal, right = viewcube.view_for(face)
         self.camera.look_at_plane(self.camera.target, normal, right)
@@ -1642,7 +1686,9 @@ class Viewport(QOpenGLWidget):
         self.rubber.hide()
         if self._press is not None and not self._dragged:
             p = e.position()
-            if self._cube_press:
+            if self._cube_press and double:
+                self.frame_all()  # double-click the cube: fit the model, looking the same way
+            elif self._cube_press:
                 face = viewcube.pick(viewcube.rotation(self.camera), p.x(), p.y(), self._cube_rect())
                 if face:
                     self._snap_view(face)
