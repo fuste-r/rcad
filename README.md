@@ -67,7 +67,7 @@ On Wayland with NVIDIA, if the OpenGL context fails to create, try `QT_QPA_PLATF
 | Cancel / clear selection | Esc (a tag at the top of the view names what is selected) |
 | Step back | right-click (without dragging): cancels an open tool, then drops a half-drawn shape, then leaves the drawing tool, then leaves the sketch. On something (or with something selected) it opens that selection's tools at the pointer instead |
 | Next step for a selection | use the quick buttons beside it: a face offers Sketch and Push/Pull, edges Fillet and Chamfer (and 🗑 for a fillet's edge), a highlighted region Extrude and Revolve, sketch geometry the constraints that fit it; ⋯ holds the rest |
-| Push/pull a face | select it, then drag it |
+| Push/pull a face | select it, then drag it. A curved face (a cylinder, a sphere, a fillet) moves out or in along its normal everywhere: the arrow starts where you grab it and the outline shows the face moved; it is added as an Offset face step, so the faces around it follow. A round face can't be moved past its own axis (the step says how far it can go). ↕️ Push/Pull on a selected curved face does the same with a typed distance |
 | Drill a hole | click a flat face where the hole goes, then ⋯ → ⊚ Hole; pick the size and type in the settings bar |
 | Hollow a body | select the faces to leave open (Ctrl+click for more), then ⋯ → ◫ Shell; set the wall thickness and whether walls go inside or outside |
 | Offset faces | select faces, flat or curved (Ctrl+click for more), then ⋯ → ⇱ Offset (or Modify → ⇱ Offset face); type a distance, + out of the body and − into it. The faces around them stretch or shrink to follow (lift a chamfered top and the chamfers grow with it; offset a hole's wall to make the hole bigger or smaller), and faces that run smoothly into a picked one, like a fillet's chain, move with it |
@@ -119,7 +119,7 @@ Saving writes the project in one step: the new file is written beside the old on
 
 ## Limitations
 
-Push/pull faces and fillet/chamfer edges are found again after upstream edits by a geometric signature (type, position, size, direction, neighbouring faces), so they follow a face or edge that grows or moves along its normal, such as a height or width change. When the reference can't be found, or two faces or edges match equally well, the feature fails with a message in the feature list instead of using a different face or edge; one that moved sideways to a new place has to be redone. Moved and mirrored bodies are found again by their centre and size, so they follow a body that grows or shifts by less than its own extent. A sketch on a face keeps its plane where it was drawn. Push/pull supports planar faces only.
+Push/pull faces and fillet/chamfer edges are found again after upstream edits by a geometric signature (type, position, size, direction, neighbouring faces), so they follow a face or edge that grows or moves along its normal, such as a height or width change. When the reference can't be found, or two faces or edges match equally well, the feature fails with a message in the feature list instead of using a different face or edge; one that moved sideways to a new place has to be redone. Moved and mirrored bodies are found again by their centre and size, so they follow a body that grows or shifts by less than its own extent. A sketch on a face keeps its plane where it was drawn. A Push/Pull step moves a flat face; a curved one is moved by an Offset face step (which dragging a curved face makes).
 
 ## Tests
 

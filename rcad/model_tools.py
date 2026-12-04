@@ -663,12 +663,16 @@ class ModelToolsMixin:
         self._begin_session(title, items, f, new, apply)
 
     def pushpull(self):
+        """Push or pull the selected face: a flat one moves along its normal (the sides follow); a
+        curved one moves out or in along its normal everywhere (an Offset face step)."""
         if len(self.view.sel_faces) != 1:
-            QMessageBox.information(self, "↕️", "Select exactly one planar face.")
+            QMessageBox.information(self, "↕️", "Select exactly one face.")
             return
         info = self.doc.mesh.faces[next(iter(self.view.sel_faces))]
         if info.normal is None:
-            QMessageBox.information(self, "↕️", "Only planar faces are supported.")
+            sigs = self._picked_face_sigs()
+            self._value_session(Feature("offset_face", value=1.0, ref_sigs=sigs), "Push/pull (curved face)",
+                                "Distance (+ out)", new=True, lo=-1e5, hi=1e5, nonzero=True)
             return
         f = Feature("pushpull", value=5.0, face=(tuple(map(float, info.center)), tuple(map(float, info.normal))))
         self._value_session(f, "Push/pull", "Distance (+ out)", new=True, lo=-1e5, hi=1e5, nonzero=True)
@@ -685,10 +689,25 @@ class ModelToolsMixin:
         else:
             self.view.dismiss_value_box()
 
+    def on_offset_commit(self, dist: float, face: int):
+        """Push/pull on a curved face: it moves out (or in) by the drag distance along its normal
+        everywhere (an Offset face step), the faces around it following."""
+        self._value_feature = None
+        m = self.doc.mesh
+        if abs(dist) < 0.01 or m is None or not 0 <= face < len(m._face_shapes):
+            self.view.dismiss_value_box()
+            return
+        sig = refs.face_signature(refs.Topology(self.doc.part), m._face_shapes[face])
+        feature = Feature("offset_face", value=dist, ref_sigs=[sig])
+        if self.commit(feature):
+            self._value_feature = feature
+        else:
+            self.view.dismiss_value_box()
+
     def on_value_edit(self, kind: str, value: float):
         """A size typed into the value box left on the model after a drag."""
         f = self._value_feature
-        expected = {"extrude": ("pushpull", "extrude"), "fillet": ("fillet",), "chamfer": ("chamfer",)}.get(kind, ())
+        expected = {"extrude": ("pushpull", "extrude", "offset_face"), "fillet": ("fillet",), "chamfer": ("chamfer",)}.get(kind, ())
         if f is None or f.kind not in expected or not any(x is f for x in self.doc.features):
             self._value_feature = None  # gone (undo, delete, reload): nothing to edit
             self.view.dismiss_value_box()
@@ -726,7 +745,7 @@ class ModelToolsMixin:
     def on_value_scrub(self, kind: str, value: float):
         """Live size while the value box left after a drag is scrubbed; on_value_edit finishes it."""
         f = self._value_feature
-        expected = {"extrude": ("pushpull", "extrude"), "fillet": ("fillet",), "chamfer": ("chamfer",)}.get(kind, ())
+        expected = {"extrude": ("pushpull", "extrude", "offset_face"), "fillet": ("fillet",), "chamfer": ("chamfer",)}.get(kind, ())
         if f is None or f.kind not in expected or not any(x is f for x in self.doc.features):
             return
         if (kind in ("fillet", "chamfer") and value <= 1e-4) or abs(value) < 0.01:

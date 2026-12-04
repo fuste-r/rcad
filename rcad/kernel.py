@@ -199,6 +199,37 @@ class Feature:
                        new_body=bool(d.get("new_body", False)), folder=str(d.get("folder") or ""))
 
 
+def _round_room(face, value: float):
+    """Raise if moving a round face (a cylinder, sphere or torus) `value` out of its body would
+    shrink its radius to nothing (OpenCascade would turn it inside out rather than fail)."""
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    kind = face.geom_type
+    if kind not in (GeomType.CYLINDER, GeomType.SPHERE, GeomType.TORUS):
+        return
+    surf = BRepAdaptor_Surface(face.wrapped)
+    p = np.asarray(tuple(face.position_at(0.5, 0.5)), float)
+    n = np.asarray(tuple(face.normal_at(Vector(*p))), float)
+    if kind == GeomType.CYLINDER:
+        ax = surf.Cylinder().Axis()
+        o, d = ax.Location(), ax.Direction()
+        o, d = np.array([o.X(), o.Y(), o.Z()]), np.array([d.X(), d.Y(), d.Z()])
+        q, r = o + ((p - o) @ d) * d, surf.Cylinder().Radius()
+    elif kind == GeomType.SPHERE:
+        c = surf.Sphere().Location()
+        q, r = np.array([c.X(), c.Y(), c.Z()]), surf.Sphere().Radius()
+    else:
+        t = surf.Torus()
+        ax = t.Axis()
+        o, d = ax.Location(), ax.Direction()
+        o, d = np.array([o.X(), o.Y(), o.Z()]), np.array([d.X(), d.Y(), d.Z()])
+        flat = (p - o) - ((p - o) @ d) * d
+        q, r = o + flat / max(np.linalg.norm(flat), 1e-12) * t.MajorRadius(), t.MinorRadius()
+    bulges = float(n @ (p - q)) > 0  # its body is inside the curve (a rod) rather than round it (a hole)
+    if (r + value if bulges else r - value) <= 1e-6:
+        raise ValueError(f"moving that face {'in' if value < 0 else 'out'} by {abs(value):g} mm would shrink its "
+                         f"radius ({r:g} mm) to nothing")
+
+
 MAX_TURNS = 100  # the most turns a revolve with a pitch makes
 
 
@@ -1490,6 +1521,8 @@ class Document:
             if k is None:
                 raise ValueError("a picked face is on no body")
             per_body.setdefault(k, []).append(face)
+        for face in faces:
+            _round_room(face, f.value)
         out = list(solids)
         for k, picked in per_body.items():
             body = solids[k]

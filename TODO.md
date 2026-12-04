@@ -59,7 +59,7 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 - [x] Add construction planes (offset, midway, angled about an edge) and axes (round edge/face, straight edge, two faces, two centres); sketches, patterns and revolves can use them.
 - [x] Mirror a step across a world or construction plane; mirror bodies across, and turn them about, construction planes and axes.
 - [x] Split body by a plane (world, construction or a picked face; keep both or one side); mirror across a picked face directly.
-- [ ] Extend push/pull beyond planar faces where the geometry kernel supports a predictable result. Otherwise, make unsupported face types explicit in the UI and error messages.
+- [x] Extend push/pull beyond planar faces: a curved face is dragged (or typed) out or in along its normal as an Offset face step; a round face can't be moved past its own axis.
 - [x] Extrude taper: an angle the sides lean in (or out, when negative) toward the far end, for draft and for a pyramid or cone in one step; holes in the profile lean the other way so every wall drafts alike.
 - [x] Revolve with travel along the axis for threads and springs (angles above 360°).
 - [x] Hole tool with ISO screw presets (M2 to M12; plain, counterbore, countersink), through or to a depth, with editable sizes and positions measured from the nearest edges.

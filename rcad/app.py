@@ -92,6 +92,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
         self.view.hovered.connect(self.on_hover)
         self.view.scrolled.connect(self.on_wheel_adjust)
         self.view.extrude_commit.connect(self.on_extrude_commit)
+        self.view.offset_commit.connect(self.on_offset_commit)
         self.view.region_extrude.connect(self.on_region_extrude)
         self.view.region_arrow_clicked.connect(self.on_region_arrow_click)
         self.view.operation_chosen.connect(self.set_extrude_operation)
@@ -296,7 +297,8 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
             act("⌁ Loft", self.loft, "Loft between sketch sections"),
         ])
         line.add_group("model", "Modify", [
-            act("↕️ Push/Pull", self.pushpull, "Move the selected planar face along its normal"),
+            act("↕️ Push/Pull", self.pushpull, "Move the selected face along its normal (a curved one out or in "
+                "everywhere)"),
             act("⊚ Hole", self.hole, "A screw hole (ISO M2 to M12) where you clicked on the selected face"),
             act("◫ Shell", self.shell, "Hollow the body out, leaving the selected faces open"),
             act("▦ Pattern", lambda: self.pattern(), "Repeat a step (the one that made the selected face, or "

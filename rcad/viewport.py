@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 
 import numpy as np
+from build123d import Vector
 from OpenGL import GL
 from PySide6.QtCore import QElapsedTimer, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QPainter
@@ -120,6 +121,7 @@ class Viewport(QOpenGLWidget):
     hovered = Signal(float, float)
     scrolled = Signal(float, float, int, object)  # x, y, angle delta, Qt.KeyboardModifier
     extrude_commit = Signal(float, tuple, tuple)  # distance_mm, center, normal
+    offset_commit = Signal(float, int)  # distance_mm, the curved face dragged out (> 0) or in
     region_extrude = Signal(float, object)  # distance_mm, the target region_drag returned
     region_arrow_clicked = Signal(object)  # a click (no drag) on the regions' arrow: the target region_drag returned
     operation_chosen = Signal(str)  # "add" | "cut" | "new": the operation picked beside a dragged extrude's size
@@ -832,6 +834,35 @@ class Viewport(QOpenGLWidget):
                 count[k] = count.get(k, 0) + 1
         return [(u, v) for (u, v), n in count.items() if n == 1]
 
+    def _curved_drag(self, face, x, y):
+        """The drag state for pushing or pulling curved face `face` from (x, y), or None: the arrow
+        starts where the pointer is on the face, along the face's normal there, and the outline
+        shows the face moved out along its own normal at every point."""
+        m = self.mesh
+        if m is None or not 0 <= face < len(m._face_shapes):
+            return None
+        shape = m._face_shapes[face]
+        hit = self.model_point(x, y)
+        if hit is None:
+            return None
+        try:
+            n = np.asarray(tuple(shape.normal_at(Vector(*map(float, hit)))), float)
+        except Exception:
+            return None
+        if np.linalg.norm(n) < 1e-9:
+            return None
+        outline = self._face_outline(face)
+        normals = {}
+        for a, b in outline:
+            for v in (a, b):
+                if v not in normals:
+                    try:
+                        normals[v] = np.asarray(tuple(shape.normal_at(Vector(*map(float, m.verts[v])))), float)
+                    except Exception:
+                        normals[v] = n
+        return {"face": face, "center": np.asarray(hit, float), "normal": n / np.linalg.norm(n),
+                "start_screen": (x, y), "outline": outline, "curved": normals}
+
     def _draw_extrude_preview(self):
         """Draw the drag-to-extrude preview: offset face outline + drag axis."""
         st = self._extrude_state
@@ -875,6 +906,10 @@ class Viewport(QOpenGLWidget):
         GL.glLineWidth(2)
         GL.glColor3f(0.0, 0.9, 0.6)  # teal for preview
         GL.glBegin(GL.GL_LINES)
+        bent = st.get("curved")
+        if bent is not None:  # each point of a curved face moves along the face's own normal there
+            segs = [(np.asarray(verts[a], float) + d * bent[a] - d * n, np.asarray(verts[b], float) + d * bent[b] - d * n)
+                    for a, b in st["outline"]]
         for pa, pb in segs:
             GL.glVertex3f(*(pa + d * n))
             GL.glVertex3f(*(pb + d * n))
@@ -1490,6 +1525,9 @@ class Viewport(QOpenGLWidget):
                                            "start_screen": (p.x(), p.y()),
                                            "outline": self._face_outline(face)}
                     self._extrude_dist = 0.0
+                else:  # a curved face moves out (or in) along its normal everywhere: an offset
+                    self._extrude_state = self._curved_drag(face, p.x(), p.y())
+                    self._extrude_dist = 0.0
         # Drag a sketch region (or its arrow) to extrude it
         if (e.button() == Qt.LeftButton and not self._cube_press and self.sketch is None
                 and self._extrude_state is None and self.region_drag is not None
@@ -1899,6 +1937,9 @@ class Viewport(QOpenGLWidget):
         self._value_post = {"kind": "extrude", "base": c, "dir": n, "value": d} if abs(d) >= 0.01 else None
         if st.get("region") is not None:
             self.region_extrude.emit(d, st["region"])
+            return
+        if st.get("curved") is not None:
+            self.offset_commit.emit(d, st["face"])
             return
         self.extrude_commit.emit(d, tuple(map(float, c)), tuple(map(float, n)))
 
