@@ -29,7 +29,7 @@ def _length(sk: Sketch, kind: str, i: int) -> float:
     if kind == "a":
         _, r, _, sweep = sk.arc_geometry(i)
         return r * sweep
-    e = sk.spline_edge(i)
+    e = sk.ellipse_edge(i) if kind == "e" else sk.spline_edge(i)
     return float(e.length) if e is not None else 0.0
 
 
@@ -78,7 +78,7 @@ def _measure(sk: Sketch, sel, unit: Unit) -> list[str]:
             c, r = _centre_radius(sk, k, i)
             d = math.dist(p, c)
             return [f"Distance {unit.fmt(abs(d - r))} to the curve", f"{unit.fmt(d)} to its centre"]
-        e = sk.spline_edge(i)
+        e = sk.ellipse_edge(i) if k == "e" else sk.spline_edge(i)
         if e is not None:
             from .sketch import nearest_on_edge
             return [f"Distance {unit.fmt(nearest_on_edge(e, p)[2])}"]
@@ -97,6 +97,9 @@ def _measure(sk: Sketch, sel, unit: Unit) -> list[str]:
         if k == "a":
             _, r, _, sweep = sk.arc_geometry(i)
             return [f"R {unit.fmt(r)}", f"Length {unit.fmt(r * sweep)}", _deg(math.degrees(sweep))]
+        if k == "e":
+            _, ra, rb, _ = sk.ellipse_geometry(i)
+            return [f"Radii {unit.fmt(max(ra, rb))} × {unit.fmt(min(ra, rb))}", f"Round {unit.fmt(_length(sk, k, i))}"]
         return [f"Length {unit.fmt(_length(sk, k, i))}"]
     if len(curves) == 2 and all(k == "l" for k, _ in curves):
         (a, b), (c, d) = _line(sk, curves[0][1]), _line(sk, curves[1][1])

@@ -398,7 +398,8 @@ class SelectionMixin:
             sk = self.sketch
             v.sketch_sel = ({("p", i) for i in range(len(sk.points))} | {("l", i) for i in range(len(sk.lines))}
                             | {("c", i) for i in range(len(sk.circles))} | {("a", i) for i in range(len(sk.arcs))}
-                            | {("s", i) for i in range(len(sk.splines))})
+                            | {("s", i) for i in range(len(sk.splines))}
+                            | {("e", i) for i in range(len(sk.ellipses))})
         else:
             self._clear_model_selection()
             if self.doc.mesh is not None:
@@ -431,6 +432,7 @@ class SelectionMixin:
                     found.add(("c", i))
             found |= {("a", i) for i in range(len(sk.arcs)) if inside([to3(q) for q in sk.arc_polyline(i, 24)])}
             found |= {("s", i) for i in range(len(sk.splines)) if inside([to3(q) for q in sk.spline_polyline(i, 24)])}
+            found |= {("e", i) for i in range(len(sk.ellipses)) if inside([to3(q) for q in sk.ellipse_polyline(i, 24)])}
             if not mods & Qt.ControlModifier:
                 v.sketch_sel.clear()
             v.sketch_sel |= found
@@ -461,7 +463,7 @@ class SelectionMixin:
 
         if self.mode == "sketch":
             kinds = [k for k, _ in v.sketch_sel]
-            names = [("p", "point"), ("l", "line"), ("c", "circle"), ("a", "arc"), ("s", "spline")]
+            names = [("p", "point"), ("l", "line"), ("c", "circle"), ("a", "arc"), ("s", "spline"), ("e", "ellipse")]
             if len(kinds) == 1:
                 return dict(names)[kinds[0]].capitalize()
             return ", ".join(count(kinds.count(k), name) for k, name in names if kinds.count(k))

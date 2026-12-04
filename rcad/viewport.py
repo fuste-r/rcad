@@ -487,7 +487,8 @@ class Viewport(QOpenGLWidget):
                 dd = point_segment_dist(m, ring[:-1], ring[1:]).min()
                 if dd < best_d:
                     best, best_d = ("c", i), dd
-        for kind, n, poly in (("a", len(sk.arcs), sk.arc_polyline), ("s", len(sk.splines), sk.spline_polyline)):
+        for kind, n, poly in (("a", len(sk.arcs), sk.arc_polyline), ("s", len(sk.splines), sk.spline_polyline),
+                              ("e", len(sk.ellipses), sk.ellipse_polyline)):
             for i in range(n):
                 ring = self.camera.project(np.array([pl.to3d(*q) for q in poly(i)]), w, h)
                 ring = ring[~np.isnan(ring).any(1)]
@@ -1118,6 +1119,20 @@ class Viewport(QOpenGLWidget):
             stroke("a", i, [pl.to3d(*q) for q in sk.arc_polyline(i)])
         for i in range(len(sk.splines)):
             stroke("s", i, [pl.to3d(*q) for q in sk.spline_polyline(i)])
+        for i in range(len(sk.ellipses)):
+            stroke("e", i, [pl.to3d(*q) for q in sk.ellipse_polyline(i)])
+        if sk is self.sketch and sk.ellipses:  # while editing: each ellipse's axes, faint and dashed
+            GL.glLineWidth(1)
+            GL.glEnable(GL.GL_LINE_STIPPLE)
+            GL.glLineStipple(2, 0x3333)
+            GL.glColor3f(*(0.5 * np.asarray(base_color) + 0.5 * np.asarray(self.theme.background)))
+            GL.glBegin(GL.GL_LINES)
+            for c, a, b in sk.ellipses:
+                for end in (a, b):
+                    GL.glVertex3f(*world[c])
+                    GL.glVertex3f(*world[end])
+            GL.glEnd()
+            GL.glDisable(GL.GL_LINE_STIPPLE)
         GL.glLineWidth(2.5)
         GL.glPointSize(8)
         GL.glBegin(GL.GL_POINTS)

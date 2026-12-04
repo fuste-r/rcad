@@ -33,6 +33,7 @@ SHORTCUTS = [
     ("sketch", "C", "Circle", "tool:circle"),
     ("sketch", "A", "Arc", "tool:arc"),
     ("sketch", "Shift+A", "Tangent arc", "tool:tarc"),
+    ("sketch", "Shift+C", "Ellipse: click the centre, one axis's end, then how wide", "tool:ellipse"),
     ("sketch", "B", "Spline: click points; double-click, Enter or Esc finishes, the first point closes it", "tool:spline"),
     ("sketch", "Enter", "Finish the spline being drawn", "finish_spline"),
     ("sketch", "Y", "Polygon (type the number of sides)", "tool:polygon"),

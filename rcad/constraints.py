@@ -79,6 +79,7 @@ class ConstraintsMixin:
         circles = [i for k, i in sel if k == "c"]
         arcs = [i for k, i in sel if k == "a"]
         splines = [i for k, i in sel if k == "s"]
+        ellipses = [i for k, i in sel if k == "e"]
         new: list[Constraint] = []
         value = None
         if splines and not (kind == "symmetry" and self._mirror_axis is not None):
@@ -208,9 +209,10 @@ class ConstraintsMixin:
                         return
                 else:
                     # We have a mirror axis; mirror the selected items
-                    if not pts and not lines and not circles and not arcs and not splines:
+                    if not pts and not lines and not circles and not arcs and not splines and not ellipses:
                         self.statusBar().showMessage(
-                            "Select points, lines, circles, arcs or splines to mirror (or press Escape to cancel).", 6000
+                            "Select points, lines, circles, arcs, splines or ellipses to mirror (or press Escape to "
+                            "cancel).", 6000
                         )
                         return
                     self._push_sketch_undo()
@@ -256,6 +258,9 @@ class ConstraintsMixin:
                         c0, s0, e0 = sk.arcs[ai]
                         sk.add_arc(mirrored_point(c0), mirrored_point(e0), mirrored_point(s0))
 
+                    for ei in ellipses:
+                        sk.add_ellipse(*(mirrored_point(p) for p in sk.ellipses[ei]))
+
                     copies = {}
                     for si in splines:  # a spline through the mirrored points is the mirror image
                         copies[si] = sk.add_spline([mirrored_point(p) for p in sk.splines[si]])
@@ -275,7 +280,8 @@ class ConstraintsMixin:
                         self.view.sketch_sel.clear()
                         self._solve_sketch()
                         self.statusBar().showMessage(
-                            f"Mirrored {len(pts) + len(lines) + len(circles) + len(arcs) + len(splines)} item(s).", 6000
+                            f"Mirrored {len(pts) + len(lines) + len(circles) + len(arcs) + len(splines) + len(ellipses)} item(s).",
+                            6000
                         )
                     else:
                         self.statusBar().showMessage(

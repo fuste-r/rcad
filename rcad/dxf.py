@@ -23,7 +23,7 @@ def write(sk: Sketch, path: str) -> dict:
     doc.layers.add(CONSTRUCTION, color=8, linetype="DASHED")
     msp = doc.modelspace()
     p = sk.points
-    counts = {"lines": 0, "circles": 0, "arcs": 0, "splines": 0}
+    counts = {"lines": 0, "circles": 0, "arcs": 0, "splines": 0, "ellipses": 0}
 
     def layer(kind, i):
         return {"layer": CONSTRUCTION if sk.is_construction(kind, i) else LAYER}
@@ -49,6 +49,14 @@ def write(sk: Sketch, path: str) -> dict:
         if t1 is not None:
             sp.dxf.end_tangent = (*t1, 0)
         counts["splines"] += 1
+    for i in range(len(sk.ellipses)):  # centre, major axis (as a vector from it) and the minor/major ratio
+        (cu, cv), ra, rb, ang = sk.ellipse_geometry(i)
+        if min(ra, rb) < 1e-9:
+            continue
+        if rb > ra:
+            ra, rb, ang = rb, ra, ang + math.pi / 2
+        msp.add_ellipse((cu, cv), (ra * math.cos(ang), ra * math.sin(ang)), rb / ra, dxfattribs=layer("e", i))
+        counts["ellipses"] += 1
     tmp = path + ".tmp"
     doc.saveas(tmp)
     os.replace(tmp, path)  # never a half-written file

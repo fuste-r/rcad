@@ -72,7 +72,8 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 - [x] Trim splines (and trim other curves where splines cross them); snap onto splines.
 - [x] Offset and mirror splines.
 - [x] Holding a point on a spline.
-- [ ] More sketch tools: freehand strokes cleaned up into lines, arcs and curves, and ellipses.
+- [x] Sketch ellipses (drawn, constrained by their centre and axis ends, patterned, mirrored, exported to DXF).
+- [ ] More sketch tools: freehand strokes cleaned up into lines, arcs and curves; trim, split and offset for ellipses.
 - [x] Sketch chamfer: equal, two distances, or distance and angle; one corner or a whole outline.
 - [x] Per-body colour and transparency, plus isolate.
 - [x] Export 3MF, keeping each body apart with its name and colour.

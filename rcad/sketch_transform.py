@@ -24,7 +24,7 @@ def item_points(sk: Sketch, items) -> list[int]:
     out: list[int] = []
     for k, i in sorted(items):
         pts = {"p": lambda: [i], "l": lambda: list(sk.lines[i]), "c": lambda: [sk.circles[i][0]],
-               "a": lambda: list(sk.arcs[i]), "s": lambda: list(sk.splines[i])}[k]()
+               "a": lambda: list(sk.arcs[i]), "s": lambda: list(sk.splines[i]), "e": lambda: list(sk.ellipses[i])}[k]()
         out += [p for p in pts if p not in out]
     return out
 
@@ -112,6 +112,8 @@ def _copy(sk: Sketch, items, pts, place, same=None, circles=None) -> dict:
             new = ("a", sk.add_arc(to[c], to[a], to[b]))
         elif k == "s":
             new = ("s", sk.add_spline([to[p] for p in sk.splines[i]]))
+        elif k == "e":
+            new = ("e", sk.add_ellipse(*(to[p] for p in sk.ellipses[i])))
         else:
             continue
         if sk.is_construction(k, i):

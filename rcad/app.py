@@ -120,6 +120,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
         self._snap_text = ""  # what the pointer snaps to, for the status bar
         self._pending_snap = None  # the Snap the pending first point was placed with
         self._arc_start = None  # arc tool: (point index or None, uv, Snap) of the start, after the centre
+        self._ellipse_major = None  # ellipse tool: (point index or None, uv) of the major axis end, after the centre
         self._tarc_from = None  # tangent arc tool: (("l" | "a", index), unit direction) it leaves along
         self._chain_item = None  # the newest line or arc of the chain being drawn
         self._trim_stroke = []  # trim tool: sketch points along the current drag
@@ -340,7 +341,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
         draw = []
         for name, text in [("select", "⌖ Select"), ("line", "╱ Line"), ("rect", "⬜ Rectangle"),
                            ("circle", "◯ Circle"), ("polygon", "⬡ Polygon"), ("arc", "◠ Arc"),
-                           ("tarc", "◡ Tangent arc"), ("spline", "⌒ Spline"), ("fillet", "◜ Fillet"), ("chamfer", "◸ Chamfer"), ("trim", "✂ Trim"),
+                           ("tarc", "◡ Tangent arc"), ("spline", "⌒ Spline"), ("ellipse", "⬭ Ellipse"), ("fillet", "◜ Fillet"), ("chamfer", "◸ Chamfer"), ("trim", "✂ Trim"),
                            ("split", "⋮ Split"),
                            ("project", "⬚ Project")]:
             a = act(text, (lambda _=False: self.sketch_fillet()) if name == "fillet"
@@ -502,6 +503,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
         self.pending = None
         self._pending_snap = None
         self._arc_start = None
+        self._ellipse_major = None
         self.view.snap_mark = None
         self.hover_region = None
         self._update_regions()
@@ -520,7 +522,8 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
             self.constraints.addItem(f"{i}: {c.label(self.unit)}")
         self.sketch_status.setText(f"{sk.status}  |  {len(sk.points)} points, {len(sk.lines)} lines, "
                                    f"{len(sk.circles)} circles, {len(sk.arcs)} arcs"
-                                   + (f", {len(sk.splines)} splines" if sk.splines else ""))
+                                   + (f", {len(sk.splines)} splines" if sk.splines else "")
+                                   + (f", {len(sk.ellipses)} ellipses" if sk.ellipses else ""))
 
     @property
     def sketch(self) -> Sketch:
@@ -543,13 +546,14 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
     def _restore_sketch(self, d, index):
         sk = self.doc.features[index].sketch
         restored = Sketch.from_dict(d)
-        for name in ("plane", "points", "lines", "circles", "arcs", "splines", "construction", "constraints", "selection",
+        for name in ("plane", "points", "lines", "circles", "arcs", "splines", "ellipses", "construction", "constraints", "selection",
                      "projected"):
             setattr(sk, name, getattr(restored, name))
         sk.solve()
         self.pending = None
         self._pending_snap = None
         self._arc_start = None
+        self._ellipse_major = None
         self.view.snap_mark = None
         self.view.preview = []
         self.view.sketch_sel.clear()
@@ -763,6 +767,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
         self.pending = None
         self._pending_snap = None
         self._arc_start = None
+        self._ellipse_major = None
         self.view.snap_mark = None
         self.fields.stop()
         self.hover_region = None
@@ -808,6 +813,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
         self.pending = None
         self._pending_snap = None
         self._arc_start = None
+        self._ellipse_major = None
         self.view.snap_mark = None
         self.fields.stop()
         self.view.preview = []

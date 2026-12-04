@@ -204,7 +204,8 @@ class SketchToolsMixin:
         if mods is None:
             mods = QApplication.keyboardModifiers()
         start = self.pending if self.tool == "line" else None
-        last = self.pending is not None and (self.tool in ("circle", "polygon") or (self.tool == "arc" and self._arc_start))
+        last = self.pending is not None and (self.tool in ("circle", "polygon", "ellipse")
+                                             or (self.tool == "arc" and self._arc_start))
         tangent = None
         if start is not None and start[0] is not None:  # a line leaving an arc's end: snap along its tangent
             came = end_direction(self.sketch, start[0], prefer=self._chain_item)
@@ -723,6 +724,17 @@ class SketchToolsMixin:
                 self._show_drawn({"tool": "circle", "circle": ci})
             else:
                 self.set_tool("select")
+        elif self.tool == "ellipse":
+            if self.pending is None:  # the centre
+                self.pending = (pi, uv)
+                self._start_fields()
+                return
+            c_idx, c_uv = self.pending
+            if self._ellipse_major is None:  # one axis's end: its direction and length
+                if math.dist(c_uv, uv) > 1e-9:
+                    self._ellipse_major = (pi, tuple(uv))
+                return
+            self._finish_ellipse(c_idx, c_uv, uv, start_snap)
         elif self.tool == "polygon":
             if self.pending is None:  # the centre
                 self.pending = (pi, uv)
@@ -756,6 +768,34 @@ class SketchToolsMixin:
                 self.fields.set_values(self._field_values(c_uv, uv))
                 return
             self._finish_arc(c_idx, c_uv, pi, uv, start_snap)
+
+    @staticmethod
+    def _ellipse_minor(c_uv, a_uv, uv):
+        """The other axis's end for a pointer at uv: square to centre→a_uv, as far out as uv is from that axis."""
+        du, dv = a_uv[0] - c_uv[0], a_uv[1] - c_uv[1]
+        n = math.hypot(du, dv)
+        nu, nv = -dv / n, du / n  # square to the first axis, to its left
+        h = (uv[0] - c_uv[0]) * nu + (uv[1] - c_uv[1]) * nv
+        return c_uv[0] + h * nu, c_uv[1] + h * nv
+
+    def _finish_ellipse(self, c_idx, c_uv, uv, start_snap):
+        sk = self.sketch
+        a_idx, a_uv = self._ellipse_major
+        b_uv = self._ellipse_minor(c_uv, a_uv, uv)
+        self._ellipse_major = None
+        if math.dist(c_uv, b_uv) < 1e-9:
+            self.set_tool("select")
+            return
+        c = c_idx if c_idx is not None else sk.add_point(*c_uv)
+        a = a_idx if a_idx is not None else sk.add_point(*a_uv)
+        ei = sk.add_ellipse(c, a, sk.add_point(*b_uv))
+        sk.version += 1
+        self._auto_constrain(start_snap.constraints(c) if start_snap is not None and c_idx is None else [])
+        self._solve_sketch()
+        self.set_tool("select")
+        self.view.sketch_sel = {("e", ei)}
+        self.statusBar().showMessage("Ellipse: drag its axis ends to size and turn it; select the centre and an "
+                                     "axis end and press D to dimension that radius.", 8000)
 
     def _finish_tangent_arc(self, pi, uv, snap):
         """Add the tangent arc from the pending point to uv, tangent to what it leaves; the chain then
@@ -874,6 +914,21 @@ class SketchToolsMixin:
             self.view.preview = [np.array([pl.to3d(*p) for p in c])]
         elif self.tool == "circle":
             self.view.preview = [np.array(Viewport._circle_world(pl, p0, math.dist(p0, uv)))]
+        elif self.tool == "ellipse":
+            if self._ellipse_major is None:  # the first axis: a circle until the other is set
+                self.view.preview = [np.array([pl.to3d(*p0), pl.to3d(*uv)]),
+                                     np.array(Viewport._circle_world(pl, p0, math.dist(p0, uv)))]
+            else:
+                a_uv = self._ellipse_major[1]
+                b_uv = self._ellipse_minor(p0, a_uv, uv)
+                ra, rb = math.dist(p0, a_uv), math.dist(p0, b_uv)
+                ang = math.atan2(a_uv[1] - p0[1], a_uv[0] - p0[0])
+                ca, sa = math.cos(ang), math.sin(ang)
+                ring = [pl.to3d(p0[0] + ra * math.cos(t) * ca - rb * math.sin(t) * sa,
+                                p0[1] + ra * math.cos(t) * sa + rb * math.sin(t) * ca)
+                        for t in np.linspace(0, 2 * math.pi, 97)]
+                self.view.preview = [np.array([pl.to3d(*p0), pl.to3d(*a_uv)]), np.array([pl.to3d(*p0), pl.to3d(*b_uv)]),
+                                     np.array(ring)]
         elif self.tool == "polygon":
             n, r = self._polygon_n(), math.dist(p0, uv)
             a0 = math.atan2(uv[1] - p0[1], uv[0] - p0[0])
@@ -1094,9 +1149,10 @@ class SketchToolsMixin:
         if self.mode != "sketch":
             return
         sk = self.sketch
-        curves = [(k, i) for k, i in self.view.sketch_sel if k in ("l", "c", "a", "s")]
+        curves = [(k, i) for k, i in self.view.sketch_sel if k in ("l", "c", "a", "s", "e")]
         if not curves:
-            self.statusBar().showMessage("Select lines, circles, arcs or splines to make them construction geometry.", 6000)
+            self.statusBar().showMessage("Select lines, circles, arcs, splines or ellipses to make them construction "
+                                         "geometry.", 6000)
             return
         self._push_sketch_undo()
         on = not all(sk.is_construction(k, i) for k, i in curves)
@@ -1115,9 +1171,16 @@ class SketchToolsMixin:
             return
         self._push_sketch_undo()
         sk = self.sketch
-        for kind in ("l", "c", "a", "s", "p"):  # deleting points last keeps the other indices stable
+        loose = {p for k, i in self.view.sketch_sel if k == "e" for p in sk.ellipses[i]}
+        for kind in ("l", "c", "a", "s", "e"):  # points last (below) keeps the other indices stable
             for idx in sorted((i for k, i in self.view.sketch_sel if k == kind), reverse=True):
                 sk.delete(kind, idx)
+        # an ellipse's centre and axis ends go with it (and what holds them) unless other geometry uses them
+        used = ({p for ab in sk.lines for p in ab} | {c for c, _ in sk.circles} | {p for a in sk.arcs for p in a}
+                | {p for sp in sk.splines for p in sp} | {p for e in sk.ellipses for p in e})
+        points = {i for k, i in self.view.sketch_sel if k == "p"} | (loose - used)
+        for idx in sorted(points, reverse=True):
+            sk.delete("p", idx)
         sk.version += 1
         self.view.sketch_sel.clear()
         self._solve_sketch()
@@ -1126,7 +1189,7 @@ class SketchToolsMixin:
         """The lines, arcs and splines joined end to end (through shared points) with a sketch line, arc or
         point; a circle alone."""
         kind, i = hit
-        if kind == "c":
+        if kind in ("c", "e"):
             return {hit}
         sk = self.sketch
         ends = {("l", j): set(ab) for j, ab in enumerate(sk.lines)}

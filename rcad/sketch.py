@@ -145,6 +145,8 @@ class Sketch:
     arcs: list[tuple[int, int, int]] = field(default_factory=list)  # (center, start, end), counter-clockwise
     # smooth curves through their points, in order; closed when the first point is also the last
     splines: list[tuple[int, ...]] = field(default_factory=list)
+    # (centre, major-axis end, minor-axis end): the solver keeps the two axes square to each other
+    ellipses: list[tuple[int, int, int]] = field(default_factory=list)
     construction: set = field(default_factory=set)  # ("l" | "c" | "a" | "s", index): reference geometry, no regions
     constraints: list[Constraint] = field(default_factory=list)
     selection: list[tuple[float, float]] = field(default_factory=list)  # points inside the highlighted regions
@@ -174,6 +176,37 @@ class Sketch:
         """An arc around `center` running counter-clockwise from `start` to `end` (radius: center to start)."""
         self.arcs.append((center, start, end))
         return len(self.arcs) - 1
+
+    def add_ellipse(self, centre: int, major: int, minor: int) -> int:
+        """An ellipse round `centre`, one axis out to `major`, the other out to `minor` (square to it;
+        whichever is longer is the major axis)."""
+        self.ellipses.append((centre, major, minor))
+        return len(self.ellipses) - 1
+
+    def ellipse_geometry(self, i: int):
+        """((cu, cv), the radius toward the major point, the radius toward the minor point, the angle
+        of the major point from the centre in radians)."""
+        c, a, b = self.ellipses[i]
+        (cu, cv), (au, av) = self.points[c], self.points[a]
+        return (cu, cv), math.dist(self.points[c], self.points[a]), math.dist(self.points[c], self.points[b]), \
+            math.atan2(av - cv, au - cu)
+
+    def ellipse_polyline(self, i: int, n: int = 96) -> list[tuple[float, float]]:
+        """Points round ellipse i, from its major point back to it, counter-clockwise."""
+        (cu, cv), ra, rb, ang = self.ellipse_geometry(i)
+        ca, sa = math.cos(ang), math.sin(ang)
+        return [(cu + ra * math.cos(t) * ca - rb * math.sin(t) * sa, cv + ra * math.cos(t) * sa + rb * math.sin(t) * ca)
+                for t in np.linspace(0, 2 * math.pi, n)]
+
+    def ellipse_edge(self, i: int) -> Edge | None:
+        """Ellipse i as an edge on the local plane (z = 0), or None if it has no size."""
+        (cu, cv), ra, rb, ang = self.ellipse_geometry(i)
+        if min(ra, rb) < 1e-9:
+            return None
+        if rb > ra:  # the longer axis is the major one
+            ra, rb, ang = rb, ra, ang + math.pi / 2
+        return Edge.make_ellipse(ra, rb, Plane(origin=(cu, cv, 0), x_dir=(math.cos(ang), math.sin(ang), 0),
+                                                z_dir=(0, 0, 1)))
 
     def add_spline(self, pts) -> int:
         """A smooth curve through the points, in order (closed: the first point again at the end)."""
@@ -303,6 +336,8 @@ class Sketch:
         out |= {("a", i) for i, (c, a, _) in enumerate(self.arcs) if math.dist(self.points[c], self.points[a]) < tol}
         out |= {("s", i) for i, pts in enumerate(self.splines)
                 if max(math.dist(self.points[pts[0]], self.points[p]) for p in pts) < tol}
+        out |= {("e", i) for i, (c, a, b) in enumerate(self.ellipses)
+                if min(math.dist(self.points[c], self.points[a]), math.dist(self.points[c], self.points[b])) < tol}
         return out
 
     def is_construction(self, kind: str, i: int) -> bool:
@@ -322,7 +357,7 @@ class Sketch:
 
     def set_construction(self, items, on: bool):
         for k, i in items:
-            if k in ("l", "c", "a", "s"):
+            if k in ("l", "c", "a", "s", "e"):
                 (self.construction.add if on else self.construction.discard)((k, i))
 
     def add_rect(self, u0, v0, u1, v1):
@@ -354,13 +389,18 @@ class Sketch:
                 self.delete("c", i)
             for i in sorted((i for i, arc in enumerate(self.arcs) if idx in arc), reverse=True):
                 self.delete("a", i)
+            for i in sorted((i for i, e in enumerate(self.ellipses) if idx in e), reverse=True):
+                self.delete("e", i)
             del self.points[idx]
             self.lines = [(a - (a > idx), b - (b > idx)) for a, b in self.lines]
             self.circles = [(c - (c > idx), r) for c, r in self.circles]
             self.arcs = [tuple(p - (p > idx) for p in arc) for arc in self.arcs]
             self.splines = [tuple(p - (p > idx) for p in sp) for sp in self.splines]
+            self.ellipses = [tuple(p - (p > idx) for p in e) for e in self.ellipses]
         elif kind == "s":
             del self.splines[idx]
+        elif kind == "e":
+            del self.ellipses[idx]
         elif kind == "l":
             del self.lines[idx]
         elif kind == "c":
@@ -399,6 +439,26 @@ class Sketch:
             else:
                 parent[ra] = rb
         return closing
+
+    COPY_OF = {"symmetry": (0, 1), "translate": (0, 1), "rotate": (1, 2), "half_turn": (1, 2)}  # (from, to) refs
+
+    def _ellipse_copies(self) -> set[int]:
+        """Ellipses whose three points are each held as a copy (mirror image, pattern copy) of the
+        points of one other ellipse."""
+        source = {}
+        for c in self.constraints:
+            if c.kind in self.COPY_OF:
+                f, t = self.COPY_OF[c.kind]
+                source[c.refs[t]] = c.refs[f]
+                if c.kind in ("translate", "rotate"):  # its step runs from a point to that point's first copy
+                    source.setdefault(c.refs[-1], c.refs[-2])
+        owner = {p: k for k, e in enumerate(self.ellipses) for p in e}
+        out = set()
+        for k, e in enumerate(self.ellipses):
+            origins = {owner.get(source.get(p)) for p in e}
+            if len(origins) == 1 and None not in origins and origins != {k}:
+                out.add(k)
+        return out
 
     def _spline_holds(self) -> dict:
         """For each point held on a spline: (its constraint index ->) the spot of the spline nearest
@@ -461,6 +521,11 @@ class Sketch:
         circles = [s.addCircle(pts[c], n2, radii[i], g) for i, (c, _) in enumerate(self.circles)]
         arcs = [s.addArcOfCircle(wp, pts[c], pts[a], s.addPoint2dV(wp, *self.points[b], g)
                                  if _open and i in _open else pts[b], g) for i, (c, a, b) in enumerate(self.arcs)]
+        copies = self._ellipse_copies()
+        for k, (c, a, b) in enumerate(self.ellipses):  # an ellipse's axes stay square to each other
+            if k in copies:
+                continue  # (a mirror image or pattern copy of another: square already through its holds)
+            s.addPerpendicular(s.addLineSegment(pts[c], pts[a], g), s.addLineSegment(pts[c], pts[b], g), wp, g)
         handle_to_constraint = {}
         pinned_ends = 0  # points held on a spline, pinned at its end this round (one hold, not two)
         for ci, c in enumerate(self.constraints):
@@ -648,6 +713,9 @@ class Sketch:
         for i in range(len(self.splines)):
             if ("s", i) not in self.construction and (e := self.spline_edge(i)) is not None:
                 edges.append(e)
+        for i in range(len(self.ellipses)):
+            if ("e", i) not in self.construction and (e := self.ellipse_edge(i)) is not None:
+                edges.append(e)
         return edges
 
     def regions(self) -> list["Region"]:
@@ -655,6 +723,7 @@ class Sketch:
         overlapping shapes give one region per piece; open ends that enclose nothing are ignored."""
         key = (tuple(map(tuple, self.points)), tuple(self.lines), tuple(self.circles), tuple(self.arcs),
                tuple(self.splines), tuple(tuple(self.spline_tangents(i)) for i in range(len(self.splines))),
+               tuple(self.ellipses),
                frozenset(self.construction))
         if self._region_cache is None or self._region_cache[0] != key:
             self._region_cache = (key, _arrangement(self._curves()), {})
@@ -754,6 +823,7 @@ class Sketch:
         return {"plane": asdict(self.plane), "points": [list(p) for p in self.points], "lines": [list(l) for l in self.lines],
                 "circles": [list(c) for c in self.circles], "arcs": [list(a) for a in self.arcs],
                 **({"splines": [list(sp) for sp in self.splines]} if self.splines else {}),
+                **({"ellipses": [list(e) for e in self.ellipses]} if self.ellipses else {}),
                 "construction": sorted([k, i] for k, i in self.construction),
                 "constraints": [asdict(c) for c in self.constraints], "selection": [list(p) for p in self.selection],
                 "version": self.version, **({"projected": [{"sig": pr["sig"], "item": list(pr["item"])} for pr in self.projected]}
@@ -768,6 +838,7 @@ class Sketch:
         sk.circles = [tuple(c) for c in d["circles"]]
         sk.arcs = [tuple(a) for a in d.get("arcs", [])]
         sk.splines = [tuple(sp) for sp in d.get("splines", [])]
+        sk.ellipses = [tuple(e) for e in d.get("ellipses", [])]
         sk.construction = {(k, i) for k, i in d.get("construction", [])}
         sk.constraints = [Constraint(**c) for c in d["constraints"]]
         sk.selection = [tuple(p) for p in d.get("selection", [])]
