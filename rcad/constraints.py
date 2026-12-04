@@ -24,6 +24,7 @@ class ConstraintsMixin:
         "midpoint": "Midpoint", "point_on_circle": "Point on circle", "point_on_arc": "Point on arc",
         "radius": "Radius", "tangent": "Tangent", "concentric": "Concentric", "angle": "Angle",
         "equal_radius": "Equal radius", "equal_radius_ca": "Equal radius", "equal_radius_aa": "Equal radius",
+        "radius_gap": "Offset",
     }
 
     def _sketch_quick_kinds(self, pts, lines, circles, arcs=(), splines=()) -> list[str]:

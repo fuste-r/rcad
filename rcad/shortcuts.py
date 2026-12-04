@@ -37,6 +37,8 @@ SHORTCUTS = [
     ("sketch", "G", "Fillet: round the selected corner, or click corners", "sketch_fillet"),
     ("sketch", "Shift+G", "Chamfer: bevel the selected corners (or a whole outline), or click corners", "sketch_chamfer"),
     ("sketch", "T", "Trim", "tool:trim"),
+    ("sketch", "Shift+T", "Split: the selected curves where others cross them, or click a curve to split it there",
+     "sketch_split"),
     ("sketch", "J", "Project model edges: click an edge, or a face for all its edges", "tool:project"),
     ("sketch", "O", "Offset the selected curves", "offset_selection"),
     ("sketch", "M", "Move, turn or scale the selection", "move_sketch_selection"),

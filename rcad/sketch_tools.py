@@ -252,6 +252,11 @@ class SketchToolsMixin:
         self.view.sel_constraint = None
         self._push_sketch_undo()
         sk = self.sketch
+        if self.tool == "split":
+            uv = self.view.sketch_uv(x, y)
+            if uv is None or not self._split_click(uv, self._trim_tol(x, y)):
+                self._sketch_undo.get(self.sketch_index, [None]).pop()  # nothing changed: no undo step
+            return
         if self.tool == "trim":
             uv = self.view.sketch_uv(x, y)
             if uv is None or not self._trim_at([uv], self._trim_tol(x, y)):
@@ -824,6 +829,9 @@ class SketchToolsMixin:
         self.statusBar().showMessage(f"Arc R {self.unit.fmt(r)}, {abs(sweep):.4g}°", 4000)
 
     def _update_preview(self, x, y):
+        if self.tool == "split":
+            self._split_preview(self.view.sketch_uv(x, y), self._trim_tol(x, y))
+            return
         if self.tool == "trim":
             if not self._trim_stroke:
                 uv = self.view.sketch_uv(x, y)

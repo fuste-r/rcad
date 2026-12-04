@@ -158,7 +158,9 @@ def offset(sk: Sketch, items, distance: float, flip: bool = False) -> OffsetResu
         r2 = r - distance if flip else r + distance
         if r2 <= 1e-9:
             raise OffsetError(f"the distance is too large for a circle of radius {r:g}")
-        res.items.append(("c", sk.add_circle(c, r2)))  # the same centre point: they stay concentric
+        j = sk.add_circle(c, r2)  # the same centre point: they stay concentric
+        res.items.append(("c", j))
+        res.keep.append(Constraint("radius_gap", [ci, j], distance, group=group))  # and the gap stays
     return res
 
 

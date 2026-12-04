@@ -41,6 +41,7 @@ from .units import MM, UNITS
 from .rebuilding import RebuildMixin
 from .spline_tool import SplineToolMixin
 from .chamfer_tool import ChamferToolMixin
+from .split_tool import SplitToolMixin
 from .history_panel import HistoryPanelMixin
 from .section_view import SectionMixin
 from .sketch_transform_tools import SketchTransformMixin
@@ -52,7 +53,7 @@ __all__ = ['MainWindow', 'main', 'Document', 'SweepDialog', 'LoftDialog', 'Expre
 
 
 class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin, ModelToolsMixin, SessionsMixin,
-                 ConstructionMixin, ShortcutsMixin, LooksMixin, RebuildMixin, HistoryPanelMixin, SplineToolMixin, ChamferToolMixin, QMainWindow):
+                 ConstructionMixin, ShortcutsMixin, LooksMixin, RebuildMixin, HistoryPanelMixin, SplineToolMixin, ChamferToolMixin, SplitToolMixin, QMainWindow):
     def __init__(self):
         super().__init__()
         self.doc = Document()
@@ -333,9 +334,11 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
         for name, text in [("select", "⌖ Select"), ("line", "╱ Line"), ("rect", "⬜ Rectangle"),
                            ("circle", "◯ Circle"), ("polygon", "⬡ Polygon"), ("arc", "◠ Arc"),
                            ("tarc", "◡ Tangent arc"), ("spline", "⌒ Spline"), ("fillet", "◜ Fillet"), ("chamfer", "◸ Chamfer"), ("trim", "✂ Trim"),
+                           ("split", "⋮ Split"),
                            ("project", "⬚ Project")]:
             a = act(text, (lambda _=False: self.sketch_fillet()) if name == "fillet"
                     else (lambda _=False: self.sketch_chamfer()) if name == "chamfer"
+                    else (lambda _=False: self.sketch_split()) if name == "split"
                     else (lambda _=False, n=name: self.set_tool(n)), checkable=True)
             group.addAction(a)
             a.setChecked(name == "select")

@@ -1871,6 +1871,10 @@ class Viewport(QOpenGLWidget):
                 elif c.kind == "diameter":
                     center = self.sketch.points[self.sketch.circles[c.refs[0]][0]]
                     mid = (center[0]+0.5, center[1])
+                elif c.kind == "radius_gap":  # between the circles, on their right
+                    (cc, r0), (_, r1) = (self.sketch.circles[i] for i in c.refs)
+                    centre = self.sketch.points[cc]
+                    mid = (centre[0] + (r0 + r1) / 2, centre[1])
                 elif c.kind == "radius":
                     mid = self.sketch.arc_polyline(c.refs[0], 3)[1]  # the arc's middle
                 elif c.kind == "angle":

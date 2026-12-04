@@ -1,6 +1,9 @@
 """Trim: remove the piece of a sketch line, circle, arc or spline between the places where other
 curves cross it (or out to its free end). What is left of a spline is a spline again, through a few
-new points that follow the old curve closely."""
+new points that follow the old curve closely.
+
+Split: break a curve into pieces at chosen places (where others cross it, or anywhere along it),
+keeping all of it; the pieces stay in line (on the same circle, along the old spline)."""
 from __future__ import annotations
 
 import math
@@ -20,7 +23,7 @@ TAU = 2 * math.pi
 class Cut:
     param: float  # where along the target: 0..1 on a line or spline, the angle from its start on a circle or arc
     uv: tuple[float, float]
-    cutter: tuple[str, int]  # the curve that crosses there
+    cutter: tuple[str, int] | None  # the curve that crosses there (None: just a place along it)
 
 
 @dataclass
@@ -184,8 +187,8 @@ def cuts(sk: Sketch, kind: str, i: int) -> list[Cut]:
     return sorted(keep, key=lambda f: f.param)
 
 
-def piece_at(sk: Sketch, uv, tol: float) -> Piece | None:
-    """The piece of the curve nearest uv (within tol) between the cuts on either side of uv."""
+def curve_at(sk: Sketch, uv, tol: float):
+    """(kind, index, shape) of the curve nearest uv, within tol; or None."""
     best = None
     for item in _curves(sk):
         shape = _shape(sk, *item)
@@ -202,9 +205,15 @@ def piece_at(sk: Sketch, uv, tol: float) -> Piece | None:
             d = abs(math.dist(c, uv) - r)
         if d <= tol and (best is None or d < best[0]):
             best = (d, item, shape)
-    if best is None:
+    return None if best is None else (*best[1], best[2])
+
+
+def piece_at(sk: Sketch, uv, tol: float) -> Piece | None:
+    """The piece of the curve nearest uv (within tol) between the cuts on either side of uv."""
+    found = curve_at(sk, uv, tol)
+    if found is None:
         return None
-    _, (kind, i), shape = best
+    kind, i, shape = found
     t = _param(shape, uv)
     cs = cuts(sk, kind, i)
     if kind == "c" or (kind == "s" and shape[2]):
@@ -263,6 +272,8 @@ def _cut_point(sk: Sketch, cut: Cut, keep: list) -> int:
         if math.dist(p, cut.uv) < 1e-6:
             return i
     p = sk.add_point(*cut.uv)
+    if cut.cutter is None:
+        return p
     kind, j = cut.cutter
     if kind != "s":  # (nothing holds a point on a spline: it stays where it was cut)
         keep.append(Constraint({"l": "point_on_line", "c": "point_on_circle", "a": "point_on_arc"}[kind], [p, j]))
@@ -388,6 +399,10 @@ def trim(sk: Sketch, piece: Piece) -> TrimResult:
             keep.append(Constraint("point_on_arc", [p_hi, i]))  # the same radius
             converted |= _drop_broken(sk, {("a", i), ("a", j)})
 
+    return _finish(sk, before, keep, converted, orphans)
+
+
+def _finish(sk: Sketch, before: list, keep: list, converted: set, orphans: set) -> TrimResult:
     # removing points renumbers the rest: let the new constraints be renumbered with the others
     sk.constraints += keep
     for p in sorted(orphans, reverse=True):
@@ -408,16 +423,23 @@ SPLINE_TOL = 1e-3  # mm: how closely what is left of a trimmed spline follows th
 def _trim_spline(sk: Sketch, i: int, lo, hi, keep: list, construction: bool) -> set:
     """Replace spline i by what is left of it (one or two splines through new points); returns the
     points that may now be unused."""
-    from .drawing_import import fit_spline
-    pts, closed, edge = sk.splines[i], sk.spline_closed(i), sk.spline_edge(i)
-    tangents = [(c.refs[0], p) for c in sk.constraints if c.kind == "tangent_spline" and c.refs[1] == i
-                for p in (pts[0], pts[-1]) if p in sk.lines[c.refs[0]]]
+    pts, closed = sk.splines[i], sk.spline_closed(i)
     if closed:
         keep_spans = [] if lo is None or hi is None else [(hi, lo)]  # from hi round to lo
     else:
         keep_spans = [(None, lo)] * (lo is not None) + [(hi, None)] * (hi is not None)
+    _respline(sk, i, keep_spans, keep, construction)
+    return set(pts)
+
+
+def _respline(sk: Sketch, i: int, spans: list, keep: list, construction: bool):
+    """Replace spline i by new ones along its spans (pairs of cuts, None for its own ends)."""
+    from .drawing_import import fit_spline
+    pts, closed, edge = sk.splines[i], sk.spline_closed(i), sk.spline_edge(i)
+    tangents = [(c.refs[0], p) for c in sk.constraints if c.kind == "tangent_spline" and c.refs[1] == i
+                for p in (pts[0], pts[-1]) if p in sk.lines[c.refs[0]]]
     new = []
-    for a, b in keep_spans:
+    for a, b in spans:
         t0, t1 = _span(a, b, closed)
         samples = _along(edge, t0, t1, 400)
         fit = fit_spline(samples, SPLINE_TOL, most=96) or samples[:: max(1, len(samples) // 64)] + [samples[-1]]
@@ -433,4 +455,150 @@ def _trim_spline(sk: Sketch, i: int, lo, hi, keep: list, construction: bool) -> 
         for line, p in tangents:
             if p in (idx[0], idx[-1]):
                 sk.constraints.append(Constraint("tangent_spline", [line, j]))
-    return set(pts)
+
+
+# -- splitting
+
+def _closed(sk: Sketch, kind: str, i: int) -> bool:
+    return kind == "c" or (kind == "s" and sk.spline_closed(i))
+
+
+def _at(shape, uv, tol) -> Cut | None:
+    """The place on the curve nearest uv, as a cut by nothing; None if that is (within tol of) one of its ends."""
+    cut = _nearest(shape, uv)
+    if cut is None or any(math.dist(cut.uv, e) <= tol for e in _ends(shape)):
+        return None
+    return cut
+
+
+def _nearest(shape, uv) -> Cut | None:
+    t = _param(shape, uv)
+    if shape[0] == "spl":
+        q = nearest_on_edge(shape[1], uv)[1]
+        if not shape[2] and not 1e-6 < t < 1 - 1e-6:
+            return None
+        return Cut(t, tuple(q), None)
+    if shape[0] == "seg":
+        (ax, ay), (bx, by) = shape[1], shape[2]
+        if not 1e-6 < t < 1 - 1e-6:
+            return None
+        return Cut(t, (ax + t * (bx - ax), ay + t * (by - ay)), None)
+    (cx, cy), r, a0, sweep = shape[1:]
+    if not 1e-6 < t < sweep - 1e-6:
+        return None
+    return Cut(t, (cx + r * math.cos(a0 + t), cy + r * math.sin(a0 + t)), None)
+
+
+def split_spots(sk: Sketch, uv, tol: float):
+    """Where a click at uv splits: (kind, index, cuts), or None with no curve there. An open curve
+    splits at the click (at a crossing or point within tol, if there is one); a circle or closed
+    spline at every place others cross it. Raises ValueError when it can't be split."""
+    found = curve_at(sk, uv, tol)
+    if found is None:
+        return None
+    kind, i, shape = found
+    cs = cuts(sk, kind, i)
+    if _closed(sk, kind, i):
+        if len(cs) < 2:
+            raise ValueError("a closed curve splits where others cross it, and it needs at least two of those")
+        return kind, i, cs
+    near = [c for c in cs if math.dist(c.uv, uv) <= tol]
+    if near:
+        return kind, i, [min(near, key=lambda c: math.dist(c.uv, uv))]
+    cut = _at(shape, uv, tol)
+    if cut is None:
+        raise ValueError("that is its end: click further along it")
+    return kind, i, [cut]
+
+
+def split_everywhere(sk: Sketch, kind: str, i: int) -> list[Cut]:
+    """Every place other curves cross curve (kind, i); raises ValueError if too few to split it."""
+    cs = cuts(sk, kind, i)
+    if len(cs) < (2 if _closed(sk, kind, i) else 1):
+        raise ValueError("nothing crosses it" if not cs else "a closed curve needs two crossings to split")
+    return cs
+
+
+def _hold(sk: Sketch, keep: list, c: Constraint):
+    """Hold c unless the sketch already has it."""
+    if not any(o.kind == c.kind and o.refs == c.refs for o in sk.constraints + keep):
+        keep.append(c)
+
+
+def _absorb(sk: Sketch, kind: str, i: int, ends) -> set:
+    """Remove `kind` holds of points on curve i that are now the ends of its pieces (their own ends
+    hold them there already); returns them by id (nothing was lost)."""
+    gone = {id(c) for c in sk.constraints if c.kind == kind and c.refs[1] == i and c.refs[0] in ends}
+    sk.constraints = [c for c in sk.constraints if id(c) not in gone]
+    return gone
+
+
+def split(sk: Sketch, kind: str, i: int, at: list[Cut]) -> TrimResult:
+    """Break curve (kind, i) at the cuts `at` (along it, as cuts() gives them) into pieces that
+    keep its shape. The first piece keeps its index (and what refers to the whole curve); the rest
+    are held in line with it (on its circle). A new point where a curve crosses is held on that curve."""
+    before = list(sk.constraints)
+    keep: list[Constraint] = []
+    converted: set = set()
+    orphans: set = set()
+    construction = (kind, i) in sk.construction
+    at = sorted(at, key=lambda c: c.param)
+    deduped = []
+    for c in at:
+        if not any(math.dist(c.uv, d.uv) < 1e-6 for d in deduped):
+            deduped.append(c)
+    at = deduped
+    if not at or (len(at) < 2 and _closed(sk, kind, i)):
+        raise ValueError("there is nowhere to split it")
+
+    def carry(k, j):
+        if construction:
+            sk.construction.add((k, j))
+
+    if kind == "l":
+        a, b = sk.lines[i]
+        chain = [a] + [_cut_point(sk, c, keep) for c in at] + [b]
+        sk.lines[i] = (a, chain[1])
+        last = i
+        for p, q in zip(chain[1:-1], chain[2:]):
+            last = sk.add_line(p, q)
+            carry("l", last)
+        _retarget_tangents(sk, "l", i, last, b)
+        for p in chain[2:]:
+            _hold(sk, keep, Constraint("point_on_line", [p, i]))  # in line with the first piece
+        converted |= _drop_broken(sk, {("l", i)})
+    elif kind == "a":
+        c, s, e = sk.arcs[i]
+        chain = [s] + [_cut_point(sk, x, keep) for x in at] + [e]
+        sk.arcs[i] = (c, s, chain[1])
+        last = i
+        for p, q in zip(chain[1:-1], chain[2:]):
+            last = sk.add_arc(c, p, q)
+            carry("a", last)
+        _retarget_tangents(sk, "a", i, last, e)  # (sharing ends, the pieces share the radius too)
+        converted |= _absorb(sk, "point_on_arc", i, chain)
+        converted |= _drop_broken(sk, set())
+    elif kind == "c":
+        c, _ = sk.circles[i]
+        ring = [_cut_point(sk, x, keep) for x in at]
+        arcs = [sk.add_arc(c, p, q) for p, q in zip(ring, ring[1:] + ring[:1])]
+        for j in arcs:
+            carry("a", j)
+        first = arcs[0]
+        swaps = {"diameter": lambda con: Constraint("radius", [first], con.value / 2),
+                 "point_on_circle": lambda con: Constraint("point_on_arc", [con.refs[0], first]),
+                 "equal_radius": lambda con: Constraint("equal_radius_ca", [con.refs[1 - con.refs.index(i)], first]),
+                 "equal_radius_ca": lambda con: Constraint("equal_radius_aa", [first, con.refs[1]])}
+        converted |= _absorb(sk, "point_on_circle", i, ring)
+        for con in list(sk.constraints):
+            refs = [r for t, r in zip(_types(con), con.refs) if t == "c"]
+            if i in refs and con.kind in swaps and not (con.kind == "equal_radius" and refs == [i, i]):
+                sk.constraints.append(swaps[con.kind](con))
+                converted.add(id(con))
+        sk.delete("c", i)
+    else:
+        closed = sk.spline_closed(i)
+        orphans |= set(sk.splines[i])
+        spans = list(zip(at, at[1:] + at[:1])) if closed else list(zip([None] + at, at + [None]))
+        _respline(sk, i, spans, keep, construction)
+    return _finish(sk, before, keep, converted, orphans)

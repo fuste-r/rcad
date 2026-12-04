@@ -18,6 +18,7 @@ from .expression_eval import _evaluate_expression
 from .typed_values import evaluate_kept
 
 BASE_GROUP, SKETCH_GROUP = 1, 2
+REDUNDANT_OKAY = 5  # the solver's result when it solved but some constraints repeat others
 
 # kind -> (what refs point at, needs a dimension value)
 CONSTRAINT_KINDS = {
@@ -47,6 +48,7 @@ CONSTRAINT_KINDS = {
     "equal_radius": ("cc", False),
     "equal_radius_ca": ("ca", False),
     "equal_radius_aa": ("aa", False),
+    "radius_gap": ("cc", True),  # an offset circle: its radius differs from the first one's by the value (same centre)
     # a pattern's copies, tied to what they copy (no mark; the pattern's dimension drives them):
     "translate": ("pppp", False),  # q is p moved as b is from a
     "rotate": ("ppppp", False),  # q is p turned about c as b is from a: refs c, p, q, a, b
@@ -377,8 +379,28 @@ class Sketch:
         self.constraints = kept
 
     # -- solving
-    def solve(self) -> bool:
-        """Solve in place; on failure positions are left untouched and status explains why."""
+    def _arc_rings(self) -> set[int]:
+        """Arcs that close a ring of arcs round one centre (a circle split into arcs): one per ring.
+        Each arc holds its end at its start's radius, so round a ring the last of those repeats the rest."""
+        parent: dict = {}
+
+        def find(x):
+            while parent.get(x, x) != x:
+                x = parent[x]
+            return x
+        closing = set()
+        for i, (c, a, b) in enumerate(self.arcs):
+            ra, rb = find((c, a)), find((c, b))
+            if ra == rb:
+                closing.add(i)
+            else:
+                parent[ra] = rb
+        return closing
+
+    def solve(self, _open: set | None = None) -> bool:
+        """Solve in place; on failure positions are left untouched and status explains why.
+        (_open: arcs to give an end point of their own, to count the free movements of a sketch
+        with rings of arcs; then nothing is changed but dof.)"""
         s = slvs.System()
         g0, g = BASE_GROUP, SKETCH_GROUP
         o = s.addPoint3dV(0, 0, 0, g0)
@@ -389,7 +411,8 @@ class Sketch:
         held = self.projected_items()  # a projected circle's size is the edge's, not the solver's
         radii = [s.addDistanceV(r, g0 if ("c", i) in held else g) for i, (_, r) in enumerate(self.circles)]
         circles = [s.addCircle(pts[c], n2, radii[i], g) for i, (c, _) in enumerate(self.circles)]
-        arcs = [s.addArcOfCircle(wp, pts[c], pts[a], pts[b], g) for c, a, b in self.arcs]
+        arcs = [s.addArcOfCircle(wp, pts[c], pts[a], s.addPoint2dV(wp, *self.points[b], g)
+                                 if _open and i in _open else pts[b], g) for i, (c, a, b) in enumerate(self.arcs)]
         handle_to_constraint = {}
         for ci, c in enumerate(self.constraints):
             r = c.refs
@@ -487,6 +510,16 @@ class Sketch:
                 if not set(self.lines[r[0]]) & {self.splines[r[1]][0], self.splines[r[1]][-1]}:
                     raise ValueError("a spline must end on the line it is tangent to")
                 continue  # the spline's end direction follows the line: nothing for the solver
+            elif k == "radius_gap":
+                (c0, r0), (c1, r1) = self.circles[r[0]], self.circles[r[1]]
+                if c0 != c1:
+                    raise ValueError("an offset circle must share its original's centre")
+                # a point on each circle level with the centre, on its right: their gap is the radii's
+                cu, cv = self.points[c0]
+                q0, q1 = s.addPoint2dV(wp, cu + r0, cv, g), s.addPoint2dV(wp, cu + r1, cv, g)
+                h = (s.addPointOnCircle(q0, circles[r[0]], g), s.addPointOnCircle(q1, circles[r[1]], g),
+                     s.addPointsHorizontal(pts[c0], q0, wp, g), s.addPointsHorizontal(pts[c0], q1, wp, g),
+                     s.addPointsDistance(c.value, q0, q1, wp, g))
             elif k in EQUAL_RADIUS:
                 curves = {"c": circles, "a": arcs}
                 (t0, t1) = CONSTRAINT_KINDS[k][0]
@@ -497,7 +530,13 @@ class Sketch:
                 handle_to_constraint[handle] = ci
 
         res = s.solve(g, True)
+        if _open is not None:
+            self.dof = s.Dof - len(_open)  # each opened ring gained a free point with one hold
+            return res == 0
         self.dof = s.Dof
+        rings = self._arc_rings() if res == REDUNDANT_OKAY else set()
+        if rings:
+            res = 0  # solved; only the rings' own holds repeat (counted again below)
         if res != 0:
             bad = sorted({handle_to_constraint[h] for h in s.Failed if h in handle_to_constraint})
             self.failed = bad
@@ -507,7 +546,10 @@ class Sketch:
         for i, h in enumerate(pts):
             self.points[i] = [s.getParam(s.getEntityParam(h, k)).val for k in range(2)]
         self.circles = [(c, s.getParam(s.getEntityParam(radii[i], 0)).val) for i, (c, _) in enumerate(self.circles)]
-        self.status = "fully constrained" if self.dof == 0 else f"{self.dof} DOF"
+        if rings and not self.solve(_open=rings):
+            self.dof = -1  # (some other constraint repeats too: the count is unknown)
+        self.status = ("fully constrained" if self.dof == 0 else f"{self.dof} DOF" if self.dof > 0
+                       else "solved (some constraints repeat each other)")
         return True
 
     # -- profiles
