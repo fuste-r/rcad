@@ -1034,13 +1034,15 @@ class SketchToolsMixin:
             return
         self._settle_session()
         sk, index = self.sketch, self.sketch_index
-        picked = [(k, i) for k, i in self.view.sketch_sel if k in ("l", "c", "a")]
+        picked = [(k, i) for k, i in self.view.sketch_sel if k in ("l", "c", "a", "s")]
         if not picked:
-            self.statusBar().showMessage("Select lines, arcs or circles to offset (double-click picks a "
+            self.statusBar().showMessage("Select lines, arcs, circles or splines to offset (double-click picks a "
                                          "whole outline).", 6000)
             return
         found, circles = chains(sk, picked)
-        closed = any(ch.closed for ch in found) or (circles and not found)
+        loops = [i for k, i in picked if k == "s" and sk.spline_closed(i)]
+        closed = any(ch.closed for ch in found) or ((circles or loops) and not found
+                                                    and len(loops) == sum(k == "s" for k, _ in picked))
         sides = [("out", "Outside"), ("in", "Inside")] if closed else [("left", "Left"), ("right", "Right")]
         self._push_sketch_undo()
         snapshot = sk.to_dict()

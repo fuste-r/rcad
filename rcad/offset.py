@@ -1,7 +1,10 @@
-"""Offset: a parallel copy of sketch lines, arcs and circles at a distance, held there by constraints."""
+"""Offset: a parallel copy of sketch lines, arcs and circles at a distance, held there by constraints.
+A spline's offset is a new spline that follows the original at that distance (placed there, not held)."""
 from __future__ import annotations
 
 import math
+
+import numpy as np
 import uuid
 from dataclasses import dataclass, field
 
@@ -137,8 +140,10 @@ def offset(sk: Sketch, items, distance: float, flip: bool = False) -> OffsetResu
     if distance <= 0:
         raise OffsetError("the distance must be more than zero")
     found, circles = chains(sk, items)
-    if not found and not circles:
-        raise OffsetError("select lines, arcs or circles to offset")
+    splines = sorted(i for k, i in items if k == "s")
+    if not found and not circles and not splines:
+        raise OffsetError("select lines, arcs, circles or splines to offset")
+    spline_pts = [_spline_offset(sk, i, distance, flip) for i in splines]  # (worked out before adding any)
     group = "offset-" + uuid.uuid4().hex[:8]
     res = OffsetResult()
     plans = []
@@ -161,7 +166,88 @@ def offset(sk: Sketch, items, distance: float, flip: bool = False) -> OffsetResu
         j = sk.add_circle(c, r2)  # the same centre point: they stay concentric
         res.items.append(("c", j))
         res.keep.append(Constraint("radius_gap", [ci, j], distance, group=group))  # and the gap stays
+    for i, pts in zip(splines, spline_pts):
+        closed = sk.spline_closed(i)
+        idx = [sk.add_point(*q) for q in (pts[:-1] if closed else pts)]
+        j = sk.add_spline(idx + [idx[0]] if closed else idx)
+        if ("s", i) in sk.construction:
+            sk.construction.add(("s", j))
+        res.items.append(("s", j))
     return res
+
+
+SPLINE_TOL = 0.01  # mm: how closely a spline's offset follows the true offset curve
+
+
+def _spline_offset(sk: Sketch, i: int, distance: float, flip: bool) -> list:
+    """Points for a spline through the offset of spline i: closed ones outward (inward when flip),
+    open ones to the left of their direction (right when flip)."""
+    e = sk.spline_edge(i)
+    if e is None:
+        raise OffsetError("the spline has no length")
+    closed = sk.spline_closed(i)
+    n = 400
+    from OCP.BRepAdaptor import BRepAdaptor_Curve
+    from OCP.gp import gp_Pnt, gp_Vec
+    curve = BRepAdaptor_Curve(e.wrapped)
+    t0, t1 = curve.FirstParameter(), curve.LastParameter()
+    pts, tans = [], []
+    for k in range(n + 1):
+        q, v = gp_Pnt(), gp_Vec()
+        curve.D1(t0 + (t1 - t0) * k / n, q, v)
+        pts.append((q.X(), q.Y()))
+        tans.append((v.X(), v.Y()))
+    d = distance
+    if closed:
+        area = sum(pts[k][0] * pts[k + 1][1] - pts[k + 1][0] * pts[k][1] for k in range(n)) / 2
+        d = -distance if area > 0 else distance  # left of counter-clockwise travel is inward
+    if flip:
+        d = -d
+    out = []
+    for (qx, qy), (tx, ty) in zip(pts, tans):
+        tn = math.hypot(tx, ty)
+        out.append((qx - ty / tn * d, qy + tx / tn * d))
+    for k in range(n):  # past the tightest bend on that side the offset folds back on itself
+        du, dv = out[k + 1][0] - out[k][0], out[k + 1][1] - out[k][1]
+        if du * tans[k][0] + dv * tans[k][1] < 0:
+            raise OffsetError("the distance is too large: the spline bends too tightly on that side")
+    if closed:
+        out[-1] = out[0]
+    # start from where the original's own points are and add a point where the fit strays most
+    through = sk.splines[i][:-1] if closed else sk.splines[i]
+    at_pts = np.asarray(pts, float)
+    chosen = {0, n} | {int(np.argmin(np.linalg.norm(at_pts - sk.points[p], axis=1))) for p in through}
+    if closed:
+        chosen.discard(n)
+    samples = np.asarray(out, float)
+    for _ in range(96):
+        pick = sorted(chosen)
+        fit = [out[k] for k in pick] + ([out[0]] if closed else [])
+        along = _dense(fit, closed, 1500)
+        a, ab = along[:-1], np.diff(along, axis=0)  # segments
+        rel = samples[:, None, :] - a[None, :, :]  # every sample against every segment
+        t = np.clip((rel * ab[None]).sum(2) / np.maximum((ab * ab).sum(1), 1e-18)[None], 0, 1)
+        dist = np.linalg.norm(rel - ab[None] * t[:, :, None], axis=2).min(1)
+        at = int(np.argmax(dist))
+        worst = float(dist[at])
+        if worst <= SPLINE_TOL or at in chosen:
+            return fit
+        chosen.add(at % n if closed else at)
+    raise OffsetError("the offset is too wiggly to follow with a spline")
+
+
+def _dense(pts, closed: bool, n: int) -> np.ndarray:
+    """n points along the spline through pts (spaced by the curve's own parameter: quick)."""
+    from build123d import Edge
+    from OCP.BRepAdaptor import BRepAdaptor_Curve
+    uniq = pts[:-1] if closed else pts
+    c = BRepAdaptor_Curve(Edge.make_spline([(u, v, 0.0) for u, v in uniq], periodic=closed).wrapped)
+    t0, t1 = c.FirstParameter(), c.LastParameter()
+    out = np.empty((n, 2))
+    for k in range(n):
+        q = c.Value(t0 + (t1 - t0) * k / (n - 1))
+        out[k] = q.X(), q.Y()
+    return out
 
 
 def _signed_area(sk: Sketch, ch: Chain) -> float:

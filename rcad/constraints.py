@@ -78,7 +78,7 @@ class ConstraintsMixin:
         splines = [i for k, i in sel if k == "s"]
         new: list[Constraint] = []
         value = None
-        if splines:
+        if splines and not (kind == "symmetry" and self._mirror_axis is not None):
             if kind == "tangent" and len(splines) == 1 and len(lines) == 1 and not (pts or circles or arcs):
                 sp = sk.splines[splines[0]]
                 if not set(sk.lines[lines[0]]) & {sp[0], sp[-1]}:
@@ -199,9 +199,9 @@ class ConstraintsMixin:
                         return
                 else:
                     # We have a mirror axis; mirror the selected items
-                    if not pts and not lines and not circles and not arcs:
+                    if not pts and not lines and not circles and not arcs and not splines:
                         self.statusBar().showMessage(
-                            "Select points, lines, circles or arcs to mirror (or press Escape to cancel).", 6000
+                            "Select points, lines, circles, arcs or splines to mirror (or press Escape to cancel).", 6000
                         )
                         return
                     self._push_sketch_undo()
@@ -247,6 +247,17 @@ class ConstraintsMixin:
                         c0, s0, e0 = sk.arcs[ai]
                         sk.add_arc(mirrored_point(c0), mirrored_point(e0), mirrored_point(s0))
 
+                    copies = {}
+                    for si in splines:  # a spline through the mirrored points is the mirror image
+                        copies[si] = sk.add_spline([mirrored_point(p) for p in sk.splines[si]])
+                    for c in list(sk.constraints):  # a mirrored spline leaves a mirrored line the same way
+                        if c.kind == "tangent_spline" and c.refs[1] in copies and c.refs[0] in lines:
+                            line = sk.lines[c.refs[0]]
+                            twin = next((j for j, ab in enumerate(sk.lines)
+                                         if set(ab) == {mirrored_points.get(line[0]), mirrored_points.get(line[1])}), None)
+                            if twin is not None:
+                                new_constraints.append(Constraint("tangent_spline", [twin, copies[c.refs[1]]]))
+
                     if new_constraints:
                         sk.constraints += new_constraints
                         sk.version += 1
@@ -255,7 +266,7 @@ class ConstraintsMixin:
                         self.view.sketch_sel.clear()
                         self._solve_sketch()
                         self.statusBar().showMessage(
-                            f"Mirrored {len(pts) + len(lines) + len(circles) + len(arcs)} item(s).", 6000
+                            f"Mirrored {len(pts) + len(lines) + len(circles) + len(arcs) + len(splines)} item(s).", 6000
                         )
                     else:
                         self.statusBar().showMessage(
