@@ -82,7 +82,7 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 - [x] Measurements of the selection (length, Ø, area, distance, gap, angle, volume, size) in the selection tag.
 - [x] Pick model corners: measure to and between them; planes through three and axes through two.
 - [x] A draggable section plane (display only; capped, hatched cuts).
-- [ ] Measuring to sketch points.
+- [x] Measuring to sketch points (measurements of the sketch selection in the tag).
 - [ ] Add display styles for smooth shading and hidden edges, and improve selection with box selection and tangent-chain/loop picking.
 - [x] Import STEP solids (units converted to mm, every body kept, stored in the project as a history step).
 - [x] Import DXF/SVG drawings into a sketch.

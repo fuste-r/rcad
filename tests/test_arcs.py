@@ -253,7 +253,7 @@ def test_double_click_selects_the_whole_outline(qapp, monkeypatch):
     sk.solve()
     w.on_double_click(*_xy(w, (15, 0)), Qt.NoModifier)
     assert w.view.sketch_sel == {("l", 0), ("l", 1), ("a", 0), ("a", 1)}
-    assert w.sel_tag.text() == "2 lines, 2 arcs"
+    assert w.sel_tag.text().split(" — ")[0] == "2 lines, 2 arcs"
 
 
 def test_box_select_and_drag_an_arc(qapp, monkeypatch):

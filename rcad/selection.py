@@ -6,7 +6,7 @@ import numpy as np
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import QMenu
 
-from . import datum, measure, refs
+from . import datum, measure, refs, sketch_measure
 from .camera import ray_plane
 
 
@@ -433,7 +433,7 @@ class SelectionMixin:
 
         if self.mode == "sketch":
             kinds = [k for k, _ in v.sketch_sel]
-            names = [("p", "point"), ("l", "line"), ("c", "circle"), ("a", "arc")]
+            names = [("p", "point"), ("l", "line"), ("c", "circle"), ("a", "arc"), ("s", "spline")]
             if len(kinds) == 1:
                 return dict(names)[kinds[0]].capitalize()
             return ", ".join(count(kinds.count(k), name) for k, name in names if kinds.count(k))
@@ -475,6 +475,8 @@ class SelectionMixin:
     def _measurements(self) -> list[str]:
         """Measurements of the model selection (lengths, Ø, areas, volume, distance, angle), or []."""
         v, mesh = self.view, self.doc.mesh
+        if self.mode == "sketch":
+            return sketch_measure.measure(self.sketch, v.sketch_sel, self.unit) if self.sketch is not None else []
         if (self.mode != "model" or mesh is None or v.sel_plane is not None
                 or not (v.sel_faces or v.sel_edges or v.sel_verts)):
             return []
