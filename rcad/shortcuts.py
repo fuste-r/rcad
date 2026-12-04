@@ -25,6 +25,8 @@ SHORTCUTS = [
     ("model", "Shift+W", "Construction axis from the selection", "construct_axis"),
     ("model", "P", "Show or hide the reference planes", None),
     ("model", "Delete", "Delete the highlighted step", "delete_feature"),
+    ("model", "O", "Orbit about the model point under the pointer (O on empty space: about the middle again)",
+     "set_orbit_centre"),
     ("sketch", "S", "Select", "tool:select"),
     ("sketch", "L", "Line", "tool:line"),
     ("sketch", "R", "Rectangle", "tool:rect"),
@@ -50,7 +52,7 @@ SHORTCUTS = [
     ("sketch", "Q", "Construction geometry on or off", None),
     ("sketch", "E", "Finish the sketch and extrude it", "extrude_from_sketch"),
     ("sketch", "Delete", "Delete the selected sketch items", None),
-    ("both", "Home", "Fit the model in view", "fit"),
+    ("both", "Home", "Fit the model in view (and orbit about its middle)", "fit"),
     ("both", "Esc", "Step back: the half-drawn item, the tool, then out of the sketch", None),
     ("both", "? or F1", "This list", None),
 ]

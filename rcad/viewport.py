@@ -9,7 +9,7 @@ from PySide6.QtGui import QColor, QFont, QImage, QPainter
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from PySide6.QtWidgets import QLabel, QRubberBand, QToolButton
 
-from . import datum, viewcube
+from . import datum, navigation, viewcube
 from .camera import Camera, FOV_TAN, point_segment_dist, ray_plane, ray_triangles
 from .kernel import MeshData
 from .sketch import Sketch
@@ -156,7 +156,10 @@ class Viewport(QOpenGLWidget):
         self.body_looks: dict[int, dict] = {}  # body -> {"color": rgb or None, "alpha"} (see Document.body_looks)
         self.hidden_bodies: set[int] = set()  # bodies not shown or picked (the others are isolated)
         self._looks = None  # (key, colours, opaque vertex ids, see-through vertex ids) for drawing
-        self.left_orbits = True
+        self.left_orbits = True  # off in a sketch, where a left drag draws and moves geometry
+        self.nav = navigation.Settings()  # which mouse buttons orbit, pan and zoom (see navigation)
+        self.pivot = None  # a world point orbits turn about instead of the target (set with O)
+        self._drag_pivot = None  # what the current orbit drag turns about
         self._box_origin = None  # screen point a selection box is drawn from, while one may start
         self._double = False  # the current press is the second press of a double-click
         self.rubber = QRubberBand(QRubberBand.Rectangle, self)
@@ -284,7 +287,25 @@ class Viewport(QOpenGLWidget):
             lo, hi = self.mesh.verts.min(0), self.mesh.verts.max(0)
             self.camera.target = (lo + hi) / 2.0
             self.camera.dist = max(float(np.linalg.norm(hi - lo)) * 1.8, 20.0)
+        self.pivot = None
         self.update()
+
+    def model_point(self, x, y):
+        """The world point of the model under (x, y), or None."""
+        if self.mesh is None or not len(self._tri):
+            return None
+        o, d = self.camera.ray(x, y, self.width(), self.height())
+        k, t = self._ray(o, d)
+        return None if k is None else np.asarray(o, float) + t * np.asarray(d, float)
+
+    def _wheel_point(self, x, y):
+        """What zooming at (x, y) closes in on: the model there, else that spot at the target's depth."""
+        hit = self.model_point(x, y)
+        if hit is not None:
+            return hit
+        o, d = self.camera.ray(x, y, self.width(), self.height())
+        on = ray_plane(o, d, self.camera.target, self.camera.back)
+        return self.camera.target if on is None else on
 
     def _edge_tangent(self, edge_idx: int):
         """World unit direction of an edge at its middle, or None."""
@@ -514,6 +535,7 @@ class Viewport(QOpenGLWidget):
         self._draw_step_uses()
         section_view.draw_plane(self)
         self._draw_origin()
+        self._draw_pivot()
         self._draw_cube()
 
     def _grid_step(self):
@@ -668,6 +690,26 @@ class Viewport(QOpenGLWidget):
             GL.glColor3f(*col)
             GL.glBegin(GL.GL_POINTS)
             GL.glVertex3f(*m.points[k])
+            GL.glEnd()
+        GL.glPointSize(1)
+        GL.glDisable(GL.GL_BLEND)
+        GL.glDisable(GL.GL_POINT_SMOOTH)
+        GL.glEnable(GL.GL_DEPTH_TEST)
+
+    def _draw_pivot(self):
+        """The set orbit centre (or the one the current drag turns about), as a ringed dot on top."""
+        p = self.pivot if self.pivot is not None else self._drag_pivot
+        if p is None:
+            return
+        GL.glDisable(GL.GL_DEPTH_TEST)
+        GL.glEnable(GL.GL_POINT_SMOOTH)
+        GL.glEnable(GL.GL_BLEND)
+        GL.glBlendFuncSeparate(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA, GL.GL_ZERO, GL.GL_ONE)
+        for size, col in ((13, (1.0, 1.0, 1.0)), (9, (0.95, 0.5, 0.1))):
+            GL.glPointSize(size)
+            GL.glColor3f(*col)
+            GL.glBegin(GL.GL_POINTS)
+            GL.glVertex3f(*map(float, p))
             GL.glEnd()
         GL.glPointSize(1)
         GL.glDisable(GL.GL_BLEND)
@@ -1303,6 +1345,8 @@ class Viewport(QOpenGLWidget):
             return
         if self._value_post is not None:
             self.dismiss_value_box()
+        if self._press is not None and e.buttons() & ~e.button():
+            return  # another button joins one already held (a chord, as FreeCAD orbits): same drag
         self._cube_press = e.button() == Qt.LeftButton and viewcube.inside(p.x(), p.y(), self._cube_rect())
         if e.button() == Qt.LeftButton and not self._cube_press and section_view.near_handle(self, p.x(), p.y()):
             self._section_drag = (p.x(), p.y())  # the section's arrow: drag the cut along it
@@ -1311,6 +1355,7 @@ class Viewport(QOpenGLWidget):
         self._last = p
         self._dragged = False
         self._box_origin = None
+        self._drag_pivot = None
         # Ctrl+left drag in the model draws a selection box (a sketch starts one on empty space: start_box)
         if (e.button() == Qt.LeftButton and not self._cube_press and self.sketch is None
                 and e.modifiers() & Qt.ControlModifier):
@@ -1368,6 +1413,12 @@ class Viewport(QOpenGLWidget):
                     "kind": "fillet",
                     "dir": None,  # world direction the value box sits along (follows the drag)
                 }
+        # Presets other than rCad's own: a plain left drag that grabs nothing draws a selection box
+        if (e.button() == Qt.LeftButton and not self._cube_press and self.sketch is None
+                and not navigation.PRESETS.get(self.nav.preset, navigation.PRESETS["rcad"]).left_orbits
+                and not e.modifiers() & (Qt.AltModifier | Qt.ShiftModifier)
+                and self._extrude_state is None and self._fillet_state is None):
+            self.start_box(p.x(), p.y())
         # Sketch drag: report a plain left press in sketch mode to the app
         if (e.button() == Qt.LeftButton and not self._cube_press
                 and self.sketch is not None
@@ -1414,6 +1465,9 @@ class Viewport(QOpenGLWidget):
         self._last = p
         if not self._dragged:
             return
+        if self._box_origin is not None and e.buttons() != Qt.LeftButton:
+            self._box_origin = None  # another button joined: a chord that navigates, not a box
+            self.rubber.hide()
         if self._box_origin is not None:
             r = self._box_rect(p)
             self.rubber.setGeometry(QRect(r.topLeft(), r.size().expandedTo(QSize(1, 1))))
@@ -1463,12 +1517,33 @@ class Viewport(QOpenGLWidget):
             st["radius"] = abs(d_world)
             st["kind"] = "chamfer" if d_world > 0 else "fillet"
             self.fillet_preview.emit(st["radius"], st["mids"], st["kind"])
-        elif btn == Qt.RightButton or (btn == Qt.LeftButton and (self.left_orbits or alt or self._cube_press)
-                                      and not mods & Qt.ShiftModifier):
-            self.camera.orbit(-d.x() * 0.4, -d.y() * 0.4)
-        elif btn == Qt.MiddleButton or (btn == Qt.LeftButton and mods & Qt.ShiftModifier):
-            self.camera.pan(d.x(), d.y(), self.height())
+        else:
+            self.navigate(e.buttons(), mods, d.x(), d.y())
         self.update()
+
+    def navigate(self, buttons, mods, dx: float, dy: float):
+        """Orbit, pan or zoom for a drag of (dx, dy) px with `buttons` held, as the preset says."""
+        what = "orbit" if self._cube_press else navigation.action(
+            self.nav.preset, buttons, mods, sketching=not self.left_orbits)
+        if what == "orbit":
+            if self._drag_pivot is None:
+                p0 = self._press[0] if self._press is not None else None
+                at = (self.model_point(p0.x(), p0.y()) if self.nav.orbit_at_pointer and p0 is not None
+                      and not self._cube_press else None)
+                self._drag_pivot = self.pivot if at is None else at
+            pivot = self._drag_pivot
+            self.camera.orbit(-dx * 0.4, -dy * 0.4, pivot=None if pivot is None else pivot)
+        elif what == "pan":
+            self.camera.pan(dx, dy, self.height())
+        elif what == "zoom":
+            p0 = self._press[0] if self._press is not None else None
+            steps = -dy / 25.0
+            if self.nav.zoom_at_pointer and p0 is not None:
+                if self._drag_pivot is None:
+                    self._drag_pivot = self._wheel_point(p0.x(), p0.y())
+                self.camera.zoom_at(steps, self._drag_pivot)
+            else:
+                self.camera.zoom(steps)
 
     def _edge_drag(self, st, dx: float, dy: float):
         """(signed world distance, box direction) for a screen drag (dx, dy; y up) on an edge.
@@ -1710,6 +1785,11 @@ class Viewport(QOpenGLWidget):
         if self._section_drag is not None:
             self._section_drag = None
             return
+        if self._press is not None and e.buttons() != Qt.NoButton and self._dragged:
+            return  # a chord: the drag goes on until the last button comes up
+        if self._drag_pivot is not None and self.pivot is None:
+            self.update()  # put away the mark of an orbit-about-the-pointer drag
+        self._drag_pivot = None
         double, self._double = self._double, False
         if self._box_origin is not None and self._press is not None and self._dragged:
             p, (x0, y0) = e.position(), self._box_origin
@@ -2008,7 +2088,11 @@ class Viewport(QOpenGLWidget):
             e.accept()
             self.update()
             return
-        self.camera.zoom(e.angleDelta().y() / 120)
+        steps = e.angleDelta().y() / 120 * (-1 if self.nav.reverse_wheel else 1)
+        if self.nav.zoom_at_pointer:
+            self.camera.zoom_at(steps, self._wheel_point(e.position().x(), e.position().y()))
+        else:
+            self.camera.zoom(steps)
         self.update()
 
 

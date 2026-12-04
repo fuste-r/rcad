@@ -44,6 +44,7 @@ from .chamfer_tool import ChamferToolMixin
 from .split_tool import SplitToolMixin
 from .saved_views import SavedViewsMixin
 from .onboarding import OnboardingMixin
+from .navigation import NavigationMixin
 from .history_panel import HistoryPanelMixin
 from .section_view import SectionMixin
 from .sketch_transform_tools import SketchTransformMixin
@@ -55,7 +56,7 @@ __all__ = ['MainWindow', 'main', 'Document', 'SweepDialog', 'LoftDialog', 'Expre
 
 
 class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin, ModelToolsMixin, SessionsMixin,
-                 ConstructionMixin, ShortcutsMixin, LooksMixin, RebuildMixin, HistoryPanelMixin, SplineToolMixin, ChamferToolMixin, SplitToolMixin, SavedViewsMixin, OnboardingMixin, QMainWindow):
+                 ConstructionMixin, ShortcutsMixin, LooksMixin, RebuildMixin, HistoryPanelMixin, SplineToolMixin, ChamferToolMixin, SplitToolMixin, SavedViewsMixin, OnboardingMixin, NavigationMixin, QMainWindow):
     def __init__(self):
         super().__init__()
         self.doc = Document()
@@ -260,6 +261,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
         self.theme_combo.addItems([n.title() for n in CHOICES])
         self.theme_combo.currentTextChanged.connect(lambda t: self.set_theme(t.lower()))
         file_tb.addWidget(self.theme_combo)
+        self._build_nav_button(file_tb)
 
     def _build_tool_line(self):
         """Every modelling tool in one grouped line along the bottom of the view."""

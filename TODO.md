@@ -39,7 +39,7 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 - [x] Right-click steps back: first a half-finished entity or pick, then the active tool, then out of the sketch. With something selected, right-click opens its tools at the pointer.
 - [x] Selection shortcuts: double-click selects the whole body, Ctrl+A selects everything, drag a box on empty space to select several, and a tag names what is picked.
 - [x] Navigation: 90° turn buttons on the view cube, double-click the cube to fit, and saved views.
-- [ ] Navigation: mouse presets matching other CAD programs (Onshape, Fusion, SolidWorks, Blender, FreeCAD, and others) and a settable orbit centre.
+- [x] Navigation: mouse presets matching other CAD programs (Onshape, Fusion 360, SolidWorks, Blender, FreeCAD, Rhino), zoom at the pointer, and a settable orbit centre.
 - [x] Smooth onboarding: a new project opens in a sketch on XY looking down with Line active, and leaving a sketch swings to a three-quarter view.
 - [x] Strict constraints: refuse a constraint or typed value that contradicts the existing ones, with a message, instead of distorting the sketch. Draw constraint marks small, faint, and colour-coded by kind, and keep them from catching clicks meant for geometry.
 - [x] Grid snapping whose step follows the zoom level (for example 1, 5, or 10 mm).

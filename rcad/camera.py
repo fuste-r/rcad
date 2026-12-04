@@ -26,12 +26,18 @@ class Camera:
     def eye(self):
         return self.target + self.back * self.dist
 
-    def orbit(self, dx_deg: float, dy_deg: float):
+    def orbit(self, dx_deg: float, dy_deg: float, pivot=None):
+        """Turn round world Z (dx) and the screen's right axis (dy), about `pivot` (default: the
+        target). About another point the target swings round with the eye, so the pivot stays put
+        on screen."""
         z = np.array([0, 0, 1.0])
         a = np.radians(dx_deg)
+        off = None if pivot is None else self.target - np.asarray(pivot, float)
         self.right, self.up, self.back = (_rot(v, z, a) for v in (self.right, self.up, self.back))
         b = np.radians(dy_deg)
         self.up, self.back = _rot(self.up, self.right, b), _rot(self.back, self.right, b)
+        if off is not None:
+            self.target = np.asarray(pivot, float) + _rot(_rot(off, z, a), self.right, b)
         self._orthonormalize()
 
     def _orthonormalize(self):
@@ -69,6 +75,14 @@ class Camera:
 
     def zoom(self, steps: float):
         self.dist = float(np.clip(self.dist * 0.9 ** steps, 1.0, 1e5))
+
+    def zoom_at(self, steps: float, point):
+        """Zoom keeping the world `point` where it is on screen: the camera closes in on it."""
+        before = self.dist
+        self.zoom(steps)
+        k = self.dist / before
+        p = np.asarray(point, float)
+        self.target = p + (self.target - p) * k
 
     def look_at_plane(self, origin, normal, xdir, dist=None):
         self.target = np.asarray(origin, float)
