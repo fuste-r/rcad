@@ -1714,6 +1714,7 @@ class Viewport(QOpenGLWidget):
         "midpoint": ("M", (0.75, 0.5, 1.0)),
         "tangent": ("T", (1.0, 0.65, 0.2)), "tangent_arcs": ("T", (1.0, 0.65, 0.2)),
         "tangent_spline": ("T", (1.0, 0.65, 0.2)),
+        "touch_circle": ("T", (1.0, 0.65, 0.2)), "touch_arc": ("T", (1.0, 0.65, 0.2)),
         "symmetry": ("⇋", (0.25, 0.85, 0.85)), "fixed": ("Fix", (0.7, 0.7, 0.7)),
         "expression": ("ƒ", (1.0, 0.24, 0.24)),
         "equal_radius": ("=R", (0.3, 0.85, 0.45)), "equal_radius_ca": ("=R", (0.3, 0.85, 0.45)),
@@ -1773,6 +1774,13 @@ class Viewport(QOpenGLWidget):
         elif k == "tangent_arcs":
             shared = set(sk.arcs[r[0]][1:]) & set(sk.arcs[r[1]][1:])
             spots = [beside_point(min(shared))] if shared else []
+        elif k in ("touch_circle", "touch_arc"):  # where the line touches
+            (au, av), (bu, bv) = (sk.points[i] for i in sk.lines[r[0]])
+            cu, cv = sk.points[sk.circles[r[1]][0] if k == "touch_circle" else sk.arcs[r[1]][0]]
+            du, dv = bu - au, bv - av
+            t = ((cu - au) * du + (cv - av) * dv) / max(du * du + dv * dv, 1e-300)
+            q = screen((au + t * du, av + t * dv))
+            spots = [None if q is None else q + np.array([9.0, -16.0])]
         elif k == "tangent_spline":
             ends = {sk.splines[r[1]][0], sk.splines[r[1]][-1]}
             spots = [beside_point(p) for p in sorted(set(sk.lines[r[0]]) & ends)]

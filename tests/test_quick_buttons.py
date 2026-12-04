@@ -121,7 +121,8 @@ def _sketch_with_rect_and_circle(monkeypatch):
     ({("p", 0), ("l", 1)}, ["Point on line", "🗑", "⋯"], ["┄ Construction", "⧉ Offset", "✥ Move", "⁂ Pattern", "◸ Chamfer"]),
     ({("c", 0)}, ["Diameter", "🗑", "⋯"], ["┄ Construction", "⧉ Offset", "✥ Move", "⁂ Pattern"]),
     ({("p", 0)}, ["Fixed", "🗑", "⋯"], ["◸ Chamfer"]),  # a corner (points alone can't be construction geometry)
-    ({("c", 0), ("l", 0)}, ["🗑", "⋯"], ["┄ Construction", "⧉ Offset", "✥ Move", "⁂ Pattern"]),  # no constraint fits: still deletable
+    ({("c", 0), ("l", 0)}, ["Tangent", "🗑", "⋯"], ["┄ Construction", "⧉ Offset", "✥ Move", "⁂ Pattern"]),  # the line can touch it
+    ({("c", 0), ("p", 0)}, ["🗑", "⋯"], ["┄ Construction", "⧉ Offset", "✥ Move", "⁂ Pattern", "◸ Chamfer"]),  # no constraint fits: still deletable
 ])
 def test_sketch_selection_offers_fitting_constraints(qapp, monkeypatch, selection, labels, more):
     w = _sketch_with_rect_and_circle(monkeypatch)

@@ -12,7 +12,7 @@ START = -1  # alignment reference: the drawing's pending start point (it may not
 @dataclass
 class Snap:
     uv: tuple[float, float]
-    kind: str = "free"  # point, midpoint, on_line, on_circle, align, grid, free
+    kind: str = "free"  # point, midpoint, on_line, on_circle, touch, tangent, align, grid, free
     point: int | None = None  # existing point the pointer is on (reused, so it is coincident)
     line: int | None = None  # line for midpoint / on_line
     circle: int | None = None  # circle for on_circle
@@ -42,6 +42,7 @@ class Snap:
     def describe(self, sk: Sketch) -> str:
         names = {"point": "point", "midpoint": "midpoint", "on_line": "on line", "on_circle": "on circle",
                  "on_arc": "on arc", "tangent": "tangent to the arc",
+                 "touch": "tangent to the circle" if self.circle is not None else "tangent to the arc",
                  "on_spline": "on spline (placed there, not held to it)"}
         parts = [names[self.kind]] if self.kind in names else []
         for axis, ref in self.align:
@@ -54,7 +55,7 @@ class Snap:
     def guides(self, sk: Sketch, start_uv=None) -> list[tuple[tuple, tuple]]:
         """Dashed alignment lines from each reference point to the snapped point (sketch coordinates)."""
         out = []
-        if self.kind == "tangent" and start_uv is not None:
+        if self.kind in ("tangent", "touch") and start_uv is not None:
             out.append((tuple(start_uv), self.uv))
         for _, ref in self.align:
             ref_uv = start_uv if ref == START else tuple(sk.points[ref])
@@ -108,6 +109,12 @@ def find_snap(sk: Sketch, uv, tol: float, grid: float = 0.0, start=None, smart: 
         if best is not None:
             return Snap(best[1], "midpoint", line=best[0])
 
+    # 2b. a line from the start that just touches a circle or arc: its end where it is tangent
+    if curves and start is not None:
+        touch = _touch(sk, start[1], uv, tol)
+        if touch is not None:
+            return touch
+
     # 3. straight on from an arc's end, along its tangent
     if tangent is not None and start is not None:
         arc_i, (tu, tv) = tangent
@@ -151,6 +158,29 @@ def find_snap(sk: Sketch, uv, tol: float, grid: float = 0.0, start=None, smart: 
         return Snap((u, v), "align", align=[(a, r) for a, (r, _) in sorted(align.items())])
 
     return Snap(_round(uv, grid), "grid" if grid > 0 else "free")
+
+
+def _touch(sk: Sketch, s_uv, uv, tol) -> Snap | None:
+    """The point near uv on a circle or arc where a line from s_uv would touch it (be tangent)."""
+    best, best_d = None, tol
+    curves = [("circle", i, tuple(sk.points[c]), r, None) for i, (c, r) in enumerate(sk.circles)]
+    for i in range(len(sk.arcs)):
+        centre, r, a0, sweep = sk.arc_geometry(i)
+        curves.append(("arc", i, tuple(centre), r, (a0, sweep)))
+    for kind, i, (cu, cv), r, span in curves:
+        d = math.dist((cu, cv), s_uv)
+        if r < 1e-9 or d <= r * (1 + 1e-9):
+            continue  # the start is inside (or on) it: no line from there touches it
+        toward = math.atan2(s_uv[1] - cv, s_uv[0] - cu)
+        half = math.acos(r / d)
+        for a in (toward + half, toward - half):
+            if span is not None and (a - span[0]) % (2 * math.pi) > span[1]:
+                continue  # beside the arc's gap
+            q = (cu + r * math.cos(a), cv + r * math.sin(a))
+            dq = math.dist(q, uv)
+            if dq <= best_d:
+                best, best_d = Snap(q, "touch", **{kind: i}), dq
+    return best
 
 
 def _nearest_curve(sk: Sketch, uv, tol):

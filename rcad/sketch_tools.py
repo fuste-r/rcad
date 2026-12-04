@@ -657,6 +657,9 @@ class SketchToolsMixin:
                 cons = start_snap.constraints(a) if start_snap is not None and a_idx is None else []
                 if snap is not None and snap.kind == "tangent":
                     cons.append(Constraint("tangent", [li, snap.tangent]))
+                if snap is not None and snap.kind == "touch" and pi is None:
+                    cons.append(Constraint("touch_circle", [li, snap.circle]) if snap.circle is not None
+                                else Constraint("touch_arc", [li, snap.arc]))
                 if snap is not None and pi is None:
                     level = [ax for ax, ref in snap.align if ref == START]
                     cons += [Constraint("horizontal" if ax == "h" else "vertical", [li]) for ax in level]

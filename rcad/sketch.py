@@ -41,7 +41,9 @@ CONSTRAINT_KINDS = {
     "radius": ("a", True),
     "tangent": ("la", False),  # a line and an arc that share an end point
     "tangent_arcs": ("aa", False),  # two arcs that share an end point
-    "tangent_spline": ("ls", False),  # a spline leaves (or meets) a line at their shared end along it
+    "tangent_spline": ("ls", False),
+    "touch_circle": ("lc", False),  # a line tangent to a circle anywhere (they needn't share a point)
+    "touch_arc": ("la", False),  # the same with an arc's circle  # a spline leaves (or meets) a line at their shared end along it
     "expression": ("pp", True),
     "symmetry": ("ppl", False),
     "angle": ("ll", True),  # degrees between the lines' directions (start to end), 0 < angle < 180
@@ -510,6 +512,18 @@ class Sketch:
                 if not set(self.lines[r[0]]) & {self.splines[r[1]][0], self.splines[r[1]][-1]}:
                     raise ValueError("a spline must end on the line it is tangent to")
                 continue  # the spline's end direction follows the line: nothing for the solver
+            elif k in ("touch_circle", "touch_arc"):
+                a, b = self.lines[r[0]]
+                centre = self.circles[r[1]][0] if k == "touch_circle" else self.arcs[r[1]][0]
+                curve = circles[r[1]] if k == "touch_circle" else arcs[r[1]]
+                # q, the foot of the square from the centre to the line, lies on the curve
+                (au, av), (bu, bv), (cu, cv) = self.points[a], self.points[b], self.points[centre]
+                du, dv = bu - au, bv - av
+                t = ((cu - au) * du + (cv - av) * dv) / max(du * du + dv * dv, 1e-300)
+                q = s.addPoint2dV(wp, au + t * du, av + t * dv, g)
+                h = (s.addPointOnLine(q, lines[r[0]], wp, g),
+                     s.addPerpendicular(lines[r[0]], s.addLineSegment(pts[centre], q, g), wp, g),
+                     s.addPointOnCircle(q, curve, g))
             elif k == "radius_gap":
                 (c0, r0), (c1, r1) = self.circles[r[0]], self.circles[r[1]]
                 if c0 != c1:

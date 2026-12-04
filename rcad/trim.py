@@ -373,6 +373,9 @@ def trim(sk: Sketch, piece: Piece) -> TrimResult:
                 elif con.kind == "point_on_circle" and con.refs[1] == i:
                     sk.constraints.append(Constraint("point_on_arc", [con.refs[0], j]))
                     converted.add(id(con))
+                elif con.kind == "touch_circle" and con.refs[1] == i:
+                    sk.constraints.append(Constraint("touch_arc", [con.refs[0], j]))
+                    converted.add(id(con))
             sk.delete("c", i)
     elif kind == "s":
         orphans |= _trim_spline(sk, i, lo, hi, keep, construction)
@@ -587,6 +590,7 @@ def split(sk: Sketch, kind: str, i: int, at: list[Cut]) -> TrimResult:
         first = arcs[0]
         swaps = {"diameter": lambda con: Constraint("radius", [first], con.value / 2),
                  "point_on_circle": lambda con: Constraint("point_on_arc", [con.refs[0], first]),
+                 "touch_circle": lambda con: Constraint("touch_arc", [con.refs[0], first]),
                  "equal_radius": lambda con: Constraint("equal_radius_ca", [con.refs[1 - con.refs.index(i)], first]),
                  "equal_radius_ca": lambda con: Constraint("equal_radius_aa", [first, con.refs[1]])}
         converted |= _absorb(sk, "point_on_circle", i, ring)

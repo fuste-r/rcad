@@ -24,7 +24,7 @@ class ConstraintsMixin:
         "midpoint": "Midpoint", "point_on_circle": "Point on circle", "point_on_arc": "Point on arc",
         "radius": "Radius", "tangent": "Tangent", "concentric": "Concentric", "angle": "Angle",
         "equal_radius": "Equal radius", "equal_radius_ca": "Equal radius", "equal_radius_aa": "Equal radius",
-        "radius_gap": "Offset",
+        "radius_gap": "Offset", "touch_circle": "Tangent", "touch_arc": "Tangent",
     }
 
     def _sketch_quick_kinds(self, pts, lines, circles, arcs=(), splines=()) -> list[str]:
@@ -60,6 +60,8 @@ class ConstraintsMixin:
             return ["fixed"]
         if len(pts) == 1 and len(lines) == 1 and not circles:
             return ["point_on_line"]
+        if len(lines) == 1 and len(circles) == 1 and not pts:
+            return ["tangent"]
         if len(circles) == 1 and not pts and not lines:
             return ["diameter"]
         return []
@@ -103,10 +105,11 @@ class ConstraintsMixin:
                     return self._constraint_session("Radius", Constraint("radius", arcs, cur), new=True)
             elif kind == "tangent":
                 if len(lines) == 1 and len(arcs) == 1 and not pts and not circles:
-                    if not set(sk.lines[lines[0]]) & set(sk.arcs[arcs[0]][1:]):
-                        self.statusBar().showMessage("The line must end where the arc ends.", 6000)
-                        return
-                    new = [Constraint("tangent", [lines[0], arcs[0]])]
+                    shared = set(sk.lines[lines[0]]) & set(sk.arcs[arcs[0]][1:])
+                    # (sharing an end: smooth there; otherwise the line touches the arc's circle)
+                    new = [Constraint("tangent" if shared else "touch_arc", [lines[0], arcs[0]])]
+                elif len(lines) == 1 and len(circles) == 1 and not pts and not arcs:
+                    new = [Constraint("touch_circle", [lines[0], circles[0]])]
                 elif len(arcs) == 2 and not pts and not lines and not circles:
                     if not set(sk.arcs[arcs[0]][1:]) & set(sk.arcs[arcs[1]][1:]):
                         self.statusBar().showMessage("The arcs must share an end.", 6000)
