@@ -994,7 +994,7 @@ class SketchToolsMixin:
         self._show_trim([])
         if not done:
             if len(uvs) == 1:
-                self.statusBar().showMessage("Nothing to trim here: point at a line, circle or arc.", 4000)
+                self.statusBar().showMessage("Nothing to trim here: point at a curve.", 4000)
             return False
         if not sk.solve():
             self._restore_sketch(snapshot, self.sketch_index)
@@ -1089,15 +1089,15 @@ class SketchToolsMixin:
             return
         self._settle_session()
         sk, index = self.sketch, self.sketch_index
-        picked = [(k, i) for k, i in self.view.sketch_sel if k in ("l", "c", "a", "s")]
+        picked = [(k, i) for k, i in self.view.sketch_sel if k in ("l", "c", "a", "s", "e")]
         if not picked:
-            self.statusBar().showMessage("Select lines, arcs, circles or splines to offset (double-click picks a "
+            self.statusBar().showMessage("Select lines, arcs, circles, splines or ellipses to offset (double-click picks a "
                                          "whole outline).", 6000)
             return
         found, circles = chains(sk, picked)
-        loops = [i for k, i in picked if k == "s" and sk.spline_closed(i)]
+        loops = [i for k, i in picked if (k == "s" and sk.spline_closed(i)) or k == "e"]
         closed = any(ch.closed for ch in found) or ((circles or loops) and not found
-                                                    and len(loops) == sum(k == "s" for k, _ in picked))
+                                                    and len(loops) == sum(k in ("s", "e") for k, _ in picked))
         sides = [("out", "Outside"), ("in", "Inside")] if closed else [("left", "Left"), ("right", "Right")]
         self._push_sketch_undo()
         snapshot = sk.to_dict()

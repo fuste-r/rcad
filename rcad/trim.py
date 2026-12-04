@@ -2,6 +2,9 @@
 curves cross it (or out to its free end). What is left of a spline is a spline again, through a few
 new points that follow the old curve closely.
 
+An ellipse is cut like a closed spline, and what is left of it (or each piece of a split one) is a
+spline that follows it.
+
 Split: break a curve into pieces at chosen places (where others cross it, or anywhere along it),
 keeping all of it; the pieces stay in line (on the same circle, along the old spline)."""
 from __future__ import annotations
@@ -41,6 +44,8 @@ class Piece:
 def _shape(sk: Sketch, kind: str, i: int):
     if kind == "s":
         return ("spl", sk.spline_edge(i), sk.spline_closed(i))
+    if kind == "e":  # (an ellipse's edge runs round it like a closed spline's)
+        return ("spl", sk.ellipse_edge(i), True)
     if kind == "l":
         a, b = sk.lines[i]
         return ("seg", tuple(sk.points[a]), tuple(sk.points[b]))
@@ -56,6 +61,7 @@ def _curves(sk: Sketch):
     yield from (("c", i) for i in range(len(sk.circles)))
     yield from (("a", i) for i in range(len(sk.arcs)))
     yield from (("s", i) for i in range(len(sk.splines)) if sk.spline_edge(i) is not None)
+    yield from (("e", i) for i in range(len(sk.ellipses)) if sk.ellipse_edge(i) is not None)
 
 
 def _edge(shape) -> Edge:
@@ -181,7 +187,7 @@ def cuts(sk: Sketch, kind: str, i: int) -> list[Cut]:
                 continue
             found.append(Cut(t, p, other))
     span = 1.0 if target[0] in ("seg", "spl") else target[4]
-    full = kind == "c" or (kind == "s" and target[2])
+    full = _closed(sk, kind, i)
     tiny = 1e-9 if target[0] in ("seg", "spl") else 1e-9 / max(target[2], 1e-12)
     keep = [f for f in found if full or tiny < f.param < span - tiny]
     return sorted(keep, key=lambda f: f.param)
@@ -216,7 +222,7 @@ def piece_at(sk: Sketch, uv, tol: float) -> Piece | None:
     kind, i, shape = found
     t = _param(shape, uv)
     cs = cuts(sk, kind, i)
-    if kind == "c" or (kind == "s" and shape[2]):
+    if _closed(sk, kind, i):
         if len(cs) < 2:
             lo = hi = None  # nothing (or one point) cuts it: the whole circle
         else:
@@ -275,14 +281,15 @@ def _cut_point(sk: Sketch, cut: Cut, keep: list) -> int:
     if cut.cutter is None:
         return p
     kind, j = cut.cutter
-    if kind != "s":  # (nothing holds a point on a spline: it stays where it was cut)
+    if kind not in ("s", "e"):  # (nothing holds a point on a spline or ellipse: it stays where it was cut)
         keep.append(Constraint({"l": "point_on_line", "c": "point_on_circle", "a": "point_on_arc"}[kind], [p, j]))
     return p
 
 
 def _uses(sk: Sketch, p: int) -> bool:
     return (any(p in ab for ab in sk.lines) or any(p == c for c, _ in sk.circles)
-            or any(p in arc for arc in sk.arcs) or any(p in sp for sp in sk.splines))
+            or any(p in arc for arc in sk.arcs) or any(p in sp for sp in sk.splines)
+            or any(p in e for e in sk.ellipses))
 
 
 def _retarget_tangents(sk: Sketch, kind: str, old: int, new: int, joint: int):
@@ -379,6 +386,8 @@ def trim(sk: Sketch, piece: Piece) -> TrimResult:
             sk.delete("c", i)
     elif kind == "s":
         orphans |= _trim_spline(sk, i, lo, hi, keep, construction, converted)
+    elif kind == "e":
+        orphans |= _reshape_ellipse(sk, i, [] if lo is None or hi is None else [(hi, lo)], keep, construction)
     else:
         c, s, e = sk.arcs[i]
         if lo is None and hi is None:
@@ -435,22 +444,43 @@ def _trim_spline(sk: Sketch, i: int, lo, hi, keep: list, construction: bool, con
     return set(pts)
 
 
-def _respline(sk: Sketch, i: int, spans: list, keep: list, construction: bool, converted: set | None = None):
-    """Replace spline i by new ones along its spans (pairs of cuts, None for its own ends)."""
+def _fit_spans(sk: Sketch, edge, closed: bool, spans: list, keep: list, ends=(None, None)) -> list[list[int]]:
+    """Point lists for splines that follow `edge` along each span (pairs of cuts; None for the
+    edge's own ends, which are the points `ends`)."""
     from .drawing_import import fit_spline
-    pts, closed, edge = sk.splines[i], sk.spline_closed(i), sk.spline_edge(i)
-    tangents = [(c.refs[0], p) for c in sk.constraints if c.kind == "tangent_spline" and c.refs[1] == i
-                for p in (pts[0], pts[-1]) if p in sk.lines[c.refs[0]]]
-    held = [c for c in sk.constraints if c.kind == "point_on_spline" and c.refs[1] == i]
     new = []
     for a, b in spans:
         t0, t1 = _span(a, b, closed)
         samples = _along(edge, t0, t1, 400)
         fit = fit_spline(samples, SPLINE_TOL, most=96) or samples[:: max(1, len(samples) // 64)] + [samples[-1]]
-        first = _cut_point(sk, a, keep) if a is not None else pts[0]
-        last = _cut_point(sk, b, keep) if b is not None else pts[-1]
+        first = _cut_point(sk, a, keep) if a is not None else ends[0]
+        last = _cut_point(sk, b, keep) if b is not None else ends[1]
         idx = [first] + [sk.add_point(*q) for q in fit[1:-1]] + [last]
         new.append(idx)
+    return new
+
+
+def _reshape_ellipse(sk: Sketch, i: int, spans: list, keep: list, construction: bool) -> set:
+    """Replace ellipse i by splines that follow it along its spans (none: it just goes); returns its
+    points, which may now be unused. (There are no elliptical arcs: what is left of an ellipse is a
+    spline within SPLINE_TOL of it.)"""
+    pts = set(sk.ellipses[i])
+    new = _fit_spans(sk, sk.ellipse_edge(i), True, spans, keep)
+    sk.delete("e", i)
+    for idx in new:
+        j = sk.add_spline(idx)
+        if construction:
+            sk.construction.add(("s", j))
+    return pts
+
+
+def _respline(sk: Sketch, i: int, spans: list, keep: list, construction: bool, converted: set | None = None):
+    """Replace spline i by new ones along its spans (pairs of cuts, None for its own ends)."""
+    pts, closed, edge = sk.splines[i], sk.spline_closed(i), sk.spline_edge(i)
+    tangents = [(c.refs[0], p) for c in sk.constraints if c.kind == "tangent_spline" and c.refs[1] == i
+                for p in (pts[0], pts[-1]) if p in sk.lines[c.refs[0]]]
+    held = [c for c in sk.constraints if c.kind == "point_on_spline" and c.refs[1] == i]
+    new = _fit_spans(sk, edge, closed, spans, keep, (pts[0], pts[-1]))
     sk.delete("s", i)  # (its tangent marks go with it: put back below where an end is kept)
     for idx in new:
         j = sk.add_spline(idx)
@@ -474,7 +504,7 @@ def _respline(sk: Sketch, i: int, spans: list, keep: list, construction: bool, c
 # -- splitting
 
 def _closed(sk: Sketch, kind: str, i: int) -> bool:
-    return kind == "c" or (kind == "s" and sk.spline_closed(i))
+    return kind in ("c", "e") or (kind == "s" and sk.spline_closed(i))
 
 
 def _at(shape, uv, tol) -> Cut | None:
@@ -611,6 +641,8 @@ def split(sk: Sketch, kind: str, i: int, at: list[Cut]) -> TrimResult:
                 sk.constraints.append(swaps[con.kind](con))
                 converted.add(id(con))
         sk.delete("c", i)
+    elif kind == "e":
+        orphans |= _reshape_ellipse(sk, i, list(zip(at, at[1:] + at[:1])), keep, construction)
     else:
         closed = sk.spline_closed(i)
         orphans |= set(sk.splines[i])

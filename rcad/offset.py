@@ -1,5 +1,6 @@
 """Offset: a parallel copy of sketch lines, arcs and circles at a distance, held there by constraints.
-A spline's offset is a new spline that follows the original at that distance (placed there, not held)."""
+A spline's or ellipse's offset is a new spline that follows the original at that distance (placed there,
+not held: the offset of an ellipse is not an ellipse)."""
 from __future__ import annotations
 
 import math
@@ -141,9 +142,11 @@ def offset(sk: Sketch, items, distance: float, flip: bool = False) -> OffsetResu
         raise OffsetError("the distance must be more than zero")
     found, circles = chains(sk, items)
     splines = sorted(i for k, i in items if k == "s")
-    if not found and not circles and not splines:
-        raise OffsetError("select lines, arcs, circles or splines to offset")
+    ellipses = sorted(i for k, i in items if k == "e")
+    if not found and not circles and not splines and not ellipses:
+        raise OffsetError("select lines, arcs, circles, splines or ellipses to offset")
     spline_pts = [_spline_offset(sk, i, distance, flip) for i in splines]  # (worked out before adding any)
+    ellipse_pts = [_ellipse_offset(sk, i, distance, flip) for i in ellipses]
     group = "offset-" + uuid.uuid4().hex[:8]
     res = OffsetResult()
     plans = []
@@ -173,6 +176,12 @@ def offset(sk: Sketch, items, distance: float, flip: bool = False) -> OffsetResu
         if ("s", i) in sk.construction:
             sk.construction.add(("s", j))
         res.items.append(("s", j))
+    for i, pts in zip(ellipses, ellipse_pts):
+        idx = [sk.add_point(*q) for q in pts[:-1]]
+        j = sk.add_spline(idx + [idx[0]])
+        if ("e", i) in sk.construction:
+            sk.construction.add(("s", j))
+        res.items.append(("s", j))
     return res
 
 
@@ -186,6 +195,22 @@ def _spline_offset(sk: Sketch, i: int, distance: float, flip: bool) -> list:
     if e is None:
         raise OffsetError("the spline has no length")
     closed = sk.spline_closed(i)
+    through = sk.splines[i][:-1] if closed else sk.splines[i]
+    return _curve_offset(e, closed, [sk.points[p] for p in through], distance, flip, "spline")
+
+
+def _ellipse_offset(sk: Sketch, i: int, distance: float, flip: bool) -> list:
+    """Points for a closed spline through the offset of ellipse i, outward (inward when flip)."""
+    e = sk.ellipse_edge(i)
+    if e is None:
+        raise OffsetError("the ellipse has no size")
+    quarters = sk.ellipse_polyline(i, 9)[:-1]  # its axis ends and the places between
+    return _curve_offset(e, True, quarters, distance, flip, "ellipse")
+
+
+def _curve_offset(e, closed: bool, through, distance: float, flip: bool, what: str) -> list:
+    """Points for a spline through the offset of edge e (closed: the first point again at the end),
+    starting from the places nearest `through` and adding the place where the fit strays most."""
     n = 400
     from OCP.BRepAdaptor import BRepAdaptor_Curve
     from OCP.gp import gp_Pnt, gp_Vec
@@ -210,13 +235,12 @@ def _spline_offset(sk: Sketch, i: int, distance: float, flip: bool) -> list:
     for k in range(n):  # past the tightest bend on that side the offset folds back on itself
         du, dv = out[k + 1][0] - out[k][0], out[k + 1][1] - out[k][1]
         if du * tans[k][0] + dv * tans[k][1] < 0:
-            raise OffsetError("the distance is too large: the spline bends too tightly on that side")
+            raise OffsetError(f"the distance is too large: the {what} bends too tightly on that side")
     if closed:
         out[-1] = out[0]
     # start from where the original's own points are and add a point where the fit strays most
-    through = sk.splines[i][:-1] if closed else sk.splines[i]
     at_pts = np.asarray(pts, float)
-    chosen = {0, n} | {int(np.argmin(np.linalg.norm(at_pts - sk.points[p], axis=1))) for p in through}
+    chosen = {0, n} | {int(np.argmin(np.linalg.norm(at_pts - np.asarray(q, float), axis=1))) for q in through}
     if closed:
         chosen.discard(n)
     samples = np.asarray(out, float)
