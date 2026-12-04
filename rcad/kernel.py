@@ -768,6 +768,38 @@ class Document:
             v = f.sketch.version
         return v
 
+    def drag_operation(self, sketch_ref: int, dist: float, profiles) -> str:
+        """What dragging sketch regions `dist` along the sketch's normal should do to the model as it
+        is: "add", "cut" or "new" (a body of its own). Regions on a flat face of the model add when
+        dragged out of it and cut when dragged into it; on a plane of their own, dragging up (along
+        the normal) makes a new body and dragging down cuts what it goes into (else a new body too).
+        With no model yet it simply adds."""
+        part = self.part
+        if part is None or not part.solids():
+            return "add"
+        sk = self.features[sketch_ref].sketch
+        n = np.asarray(sk.plane.normal, float)
+        spots = [Vector(*sk.plane.to3d(*p)) for p in (profiles or sk.selection or [])]
+        if not spots:
+            spots = [Vector(*sk.plane.to3d(*r.sample)) for r in sk.regions()[:1]]
+        for face in part.faces():
+            if face.geom_type != GeomType.PLANE:
+                continue
+            out = _vec(face.normal_at())
+            if abs(float(out @ n)) < 1 - 1e-6:
+                continue
+            if any(face.distance_to(q) < 1e-5 for q in spots):
+                return "add" if dist * float(out @ n) > 0 else "cut"
+        if dist > 0:
+            return "new"
+        solid = sk.solid(dist, profiles)
+        try:
+            res = part.intersect(solid) if solid is not None else None
+            shapes = res if isinstance(res, list) else [res] if res else []
+            return "cut" if sum(x.volume for x in shapes) > 1e-6 else "new"
+        except Exception:
+            return "new"
+
     def rebuild(self, dirty_from: int | None = None) -> None:
         """Replay the history. A feature that fails is reported in `errors` and skipped: the model
         carries on from the last good shape, so later features that don't need it still apply.

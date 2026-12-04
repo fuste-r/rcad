@@ -7,7 +7,7 @@ from OpenGL import GL
 from PySide6.QtCore import QElapsedTimer, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QPainter
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
-from PySide6.QtWidgets import QLabel, QRubberBand, QToolButton
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QRubberBand, QToolButton, QWidget
 
 from . import datum, display, navigation, viewcube
 from .camera import Camera, FOV_TAN, point_segment_dist, ray_plane, ray_triangles
@@ -19,6 +19,37 @@ from . import section_view
 from .value_box import ValueBox, format_angle
 
 DRAG_PX = 4
+
+
+class OperationButtons(QWidget):
+    """Add · Cut · New body, beside the size of an extrude just dragged: shows which one the drag
+    picked and changes it with a click."""
+    chosen = Signal(str)
+    CHOICES = [("add", "Add"), ("cut", "Cut"), ("new", "New body")]
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(2)
+        self.buttons = {}
+        for key, text in self.CHOICES:
+            b = QToolButton(self)
+            b.setText(text)
+            b.setCheckable(True)
+            b.setFocusPolicy(Qt.NoFocus)
+            b.setToolTip({"add": "Join it to the bodies it touches", "cut": "Take it away from the bodies",
+                          "new": "Keep it a body of its own"}[key])
+            b.clicked.connect(lambda _=False, k=key: (self.set_current(k), self.chosen.emit(k)))
+            lay.addWidget(b)
+            self.buttons[key] = b
+        self.setStyleSheet("QToolButton { padding: 2px 6px; border-radius: 3px; background: palette(button); }"
+                           "QToolButton:checked { background: palette(highlight); color: palette(highlighted-text); }")
+        self.hide()
+
+    def set_current(self, key: str):
+        for k, b in self.buttons.items():
+            b.setChecked(k == key)
 
 
 class DimLabel(QLabel):
@@ -90,6 +121,8 @@ class Viewport(QOpenGLWidget):
     scrolled = Signal(float, float, int, object)  # x, y, angle delta, Qt.KeyboardModifier
     extrude_commit = Signal(float, tuple, tuple)  # distance_mm, center, normal
     region_extrude = Signal(float, object)  # distance_mm, the target region_drag returned
+    region_arrow_clicked = Signal(object)  # a click (no drag) on the regions' arrow: the target region_drag returned
+    operation_chosen = Signal(str)  # "add" | "cut" | "new": the operation picked beside a dragged extrude's size
     planes_toggled = Signal(bool)  # P: the reference planes were shown (True) or hidden
     construction_key = Signal()  # Q in a sketch: toggle construction geometry
     dim_clicked = Signal(int)  # a dimension on the sketch was clicked: its constraint index
@@ -191,6 +224,10 @@ class Viewport(QOpenGLWidget):
         self.value_box.cancelled.connect(self._on_box_cancelled)
         self.value_box.scrubbed.connect(self._on_box_scrubbed)
         self.value_box.scrub_finished.connect(self._on_box_scrub_finished)
+        # beside a dragged extrude's size: what it does to the model (picked from the drag; click to change)
+        self.op_buttons = OperationButtons(self)
+        self.op_buttons.chosen.connect(self.operation_chosen.emit)
+        self.extrude_op = None  # the operation of the extrude whose size is in the box, or None
         self.fields = None  # FieldSet for sketch drawing tools, set by the app
         self.paint_hooks = []  # callables run after each paint to keep overlays beside the model
         self.section = None  # the section view's cut: {"origin", "normal" (toward what is cut away)} or None
@@ -1471,7 +1508,8 @@ class Viewport(QOpenGLWidget):
                         axis = np.asarray(hit, float)
                 self._extrude_state = {"face": None, "center": c, "normal": n, "axis": axis,
                                        "start_screen": (p.x(), p.y()), "segments": target["segments"],
-                                       "corners": target.get("corners", []), "region": target}
+                                       "corners": target.get("corners", []), "region": target,
+                                       "on_arrow": on_arrow}
                 self._extrude_dist = 0.0
                 return
         # Drag-to-fillet: left drag (no modifier keys) on a picked/selected edge.
@@ -1694,6 +1732,7 @@ class Viewport(QOpenGLWidget):
         box = self.value_box
         if info is None:
             box.hide()
+            self.op_buttons.hide()
             return
         kind, base, direction, value, live = info
         if live and abs(value) < 1e-4 and not box.typing:
@@ -1713,6 +1752,16 @@ class Viewport(QOpenGLWidget):
         box.move(x, y)
         box.show()
         box.raise_()
+        ops = self.op_buttons
+        if kind == "extrude" and self.extrude_op is not None and self._value_post is not None:
+            ops.set_current(self.extrude_op)
+            ops.adjustSize()
+            ops.move(min(x, max(self.width() - ops.width() - 2, 0)), min(y + box.height() + 3,
+                                                                         max(self.height() - ops.height() - 2, 0)))
+            ops.show()
+            ops.raise_()
+        else:
+            ops.hide()
 
     def focusNextPrevChild(self, forward):
         # Tab moves between value boxes, never out of the view while one is up.
@@ -1827,8 +1876,10 @@ class Viewport(QOpenGLWidget):
     def dismiss_value_box(self):
         """Hide the value box left on the model after a drag."""
         self._value_post = None
+        self.extrude_op = None
         self.value_box.end_typing()
         self.value_box.hide()
+        self.op_buttons.hide()
         self.update()
 
     def set_post_value(self, mm: float):
@@ -1891,6 +1942,10 @@ class Viewport(QOpenGLWidget):
                     self._snap_view(face)
             elif double:
                 self.double_clicked.emit(p.x(), p.y(), self._press[2])
+            elif (self._extrude_state is not None and self._extrude_state.get("on_arrow")
+                  and self._extrude_state.get("region") is not None):
+                st, self._extrude_state = self._extrude_state, None
+                self.region_arrow_clicked.emit(st["region"])  # a click on the arrow: the last distance again
             else:
                 self.clicked.emit(p.x(), p.y(), self._press[1], self._press[2])
         # Commit drag-to-extrude / drag-to-fillet, unless a typed value awaits Enter

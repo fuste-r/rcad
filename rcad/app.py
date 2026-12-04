@@ -93,6 +93,8 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
         self.view.scrolled.connect(self.on_wheel_adjust)
         self.view.extrude_commit.connect(self.on_extrude_commit)
         self.view.region_extrude.connect(self.on_region_extrude)
+        self.view.region_arrow_clicked.connect(self.on_region_arrow_click)
+        self.view.operation_chosen.connect(self.set_extrude_operation)
         self.view.region_drag = self._region_drag_target
         self.view.planes_toggled.connect(self._on_planes_toggled)
         self.view.construction_key.connect(self.toggle_construction)

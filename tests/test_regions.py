@@ -306,7 +306,7 @@ def test_drag_a_region_extrudes_it(qapp, monkeypatch):
     w, sk = _cross_window(monkeypatch)
     _drag_up(w, (10, 10, 0), 8)  # nothing picked beforehand: just this half
     f = w.doc.features[-1]
-    assert f.kind == "extrude" and f.auto and len(f.profiles) == 1 and not w.doc.errors
+    assert f.kind == "extrude" and not (f.auto or f.cut or f.new_body) and len(f.profiles) == 1 and not w.doc.errors
     assert f.value == pytest.approx(8, rel=0.05)
     assert w.doc.part.volume == pytest.approx(20 * 20 * f.value)
     assert sk.selection == [] and w.view.region_arrow is None

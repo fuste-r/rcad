@@ -88,15 +88,58 @@ class ModelToolsMixin:
         if not (0 <= i < len(feats) and feats[i].kind == "sketch"):
             self.view.dismiss_value_box()
             return
-        feature = Feature("extrude", sketch_ref=i, value=float(dist), auto=True,
-                          profiles=[list(p) for p in target["profiles"]])
+        profiles = [list(p) for p in target["profiles"]]
+        op = self.doc.drag_operation(i, float(dist), profiles)
+        had_model = self.doc.part is not None and bool(self.doc.part.solids())
+        feature = Feature("extrude", sketch_ref=i, value=float(dist), cut=op == "cut", new_body=op == "new",
+                          profiles=profiles)
         if self.commit(feature):
             self._value_feature = feature
             self._last_extrude = float(dist)
             feats[i].sketch.selection = []  # the regions are inside the new body now
             self._update_regions()
+            if had_model:  # (the first body has nothing to add to or cut)
+                self.view.extrude_op = op  # Add · Cut · New body beside the size, to change it
+                self.view.update()
+            what = {"add": "added to the model", "cut": "cut from the model", "new": "a new body"}[op]
+            self.statusBar().showMessage(f"Extruded {self.unit.fmt(abs(dist))}: {what}. Type a size, or pick "
+                                         "Add, Cut or New body beside it.", 8000)
         else:
             self.view.dismiss_value_box()
+
+    def on_region_arrow_click(self, target: dict):
+        """A click on the regions' extrude arrow: extrude them by the last distance used."""
+        dist = self._last_extrude
+        c, n = np.asarray(target["center"], float), np.asarray(target["normal"], float)
+        self.view._value_post = {"kind": "extrude", "base": c, "dir": n, "value": dist}
+        self.on_region_extrude(dist, target)
+
+    def set_extrude_operation(self, op: str):
+        """Add, Cut or New body picked beside a dragged extrude's size."""
+        f = self._value_feature
+        if f is None or f.kind != "extrude" or not any(x is f for x in self.doc.features):
+            self.view.dismiss_value_box()
+            return
+        before = (f.cut, f.new_body, f.auto)
+        if before == (op == "cut", op == "new", False):
+            return
+        self._push_undo()
+        f.cut, f.new_body, f.auto = op == "cut", op == "new", False
+        f.version += 1
+        self.rebuild()
+        idx = next(k for k, x in enumerate(self.doc.features) if x is f)
+        if idx in self.doc.errors:
+            msg = self.doc.errors[idx]
+            f.cut, f.new_body, f.auto = before
+            f.version += 1
+            self._undo.pop()
+            self.rebuild()
+            self.view.extrude_op = "cut" if f.cut else "new" if f.new_body else "add"
+            self.view.update()
+            QMessageBox.warning(self, "Operation failed", msg)
+            return
+        self.view.extrude_op = op
+        self.view.update()
 
     def on_wheel_adjust(self, x, y, delta, mods):
         edge = self.view.hover_edge
