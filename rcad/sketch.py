@@ -42,6 +42,7 @@ CONSTRAINT_KINDS = {
     "tangent": ("la", False),  # a line and an arc that share an end point
     "tangent_arcs": ("aa", False),  # two arcs that share an end point
     "tangent_spline": ("ls", False),
+    "point_on_spline": ("ps", False),  # a point held on a spline (one it doesn't run through)
     "touch_circle": ("lc", False),  # a line tangent to a circle anywhere (they needn't share a point)
     "touch_arc": ("la", False),  # the same with an arc's circle  # a spline leaves (or meets) a line at their shared end along it
     "expression": ("pp", True),
@@ -399,10 +400,55 @@ class Sketch:
                 parent[ra] = rb
         return closing
 
+    def _spline_holds(self) -> dict:
+        """For each point held on a spline: (its constraint index ->) the spot of the spline nearest
+        the point and the spline's direction there, or None for direction where the nearest spot is an
+        open spline's end and the point lies beyond it (then it is held at that end)."""
+        out = {}
+        for ci, c in enumerate(self.constraints):
+            if c.kind != "point_on_spline":
+                continue
+            p, i = c.refs
+            if p in self.splines[i]:
+                raise ValueError("a point a spline runs through is on it already")
+            edge = self.spline_edge(i)
+            if edge is None:
+                raise ValueError("the spline has no shape")
+            t, q, _ = nearest_on_edge(edge, self.points[p])
+            d = edge.tangent_at(t)
+            off_end = not self.spline_closed(i) and (t < 1e-9 or t > 1 - 1e-9)
+            out[ci] = (q, None if off_end else (d.X, d.Y))
+        return out
+
     def solve(self, _open: set | None = None) -> bool:
         """Solve in place; on failure positions are left untouched and status explains why.
         (_open: arcs to give an end point of their own, to count the free movements of a sketch
-        with rings of arcs; then nothing is changed but dof.)"""
+        with rings of arcs; then nothing is changed but dof.)
+
+        A point held on a spline is held on the spline's tangent at the spot nearest it, and that is
+        solved again from where things moved to until the point is on the spline itself (the
+        solver knows lines and circles, not splines)."""
+        if _open is not None or not any(c.kind == "point_on_spline" for c in self.constraints):
+            return self._solve(_open)
+        before = [list(q) for q in self.points], list(self.circles)
+        for _ in range(30):
+            holds = self._spline_holds()
+            if not self._solve(None, holds):
+                self.points, self.circles = before
+                return False
+            far = 0.0
+            for ci, (q0, _) in holds.items():
+                c = self.constraints[ci]
+                t, q, dist = nearest_on_edge(self.spline_edge(c.refs[1]), self.points[c.refs[0]])
+                far = max(far, dist)
+            if far < 1e-7:
+                return True
+        self.points, self.circles = before
+        self.status = "did not converge (a point held on a spline)"
+        self.failed = [ci for ci, c in enumerate(self.constraints) if c.kind == "point_on_spline"]
+        return False
+
+    def _solve(self, _open: set | None = None, holds: dict | None = None) -> bool:
         s = slvs.System()
         g0, g = BASE_GROUP, SKETCH_GROUP
         o = s.addPoint3dV(0, 0, 0, g0)
@@ -416,6 +462,7 @@ class Sketch:
         arcs = [s.addArcOfCircle(wp, pts[c], pts[a], s.addPoint2dV(wp, *self.points[b], g)
                                  if _open and i in _open else pts[b], g) for i, (c, a, b) in enumerate(self.arcs)]
         handle_to_constraint = {}
+        pinned_ends = 0  # points held on a spline, pinned at its end this round (one hold, not two)
         for ci, c in enumerate(self.constraints):
             r = c.refs
             k = c.kind
@@ -512,6 +559,17 @@ class Sketch:
                 if not set(self.lines[r[0]]) & {self.splines[r[1]][0], self.splines[r[1]][-1]}:
                     raise ValueError("a spline must end on the line it is tangent to")
                 continue  # the spline's end direction follows the line: nothing for the solver
+            elif k == "point_on_spline":
+                if holds is None:
+                    holds = self._spline_holds()
+                q, d = holds[ci]
+                spot = s.addPoint2dV(wp, *q, g0)  # (fixed for this round: see solve)
+                if d is None:  # beyond an open end: at the end
+                    h = s.addPointsCoincident(pts[r[0]], spot, wp, g)
+                    pinned_ends += 1
+                else:
+                    along = s.addPoint2dV(wp, q[0] + d[0], q[1] + d[1], g0)
+                    h = s.addPointOnLine(pts[r[0]], s.addLineSegment(spot, along, g0), wp, g)
             elif k in ("touch_circle", "touch_arc"):
                 a, b = self.lines[r[0]]
                 centre = self.circles[r[1]][0] if k == "touch_circle" else self.arcs[r[1]][0]
@@ -547,7 +605,7 @@ class Sketch:
         if _open is not None:
             self.dof = s.Dof - len(_open)  # each opened ring gained a free point with one hold
             return res == 0
-        self.dof = s.Dof
+        self.dof = s.Dof + pinned_ends
         rings = self._arc_rings() if res == REDUNDANT_OKAY else set()
         if rings:
             res = 0  # solved; only the rings' own holds repeat (counted again below)

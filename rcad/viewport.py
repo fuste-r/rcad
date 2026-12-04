@@ -1939,6 +1939,7 @@ class Viewport(QOpenGLWidget):
         "equal": ("=", (0.3, 0.85, 0.45)),
         "coincident": ("●", (0.75, 0.5, 1.0)), "point_on_line": ("∈", (0.75, 0.5, 1.0)),
         "point_on_circle": ("∈", (0.75, 0.5, 1.0)), "point_on_arc": ("∈", (0.75, 0.5, 1.0)),
+        "point_on_spline": ("∈", (0.75, 0.5, 1.0)),
         "midpoint": ("M", (0.75, 0.5, 1.0)),
         "tangent": ("T", (1.0, 0.65, 0.2)), "tangent_arcs": ("T", (1.0, 0.65, 0.2)),
         "tangent_spline": ("T", (1.0, 0.65, 0.2)),
@@ -1988,7 +1989,8 @@ class Viewport(QOpenGLWidget):
             spots = [beside_line(r[0])]
         elif k in ("parallel", "perpendicular", "equal"):
             spots = [beside_line(r[0]), beside_line(r[1])]
-        elif k in ("coincident", "fixed", "point_on_line", "point_on_circle", "point_on_arc", "midpoint"):
+        elif k in ("coincident", "fixed", "point_on_line", "point_on_circle", "point_on_arc", "point_on_spline",
+                   "midpoint"):
             spots = [beside_point(r[0])]
         elif k in ("phorizontal", "pvertical", "expression", "symmetry"):  # between the two points
             a, b = screen(sk.points[r[0]]), screen(sk.points[r[1]])

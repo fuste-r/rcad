@@ -17,7 +17,7 @@ class Snap:
     line: int | None = None  # line for midpoint / on_line
     circle: int | None = None  # circle for on_circle
     arc: int | None = None  # arc for on_arc
-    spline: int | None = None  # spline for on_spline (the point lands on it but isn't held there)
+    spline: int | None = None  # spline for on_spline (the new point is held on it)
     tangent: int | None = None  # kind "tangent": the arc a line drawn from its end leaves tangentially
     align: list[tuple[str, int]] = field(default_factory=list)  # ("h" same v | "v" same u, point or START)
 
@@ -33,6 +33,8 @@ class Snap:
             out.append(Constraint("point_on_circle", [p, self.circle]))
         elif self.arc is not None:
             out.append(Constraint("point_on_arc", [p, self.arc]))
+        elif self.spline is not None and self.kind == "on_spline":
+            out.append(Constraint("point_on_spline", [p, self.spline]))
         for axis, ref in self.align:
             ref = start if ref == START else ref
             if ref is not None and ref != p:
@@ -43,7 +45,7 @@ class Snap:
         names = {"point": "point", "midpoint": "midpoint", "on_line": "on line", "on_circle": "on circle",
                  "on_arc": "on arc", "tangent": "tangent to the arc",
                  "touch": "tangent to the circle" if self.circle is not None else "tangent to the arc",
-                 "on_spline": "on spline (placed there, not held to it)"}
+                 "on_spline": "on spline"}
         parts = [names[self.kind]] if self.kind in names else []
         for axis, ref in self.align:
             what = ("the start" if ref == START

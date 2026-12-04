@@ -378,7 +378,7 @@ def trim(sk: Sketch, piece: Piece) -> TrimResult:
                     converted.add(id(con))
             sk.delete("c", i)
     elif kind == "s":
-        orphans |= _trim_spline(sk, i, lo, hi, keep, construction)
+        orphans |= _trim_spline(sk, i, lo, hi, keep, construction, converted)
     else:
         c, s, e = sk.arcs[i]
         if lo is None and hi is None:
@@ -423,7 +423,7 @@ def _finish(sk: Sketch, before: list, keep: list, converted: set, orphans: set) 
 SPLINE_TOL = 1e-3  # mm: how closely what is left of a trimmed spline follows the old curve
 
 
-def _trim_spline(sk: Sketch, i: int, lo, hi, keep: list, construction: bool) -> set:
+def _trim_spline(sk: Sketch, i: int, lo, hi, keep: list, construction: bool, converted: set | None = None) -> set:
     """Replace spline i by what is left of it (one or two splines through new points); returns the
     points that may now be unused."""
     pts, closed = sk.splines[i], sk.spline_closed(i)
@@ -431,16 +431,17 @@ def _trim_spline(sk: Sketch, i: int, lo, hi, keep: list, construction: bool) -> 
         keep_spans = [] if lo is None or hi is None else [(hi, lo)]  # from hi round to lo
     else:
         keep_spans = [(None, lo)] * (lo is not None) + [(hi, None)] * (hi is not None)
-    _respline(sk, i, keep_spans, keep, construction)
+    _respline(sk, i, keep_spans, keep, construction, converted)
     return set(pts)
 
 
-def _respline(sk: Sketch, i: int, spans: list, keep: list, construction: bool):
+def _respline(sk: Sketch, i: int, spans: list, keep: list, construction: bool, converted: set | None = None):
     """Replace spline i by new ones along its spans (pairs of cuts, None for its own ends)."""
     from .drawing_import import fit_spline
     pts, closed, edge = sk.splines[i], sk.spline_closed(i), sk.spline_edge(i)
     tangents = [(c.refs[0], p) for c in sk.constraints if c.kind == "tangent_spline" and c.refs[1] == i
                 for p in (pts[0], pts[-1]) if p in sk.lines[c.refs[0]]]
+    held = [c for c in sk.constraints if c.kind == "point_on_spline" and c.refs[1] == i]
     new = []
     for a, b in spans:
         t0, t1 = _span(a, b, closed)
@@ -458,6 +459,16 @@ def _respline(sk: Sketch, i: int, spans: list, keep: list, construction: bool):
         for line, p in tangents:
             if p in (idx[0], idx[-1]):
                 sk.constraints.append(Constraint("tangent_spline", [line, j]))
+    for c in held:  # a point held on the spline stays held on the piece it is on (if one is left)
+        p = c.refs[0]
+        for j in range(len(sk.splines) - len(new), len(sk.splines)):
+            if p in sk.splines[j]:
+                continue
+            if nearest_on_edge(sk.spline_edge(j), sk.points[p])[2] < 1e-4:
+                sk.constraints.append(Constraint("point_on_spline", [p, j]))
+                if converted is not None:
+                    converted.add(id(c))
+                break
 
 
 # -- splitting
@@ -604,5 +615,5 @@ def split(sk: Sketch, kind: str, i: int, at: list[Cut]) -> TrimResult:
         closed = sk.spline_closed(i)
         orphans |= set(sk.splines[i])
         spans = list(zip(at, at[1:] + at[:1])) if closed else list(zip([None] + at, at + [None]))
-        _respline(sk, i, spans, keep, construction)
+        _respline(sk, i, spans, keep, construction, converted)
     return _finish(sk, before, keep, converted, orphans)

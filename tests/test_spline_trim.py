@@ -97,10 +97,11 @@ def test_tangent_and_construction_carry_over():
 def test_snapping_onto_a_spline():
     sk = arch()
     snap = find_snap(sk, (15, 7.7), 0.5)
-    assert snap.kind == "on_spline" and snap.spline == 0 and snap.constraints(9) == []
+    assert snap.kind == "on_spline" and snap.spline == 0
+    assert [c.kind for c in snap.constraints(9)] == ["point_on_spline"]  # held there
     u, v = snap.uv
     assert v == pytest.approx(10 - (u - 10) ** 2 / 10, abs=1e-6)
-    assert "not held" in snap.describe(sk)
+    assert snap.describe(sk) == "on spline"
     t, q, d = nearest_on_edge(sk.spline_edge(0), (10, 20))
     assert q == pytest.approx((10, 10)) and d == pytest.approx(10) and t == pytest.approx(0.5, abs=0.01)
 
