@@ -8,7 +8,7 @@ import numpy as np
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
 
-from . import projection, sketch_shapes
+from . import freehand, projection, sketch_shapes
 from .sketch import Constraint, end_direction, tangent_arc
 from .offset import chains, offset, OffsetError
 from .tool_bar import Choice, Number
@@ -40,6 +40,9 @@ class SketchToolsMixin:
         either keep the move or revert it if the solve fails)."""
         if self.tool == "trim" and self.sketch is not None:
             self._trim_stroke_event(phase, x, y)
+            return
+        if self.tool == "freehand" and self.sketch is not None:
+            self._freehand_event(phase, x, y)
             return
         if phase == "press":
             if self.tool == "select" and self.sketch is not None:
@@ -262,6 +265,10 @@ class SketchToolsMixin:
             uv = self.view.sketch_uv(x, y)
             if uv is None or not self._trim_at([uv], self._trim_tol(x, y)):
                 self._sketch_undo.get(self.sketch_index, [None]).pop()  # nothing changed: no undo step
+            return
+        if self.tool == "freehand":  # (it draws by dragging: a click alone draws nothing)
+            self._sketch_undo.get(self.sketch_index, [None]).pop()
+            self.statusBar().showMessage("Freehand: drag to draw; the stroke becomes lines, arcs and curves.", 4000)
             return
         if self.tool == "select":
             hit = self.view.pick_sketch(x, y)
@@ -1033,6 +1040,52 @@ class SketchToolsMixin:
             self._push_sketch_undo()
             if not self._trim_at(middles, tol):
                 self._sketch_undo.get(self.sketch_index, [None]).pop()
+
+    # -- freehand
+    FREEHAND_PX = 5  # how far (screen pixels) the cleaned-up geometry may stray from the stroke
+
+    def _freehand_event(self, phase, x, y):
+        """Drag to draw: the stroke shows as it goes, and on release becomes lines, arcs, circles,
+        ellipses and splines (see freehand.clean)."""
+        uv = self.view.sketch_uv(x, y)
+        if phase == "press":
+            self._freehand = [] if uv is None else [uv]
+            self._freehand_tol = self.FREEHAND_PX * self._trim_tol(x, y) / self.TRIM_PX
+            return
+        if uv is None or not self._freehand:
+            return
+        if phase == "move":
+            self._freehand.append(uv)
+            pl = self.sketch.plane
+            self.view.preview = [np.array([pl.to3d(*q) for q in self._freehand])]
+            self.view.update()
+            return
+        stroke, self._freehand = self._freehand + [uv], []
+        self.view.preview = []
+        self.freehand_stroke(stroke, self._freehand_tol)
+
+    def freehand_stroke(self, stroke, tol) -> bool:
+        """Clean up a stroke (sketch points in order) and add what it stands for. True if it added any."""
+        sk = self.sketch
+        drawing = freehand.clean(stroke, tol)
+        if not drawing.pieces:
+            self.statusBar().showMessage("Freehand: that stroke is too short to draw anything.", 4000)
+            self.view.update()
+            return False
+        self._push_sketch_undo()
+        snapshot = sk.to_dict()
+        result = freehand.add(sk, drawing)
+        self._auto_constrain(result.keep)
+        sk.version += 1
+        if not sk.solve():
+            self._restore_sketch(snapshot, self.sketch_index)
+            self._sketch_undo.get(self.sketch_index, [None]).pop()
+            self.statusBar().showMessage("Freehand: the sketch can't be solved with that stroke.", 6000)
+            return False
+        self._solve_sketch()
+        self.view.sketch_sel = set(result.items)
+        self.statusBar().showMessage(f"Freehand: {result.describe()}.", 6000)
+        return True
 
     def _stroke_pieces(self, stroke, tol):
         """The different pieces a stroke passes over, in the order it meets them."""

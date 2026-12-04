@@ -126,6 +126,8 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
         self._tarc_from = None  # tangent arc tool: (("l" | "a", index), unit direction) it leaves along
         self._chain_item = None  # the newest line or arc of the chain being drawn
         self._trim_stroke = []  # trim tool: sketch points along the current drag
+        self._freehand = []  # freehand tool: sketch points along the current stroke
+        self._freehand_tol = 0.5
         self._last_offset = 2.0  # offset distance used last (mm)
         self._last_pattern = {"type": "linear", "count": 3.0, "spacing": 20.0, "direction": 0.0, "total": 360.0}
         self._last_hole = ("M3", "plain")  # hole size and type used last
@@ -343,7 +345,8 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
         draw = []
         for name, text in [("select", "⌖ Select"), ("line", "╱ Line"), ("rect", "⬜ Rectangle"),
                            ("circle", "◯ Circle"), ("polygon", "⬡ Polygon"), ("arc", "◠ Arc"),
-                           ("tarc", "◡ Tangent arc"), ("spline", "⌒ Spline"), ("ellipse", "⬭ Ellipse"), ("fillet", "◜ Fillet"), ("chamfer", "◸ Chamfer"), ("trim", "✂ Trim"),
+                           ("tarc", "◡ Tangent arc"), ("spline", "⌒ Spline"), ("ellipse", "⬭ Ellipse"),
+                           ("freehand", "✎ Freehand"), ("fillet", "◜ Fillet"), ("chamfer", "◸ Chamfer"), ("trim", "✂ Trim"),
                            ("split", "⋮ Split"),
                            ("project", "⬚ Project")]:
             a = act(text, (lambda _=False: self.sketch_fillet()) if name == "fillet"
@@ -766,6 +769,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
         self.view.marks_clickable = name == "select"
         self.view.trim_preview = []
         self._trim_stroke = []
+        self._freehand = []
         self.pending = None
         self._pending_snap = None
         self._arc_start = None

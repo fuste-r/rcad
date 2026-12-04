@@ -36,6 +36,8 @@ SHORTCUTS = [
     ("sketch", "Shift+C", "Ellipse: click the centre, one axis's end, then how wide", "tool:ellipse"),
     ("sketch", "B", "Spline: click points; double-click, Enter or Esc finishes, the first point closes it", "tool:spline"),
     ("sketch", "Enter", "Finish the spline being drawn", "finish_spline"),
+    ("sketch", "F", "Freehand: drag to draw; the stroke is cleaned up into lines, arcs, circles and curves",
+     "tool:freehand"),
     ("sketch", "Y", "Polygon (type the number of sides)", "tool:polygon"),
     ("sketch", "G", "Fillet: round the selected corner, or click corners", "sketch_fillet"),
     ("sketch", "Shift+G", "Chamfer: bevel the selected corners (or a whole outline), or click corners", "sketch_chamfer"),
