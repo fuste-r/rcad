@@ -45,6 +45,7 @@ from .split_tool import SplitToolMixin
 from .saved_views import SavedViewsMixin
 from .onboarding import OnboardingMixin
 from .navigation import NavigationMixin
+from .display import DisplayMixin
 from .history_panel import HistoryPanelMixin
 from .section_view import SectionMixin
 from .sketch_transform_tools import SketchTransformMixin
@@ -56,7 +57,7 @@ __all__ = ['MainWindow', 'main', 'Document', 'SweepDialog', 'LoftDialog', 'Expre
 
 
 class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin, ModelToolsMixin, SessionsMixin,
-                 ConstructionMixin, ShortcutsMixin, LooksMixin, RebuildMixin, HistoryPanelMixin, SplineToolMixin, ChamferToolMixin, SplitToolMixin, SavedViewsMixin, OnboardingMixin, NavigationMixin, QMainWindow):
+                 ConstructionMixin, ShortcutsMixin, LooksMixin, RebuildMixin, HistoryPanelMixin, SplineToolMixin, ChamferToolMixin, SplitToolMixin, SavedViewsMixin, OnboardingMixin, NavigationMixin, DisplayMixin, QMainWindow):
     def __init__(self):
         super().__init__()
         self.doc = Document()
@@ -326,6 +327,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
         ])
         line.add_separator("model")
         line.add_action("model", act("⛶ Fit", self.view.frame_all, "Fit the model in view (Home)"))
+        line.add_group("model", "◩ Display", self.display_actions())
         line.add_action("model", act("◧ Section", self.section_view, "Cut the model open on screen along a "
                                      "plane (the selected plane or flat face, or XY, XZ, YZ); display only"))
         line.add_action("model", act("⌨ Keys", lambda: self.cheat_sheet.show_for(self.mode),

@@ -239,6 +239,74 @@ class MeshData:
                 self._face_points[f] = mids[0]
         return self._face_points[f]
     _away: dict = field(default_factory=dict, repr=False)
+    _edge_index: dict = field(default_factory=dict, repr=False)
+
+    def edge_index(self, edge) -> int | None:
+        """The index (into edges) of a build123d edge of the shape, or None."""
+        if not self._edge_index:
+            for k, e in enumerate(self._edge_shapes):
+                self._edge_index.setdefault(hash(e), []).append((k, e))
+        return next((k for k, other in self._edge_index.get(hash(edge), []) if other.wrapped.IsSame(edge.wrapped)),
+                    None)
+
+    def tangent_chain(self, i: int, cos_tol: float = 0.9994) -> list[int]:
+        """Edge i and the edges joined to it end to end without a corner (tangent within 2°), and
+        theirs in turn: a filleted outline is picked round in one go. Sorted indices."""
+        if not 0 <= i < len(self._edge_shapes):
+            return []
+        at_vertex: dict = {}  # vertex hash -> [(edge index, vertex, tangent pointing away from it)]
+        for k, e in enumerate(self._edge_shapes):
+            if self.edge_body and k < len(self.edge_body) and self.edge_body[k] != self.edge_body[i]:
+                continue
+            vs = e.vertices()
+            if not vs:
+                continue
+            for v in vs:
+                p = _vec(v)
+                t0, t1 = _vec(e.tangent_at(0.0)), _vec(e.tangent_at(1.0))
+                start, end = _vec(e @ 0.0), _vec(e @ 1.0)
+                for spot, t in ((start, t0), (end, -t1)):
+                    if np.linalg.norm(spot - p) < 1e-6:
+                        at_vertex.setdefault(hash(v), []).append((k, v, t / max(np.linalg.norm(t), 1e-12)))
+        found, todo = {i}, [i]
+        while todo:
+            k = todo.pop()
+            for v in self._edge_shapes[k].vertices():
+                here = [(j, t) for j, other, t in at_vertex.get(hash(v), []) if other.wrapped.IsSame(v.wrapped)]
+                mine = [t for j, t in here if j == k]
+                for j, t in here:
+                    if j not in found and any(float(np.dot(t, m)) < -cos_tol for m in mine):
+                        found.add(j)  # leaving the vertex the opposite way to how k arrives: a smooth join
+                        todo.append(j)
+        return sorted(found)
+
+    def edge_faces(self, i: int) -> list[int]:
+        """The faces (indices into faces) edge i bounds."""
+        if not 0 <= i < len(self._edge_shapes):
+            return []
+        e = self._edge_shapes[i]
+        return [f for f, face in enumerate(self._face_shapes)
+                if any(e.wrapped.IsSame(x.wrapped) for x in face.edges())]
+
+    def edge_loop(self, i: int, face: int | None = None, toward=None) -> list[int]:
+        """The edges of the loop edge i is part of, round `face` (one of the faces it bounds; by
+        default the one facing most `toward`, a direction to the viewer, else the one with the most
+        edges in its loop). Sorted indices."""
+        faces = self.edge_faces(i)
+        if not faces:
+            return [i] if 0 <= i < len(self._edge_shapes) else []
+        if face not in faces:
+            mid = Vector(*map(float, self.edges[i].mid))
+            if toward is not None:
+                face = max(faces, key=lambda f: float(np.dot(_vec(self._face_shapes[f].normal_at(mid)), toward)))
+            else:
+                face = max(faces, key=lambda f: len(self._face_shapes[f].outer_wire().edges()))
+        e = self._edge_shapes[i]
+        for wire in self._face_shapes[face].wires():
+            edges = wire.edges()
+            if any(e.wrapped.IsSame(x.wrapped) for x in edges):
+                return sorted({k for k in map(self.edge_index, edges) if k is not None})
+        return [i]
 
     def edge_away(self, i: int) -> np.ndarray | None:
         """Unit vector at edge i's middle pointing away from the material: the sum of the

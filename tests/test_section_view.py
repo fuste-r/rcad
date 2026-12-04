@@ -83,7 +83,8 @@ def test_picking_passes_through_what_is_cut_away(win):
     v.section = None
     assert v._edge_hit(x, y)[0] == top
     v.section = {"origin": np.array([0, 0, 5.0]), "normal": np.array([0, 0, 1.0])}
-    assert v._edge_hit(x, y)[0] != top  # cut away: not pickable
+    hit = v._edge_hit(x, y)
+    assert hit is None or hit[0] != top  # cut away: not pickable
 
 
 def test_drag_the_arrow(win):

@@ -9,7 +9,7 @@ from PySide6.QtGui import QColor, QFont, QImage, QPainter
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from PySide6.QtWidgets import QLabel, QRubberBand, QToolButton
 
-from . import datum, navigation, viewcube
+from . import datum, display, navigation, viewcube
 from .camera import Camera, FOV_TAN, point_segment_dist, ray_plane, ray_triangles
 from .kernel import MeshData
 from .sketch import Sketch
@@ -159,6 +159,8 @@ class Viewport(QOpenGLWidget):
         self.left_orbits = True  # off in a sketch, where a left drag draws and moves geometry
         self.nav = navigation.Settings()  # which mouse buttons orbit, pan and zoom (see navigation)
         self.pivot = None  # a world point orbits turn about instead of the target (set with O)
+        self.style, self.smooth = display.load()  # how the model is drawn (see display.STYLES)
+        self._flat_norms = self._smooth_norms = np.zeros((0, 3), np.float32)
         self._drag_pivot = None  # what the current orbit drag turns about
         self._box_origin = None  # screen point a selection box is drawn from, while one may start
         self._double = False  # the current press is the second press of a double-click
@@ -217,7 +219,9 @@ class Viewport(QOpenGLWidget):
             n = np.cross(self._tri[:, 1] - self._tri[:, 0], self._tri[:, 2] - self._tri[:, 0])
             n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
             self._verts = np.ascontiguousarray(self._tri.reshape(-1, 3), dtype=np.float32)
-            self._norms = np.ascontiguousarray(np.repeat(n, 3, axis=0), dtype=np.float32)
+            self._flat_norms = np.ascontiguousarray(np.repeat(n, 3, axis=0), dtype=np.float32)
+            self._smooth_norms = display.smooth_normals(mesh.verts, mesh.tris, n, mesh.tri_face)
+            self._norms = self._smooth_norms if self.smooth else self._flat_norms
             segs, owner = [], []
             for i, e in enumerate(mesh.edges):
                 segs.append(np.stack([e.polyline[:-1], e.polyline[1:]], axis=1))
@@ -396,8 +400,24 @@ class Viewport(QOpenGLWidget):
             return None
         dist = np.full(len(a), np.inf)
         dist[ok] = point_segment_dist(np.array([x, y]), a[ok], b[ok])
-        k = int(np.argmin(dist))
-        return int(self._seg_edge[keep[k]]), float(dist[k])
+        if self.style == "wireframe":  # every edge shows, so every edge can be picked
+            k = int(np.argmin(dist))
+            return int(self._seg_edge[keep[k]]), float(dist[k])
+        tried = set()
+        for k in np.argsort(dist)[:24]:  # the nearest edge the model doesn't hide there
+            k = int(k)
+            edge = int(self._seg_edge[keep[k]])
+            if not np.isfinite(dist[k]) or dist[k] > 12:
+                break
+            if edge in tried:
+                continue
+            ab = b[k] - a[k]
+            t = float(np.clip(np.dot(np.array([x, y]) - a[k], ab) / max(float(ab @ ab), 1e-12), 0, 1))
+            p0, p1 = self._segs[keep[k]]
+            if self._visible(p0 + (p1 - p0) * t):
+                return edge, float(dist[k])
+            tried.add(edge)
+        return None
 
     def pick_vertex(self, x, y, px=7.0) -> int | None:
         """The model corner within px of view point (x, y) that the model doesn't hide, or None."""
@@ -573,9 +593,21 @@ class Viewport(QOpenGLWidget):
         tf = self.mesh.tri_face
         return int(np.searchsorted(tf, face, "left")), int(np.searchsorted(tf, face, "right"))
 
+    def set_display(self, style: str | None = None, smooth: bool | None = None):
+        """Draw the model in another style (display.STYLES) or with smooth or flat shading."""
+        if style is not None:
+            if style not in display.STYLES:
+                raise ValueError(f"no display style {style!r}")
+            self.style = style
+        if smooth is not None:
+            self.smooth = bool(smooth)
+            self._norms = self._smooth_norms if self.smooth else self._flat_norms
+        self.update()
+
     def _draw_model(self):
         if not len(self._verts):
             return
+        style = self.style
         section_view.clip_on(self)
         GL.glEnable(GL.GL_POLYGON_OFFSET_FILL)
         GL.glPolygonOffset(1.0, 1.0)
@@ -584,11 +616,22 @@ class Viewport(QOpenGLWidget):
         GL.glVertexPointer(3, GL.GL_FLOAT, 0, self._verts)
         GL.glNormalPointer(GL.GL_FLOAT, 0, self._norms)
         colours, opaque, see = self._look_arrays()
-        GL.glEnableClientState(GL.GL_COLOR_ARRAY)
-        GL.glColorPointer(4, GL.GL_FLOAT, 0, colours)
-        if len(opaque):
-            GL.glDrawElements(GL.GL_TRIANGLES, len(opaque), GL.GL_UNSIGNED_INT, opaque)
-        GL.glDisableClientState(GL.GL_COLOR_ARRAY)
+        if style == "hidden_lines":  # faces in the background colour: they only hide what is behind
+            everything = np.concatenate([opaque, see]).astype(np.uint32) if len(see) else opaque
+            see = np.zeros(0, np.uint32)
+            GL.glDisable(GL.GL_LIGHTING)
+            GL.glColor3f(*self.theme.background)
+            if len(everything):
+                GL.glDrawElements(GL.GL_TRIANGLES, len(everything), GL.GL_UNSIGNED_INT, everything)
+            GL.glEnable(GL.GL_LIGHTING)
+        elif style == "wireframe":
+            see = np.zeros(0, np.uint32)
+        else:
+            GL.glEnableClientState(GL.GL_COLOR_ARRAY)
+            GL.glColorPointer(4, GL.GL_FLOAT, 0, colours)
+            if len(opaque):
+                GL.glDrawElements(GL.GL_TRIANGLES, len(opaque), GL.GL_UNSIGNED_INT, opaque)
+            GL.glDisableClientState(GL.GL_COLOR_ARRAY)
         hidden = np.isin(self.mesh.face_body, sorted(self.hidden_bodies)) if self.hidden_bodies else None
         for faces, col in ((self.step_faces | ({self.hover_face} - {None}), self.theme.face_hover),
                            (self.sel_faces, self.theme.face_select)):
@@ -606,10 +649,30 @@ class Viewport(QOpenGLWidget):
         t = self.theme
         hidden_edges = ({i for i, b in enumerate(self.mesh.edge_body) if b in self.hidden_bodies}
                         if self.hidden_bodies else set())
+        if style == "hidden_lines":  # the edges behind faces, dashed and faint
+            GL.glDepthFunc(GL.GL_GREATER)
+            GL.glDepthMask(GL.GL_FALSE)
+            GL.glEnable(GL.GL_LINE_STIPPLE)
+            GL.glLineStipple(2, 0x0F0F)
+            GL.glLineWidth(1)
+            GL.glColor3f(*(0.55 * np.asarray(t.edge) + 0.45 * np.asarray(t.background)))
+            for i, e in enumerate(self.mesh.edges):
+                if i not in hidden_edges:
+                    GL.glBegin(GL.GL_LINE_STRIP)
+                    for p in e.polyline:
+                        GL.glVertex3f(*p)
+                    GL.glEnd()
+            GL.glDisable(GL.GL_LINE_STIPPLE)
+            GL.glDepthMask(GL.GL_TRUE)
+            GL.glDepthFunc(GL.GL_LEQUAL)
+        if style == "wireframe":
+            GL.glDisable(GL.GL_DEPTH_TEST)
         for i, e in enumerate(self.mesh.edges):
             if i in hidden_edges:
                 continue
             sel, hov = i in self.sel_edges, i == self.hover_edge or i in self.step_edges
+            if style == "shaded" and not (sel or hov):
+                continue
             GL.glLineWidth(3 if sel or hov else 1.5)
             GL.glColor3f(*(t.edge_select if sel else t.edge_hover if hov else t.edge))
             GL.glBegin(GL.GL_LINE_STRIP)
@@ -617,6 +680,7 @@ class Viewport(QOpenGLWidget):
                 GL.glVertex3f(*p)
             GL.glEnd()
         GL.glLineWidth(1)
+        GL.glEnable(GL.GL_DEPTH_TEST)
         GL.glEnable(GL.GL_LIGHTING)
         if len(see):  # see-through bodies last, over everything else, without hiding what's behind
             GL.glEnable(GL.GL_BLEND)

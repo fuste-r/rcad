@@ -143,7 +143,7 @@ def test_right_click_on_an_edge_offers_fillet_and_chamfer(qapp, quiet):
     w = _box()
     _right(w, (20, 0, 10))
     assert len(w.view.sel_edges) == 1
-    assert _menu(w) == ["◐ Fillet", "◺ Chamfer", "▱ Plane", "⟋ Axis"]
+    assert _menu(w) == ["◐ Fillet", "◺ Chamfer", "▱ Plane", "⟋ Axis", "⤳ Tangent chain", "◯ Loop"]
 
 
 def test_right_click_ends_a_mirror_pick(qapp, quiet):

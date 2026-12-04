@@ -89,11 +89,12 @@ def test_double_click_selects_the_whole_body(qapp, quiet):
     body = w.doc.mesh.face_body[next(iter(w.view.sel_faces))]
     assert len(w.view.sel_faces) == 6 and {w.doc.mesh.face_body[f] for f in w.view.sel_faces} == {body}
     assert w.sel_tag.text().split(" — ")[0] == f"Body {body + 1}" and not w.sel_tag.isHidden()
-    # Ctrl adds the other body; a plain double-click on an edge picks its body alone
+    # Ctrl adds the other body; a plain double-click on an edge picks its tangent chain instead
     _dclick(w, Qt.ControlModifier, _pt(w, (10, 10, 10)))
     assert len(w.view.sel_faces) == 12 and w.sel_tag.text().split(" — ")[0] == "2 bodies"
-    _dclick(w, Qt.NoModifier, _pt(w, (10, 0, 10)))  # left block's top front edge
-    assert len(w.view.sel_faces) == 6 and not w.view.sel_edges
+    _dclick(w, Qt.NoModifier, _pt(w, (10, 0, 10)))  # left block's top front edge: sharp corners, so alone
+    assert not w.view.sel_faces and len(w.view.sel_edges) == 1
+    assert w.doc.mesh.edges[next(iter(w.view.sel_edges))].mid == pytest.approx((10, 0, 10))
 
 
 def test_ctrl_a_selects_everything(qapp, quiet):

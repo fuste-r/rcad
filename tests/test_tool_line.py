@@ -33,7 +33,7 @@ def test_one_line_at_the_bottom_replaces_the_model_toolbars(qapp, monkeypatch):
     w = _window(monkeypatch)
     line = w.tool_line
     assert line.page == "model" and not line.isHidden()
-    assert [k[1] for k in line.groups if k[0] == "model"] == ["Sketch", "Create", "Modify", "Construct"]
+    assert [k[1] for k in line.groups if k[0] == "model"] == ["Sketch", "Create", "Modify", "Construct", "◩ Display"]
     names = {t.windowTitle() for t in w.findChildren(QToolBar)}
     assert not names & {"Model", "Sketch", "Constraints"}  # the old tool toolbars are gone
     # hidden widgets get resize events late (and a GL repaint fails headless): hand them to the line

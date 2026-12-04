@@ -143,6 +143,9 @@ class SelectionMixin:
             if len(edges) <= 2:
                 more.append(("⟋ Axis", self.construct_axis, "A construction axis along this edge, of this round "
                              "edge, or through the centres of two round edges"))
+            more += [("⤳ Tangent chain", self.select_tangent_chain, "Add the edges joined smoothly to these "
+                      "(double-click an edge does this too)"),
+                     ("◯ Loop", self.select_loop, "Add the rest of the loop round the face facing you")]
             return ("edges", tuple(edges)), np.asarray(mesh.edges[edges[0]].mid, float), tools, more, delete
         shell = [("◫ Shell", self.shell, "Hollow the body out, leaving the selected faces open"),
                  ("⇡ Thicken", self.thicken, "Grow the selected faces outward (or inward) by a thickness"),
@@ -327,8 +330,9 @@ class SelectionMixin:
         return bodies
 
     def on_double_click(self, x, y, mods):
-        """Double-click: the whole body under the pointer, or in a sketch the connected chain of
-        lines (or the circle). Drawing tools treat it as two clicks. Ctrl adds to the selection."""
+        """Double-click: an edge's tangent chain, or the whole body of a face; in a sketch the
+        connected chain of lines (or the circle). Drawing tools treat it as two clicks. Ctrl adds to
+        the selection."""
         v, add = self.view, bool(mods & Qt.ControlModifier)
         if self.mode == "sketch":
             hit = v.pick_sketch(x, y) if self.tool == "select" else None
@@ -346,8 +350,12 @@ class SelectionMixin:
         if mesh is not None:
             edge = v.pick_edge(x, y)
             if edge is not None:
-                body = mesh.edge_body[edge]
-                v.sel_edges.discard(edge)  # the first click picked the edge: the body replaces it
+                if not add:
+                    self._clear_model_selection()
+                v.sel_edges |= set(mesh.tangent_chain(edge))
+                self.mark_dirty()
+                self._update_regions()
+                return
             else:
                 face = v.pick_face(x, y)
                 body = None if face is None else mesh.face_body[face]
@@ -358,6 +366,26 @@ class SelectionMixin:
             self._clear_model_selection()
         v.sel_faces |= self._body_faces(body)
         self.mark_dirty()
+        self._update_regions()
+
+    def select_tangent_chain(self):
+        """Add the edges joined to the selected ones without a corner."""
+        mesh, v = self.doc.mesh, self.view
+        if mesh is None:
+            return
+        for e in sorted(v.sel_edges):
+            v.sel_edges |= set(mesh.tangent_chain(e))
+        self._update_regions()
+
+    def select_loop(self):
+        """Add the loops the selected edges belong to, each round the face it bounds that faces the
+        viewer most (or a selected face it bounds)."""
+        mesh, v = self.doc.mesh, self.view
+        if mesh is None:
+            return
+        for e in sorted(v.sel_edges):
+            face = next((f for f in mesh.edge_faces(e) if f in v.sel_faces), None)
+            v.sel_edges |= set(mesh.edge_loop(e, face, toward=v.camera.back))
         self._update_regions()
 
     def select_all(self):

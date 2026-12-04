@@ -68,7 +68,7 @@ def test_edges_offer_fillet_chamfer_and_delete_for_a_fillets_edge(qapp, monkeypa
     w.view.sel_edges = {edge}
     w._update_regions()
     assert w.quick.labels() == ["◐ Fillet", "◺ Chamfer", "⋯"]  # a plain edge: nothing to delete
-    assert [a.text() for a in w.quick.more_menu.actions()] == ["▱ Plane", "⟋ Axis"]
+    assert [a.text() for a in w.quick.more_menu.actions()] == ["▱ Plane", "⟋ Axis", "⤳ Tangent chain", "◯ Loop"]
     _click_button(w, "◐ Fillet")
     w.tool_bar.fields["value"].setText("2")
     w.tool_bar.finish()
