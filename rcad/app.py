@@ -46,6 +46,7 @@ from .saved_views import SavedViewsMixin
 from .onboarding import OnboardingMixin
 from .navigation import NavigationMixin
 from .display import DisplayMixin
+from .hover_preview import HoverPreviewMixin
 from .history_panel import HistoryPanelMixin
 from .section_view import SectionMixin
 from .sketch_transform_tools import SketchTransformMixin
@@ -57,7 +58,8 @@ __all__ = ['MainWindow', 'main', 'Document', 'SweepDialog', 'LoftDialog', 'Expre
 
 
 class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin, ModelToolsMixin, SessionsMixin,
-                 ConstructionMixin, ShortcutsMixin, LooksMixin, RebuildMixin, HistoryPanelMixin, SplineToolMixin, ChamferToolMixin, SplitToolMixin, SavedViewsMixin, OnboardingMixin, NavigationMixin, DisplayMixin, QMainWindow):
+                 ConstructionMixin, ShortcutsMixin, LooksMixin, RebuildMixin, HistoryPanelMixin, SplineToolMixin, ChamferToolMixin, SplitToolMixin, SavedViewsMixin, OnboardingMixin, NavigationMixin, DisplayMixin,
+                 HoverPreviewMixin, QMainWindow):
     def __init__(self):
         super().__init__()
         self.doc = Document()
@@ -416,6 +418,14 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
 
         # quick buttons beside the selection
         self.quick = QuickButtons(self.view)
+        self._init_hover_preview()
+        self.quick.hovered.connect(self.hover_tool)
+        for (page, _), b in line.groups.items():  # tools in the model's lists preview too
+            if page == "model":
+                for a in b.menu().actions():
+                    if a.text():
+                        a.hovered.connect(lambda a=a: self.hover_tool(a.text()))
+                b.menu().aboutToHide.connect(lambda: self.hover_tool(""))
         self._region_anchor = None  # world centre of the highlighted region (set in _update_regions)
         self.view.paint_hooks.append(self._place_quick)
         self.tool_bar.active_changed.connect(lambda _active: self._refresh_quick())

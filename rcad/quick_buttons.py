@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import Callable
 
+from PySide6.QtCore import QEvent, QObject, Signal
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QMenu, QToolButton, QWidget
 
@@ -25,6 +26,8 @@ STYLE = (
 
 
 class QuickButtons(QFrame):
+    hovered = Signal(str)  # the label of the tool the pointer is on ("": none), for hover previews
+
     def __init__(self, parent: QWidget):
         super().__init__(parent)
         self.setObjectName("quickButtons")
@@ -36,6 +39,7 @@ class QuickButtons(QFrame):
         self.key = None  # what they were built for, to skip rebuilding the same set
         self.buttons: list[QToolButton] = []
         self.more_menu: QMenu | None = None
+        self._hovering = ""
         self.hide()
 
     def set_tools(self, key, anchor, primary: list[Tool], more: list[Tool], delete: Tool | None):
@@ -59,7 +63,9 @@ class QuickButtons(QFrame):
                 a = QAction(label, self.more_menu)
                 a.setToolTip(tip)
                 a.triggered.connect(lambda _=False, s=slot: s())
+                a.hovered.connect(lambda label=label: self._hover(label))
                 self.more_menu.addAction(a)
+            self.more_menu.aboutToHide.connect(lambda: self._hover(""))
             b.setMenu(self.more_menu)
             self._layout.addWidget(b)
             self.buttons.append(b)
@@ -80,11 +86,26 @@ class QuickButtons(QFrame):
         b.setText(label)
         b.setToolTip(tip)
         b.clicked.connect(lambda _=False, s=slot: s())
+        b.installEventFilter(self)
         self._layout.addWidget(b)
         self.buttons.append(b)
         return b
 
+    def _hover(self, label: str):
+        if label != self._hovering:
+            self._hovering = label
+            self.hovered.emit(label)
+
+    def eventFilter(self, obj: QObject, event: QEvent) -> bool:
+        if isinstance(obj, QToolButton) and obj in self.buttons:
+            if event.type() == QEvent.Enter:
+                self._hover(obj.text())
+            elif event.type() == QEvent.Leave:
+                self._hover("")
+        return False
+
     def _clear(self):
+        self._hover("")
         for b in self.buttons:
             self._layout.removeWidget(b)
             b.hide()

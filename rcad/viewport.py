@@ -178,6 +178,7 @@ class Viewport(QOpenGLWidget):
         self.construction_planes: dict[str, dict] = {}
         self.construction_axes: list[dict] = []
         self.trim_preview: list[np.ndarray] = []  # world polylines of the pieces trim would remove
+        self.hover_preview: list[np.ndarray] = []  # world polylines (dashed) of what the hovered tool would add
         self.snap_mark = None  # {"kind", "at": world point, "guides": [(world a, world b)]} while drawing
         self.sel_faces: set[int] = set()
         self.sel_edges: set[int] = set()
@@ -590,6 +591,7 @@ class Viewport(QOpenGLWidget):
         self._draw_model()
         self._draw_planes()
         self._draw_extrude_preview()
+        self._draw_hover_preview()
         self._draw_region_arrow()
         self._draw_sketch()
         self._draw_step_uses()
@@ -862,6 +864,26 @@ class Viewport(QOpenGLWidget):
                         normals[v] = n
         return {"face": face, "center": np.asarray(hit, float), "normal": n / np.linalg.norm(n),
                 "start_screen": (x, y), "outline": outline, "curved": normals}
+
+    def _draw_hover_preview(self):
+        """The edges the tool under the pointer would add, dashed and seen through the model."""
+        if not self.hover_preview:
+            return
+        GL.glDisable(GL.GL_LIGHTING)
+        GL.glDisable(GL.GL_DEPTH_TEST)
+        GL.glEnable(GL.GL_LINE_STIPPLE)
+        GL.glLineStipple(2, 0x0F0F)
+        GL.glLineWidth(2)
+        GL.glColor3f(*self.theme.preview)
+        for poly in self.hover_preview:
+            GL.glBegin(GL.GL_LINE_STRIP)
+            for p in poly:
+                GL.glVertex3f(*p)
+            GL.glEnd()
+        GL.glLineWidth(1)
+        GL.glDisable(GL.GL_LINE_STIPPLE)
+        GL.glEnable(GL.GL_DEPTH_TEST)
+        GL.glEnable(GL.GL_LIGHTING)
 
     def _draw_extrude_preview(self):
         """Draw the drag-to-extrude preview: offset face outline + drag axis."""
