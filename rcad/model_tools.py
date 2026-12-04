@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QMessageBox
 
 from . import datum, holes, patterns, refs, threads
 from .dialogs import LoftDialog, SweepDialog
-from .kernel import Document, Feature
+from .kernel import MAX_TURNS, Document, Feature
 from .sketch import Sketch
 from .tool_bar import Choice, Number
 
@@ -229,7 +229,8 @@ class ModelToolsMixin:
 
     def _revolve_session(self, f: Feature, title: str, new: bool):
         steps = [(f"ref:{i}", name) for i, name in self.axis_steps(self._step_position(f, new))]
-        items = [Number("angle", "Angle", f.value, "angle", lo=1.0, hi=360.0),
+        items = [Number("angle", "Angle", f.value, "angle", lo=-360.0 * MAX_TURNS, hi=360.0 * MAX_TURNS),
+                 Number("pitch", "Pitch", f.pitch, lo=-1e5, hi=1e5),  # travel per turn: past 360° it coils
                  Choice("axis", "Axis", self.REVOLVE_AXES + steps,
                         f"ref:{f.datum_ref}" if f.datum_ref >= 0 else f.axis),
                  Choice("mode", "Operation", self.REVOLVE_MODES,
@@ -237,6 +238,7 @@ class ModelToolsMixin:
 
         def apply(f, v):
             f.value, f.cut, f.new_body = v["angle"], v["mode"] == "cut", v["mode"] == "new"
+            f.pitch = v["pitch"]
             if v["axis"].startswith("ref:"):  # about a construction axis step
                 f.datum_ref = int(v["axis"].split(":")[1])
             else:

@@ -262,7 +262,7 @@ def test_revolve_workflow_and_edit(qapp, monkeypatch):
     w.finish_sketch()
     w.revolve()
     bar = w.tool_bar
-    assert bar.active and bar.values() == {"angle": 360.0, "axis": "v", "mode": "add"}
+    assert bar.active and bar.values() == {"angle": 360.0, "pitch": 0.0, "axis": "v", "mode": "add"}
     bar.choices["axis"][0].click()  # V -> U axis
     assert bar.values()["axis"] == "u"
     bar.finish()

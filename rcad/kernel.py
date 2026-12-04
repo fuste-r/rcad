@@ -9,7 +9,8 @@ import tempfile
 from dataclasses import dataclass, field
 
 import numpy as np
-from build123d import (Axis, Compound, Edge, GeomType, Keep, Kind, Plane, Shape, Solid, Vector, Wire, export_step,
+from build123d import (Axis, Compound, Edge, GeomType, Helix, Keep, Kind, Location, Plane, Shape, Solid, Vector, Wire,
+                       export_step,
                        export_stl, loft, offset)
 
 from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
@@ -63,6 +64,7 @@ class Feature:
     imported: dict | None = None  # import: the file's name and bodies (see imports.read)
     datum_ref: int = -1  # the plane step a sketch (or plane) is on; the axis step a pattern or revolve uses
     taper: float = 0.0  # extrude: degrees the sides lean in toward the far end (< 0: out)
+    pitch: float = 0.0  # revolve: travel along the axis per turn (mm; < 0: back along it); then angles past 360°
     keep: str = "both"  # split: "both" pieces, or only the one "above" or "below" the plane (along its normal)
     new_body: bool = False  # extrude/revolve: a body of its own, kept apart even where it overlaps others
     op: str = "union"  # combine: "union", "subtract" (the rest from the first body) or "intersect"; `copy` keeps the tools
@@ -83,7 +85,8 @@ class Feature:
             mode = "Cut" if self.cut else "Revolve new body" if self.new_body else "Revolve"
             part = f", {len(self.profiles)} region(s)" if self.profiles is not None else ""
             axis = f"axis #{self.datum_ref}" if self.datum_ref >= 0 else f"{self.axis.upper()} axis"
-            return f"{mode} ({self.value:g} deg, {axis}{part}) of #{self.sketch_ref}"
+            pitch = f", pitch {unit.fmt(self.pitch)}" if self.pitch else ""
+            return f"{mode} ({self.value:g} deg, {axis}{pitch}{part}) of #{self.sketch_ref}"
         if self.kind == "sweep":
             return f"{'Cut' if self.cut else 'Sweep'} #{self.sketch_ref} along #{self.path_ref}"
         if self.kind == "loft":
@@ -158,6 +161,8 @@ class Feature:
             d["datum_ref"] = self.datum_ref
         if self.taper:
             d["taper"] = self.taper
+        if self.pitch:
+            d["pitch"] = self.pitch
         if self.keep != "both":
             d["keep"] = self.keep
         if self.kind == "combine":
@@ -189,8 +194,46 @@ class Feature:
                        rot_axis=d.get("rot_axis", "z"), plane=d.get("plane", "YZ"), copy=d.get("copy", False),
                        hole=d.get("hole"), pattern=d.get("pattern"), datum=d.get("datum"),
                        datum_ref=d.get("datum_ref", -1), imported=d.get("imported"), taper=float(d.get("taper", 0.0)),
+                       pitch=float(d.get("pitch", 0.0)),
                        keep=d.get("keep", "both"), op=d.get("op", "union"), thread=d.get("thread"),
                        new_body=bool(d.get("new_body", False)), folder=str(d.get("folder") or ""))
+
+
+MAX_TURNS = 100  # the most turns a revolve with a pitch makes
+
+
+def _helical(face, axis: Axis, angle: float, pitch: float):
+    """`face` (in a plane through `axis`) turned `angle` degrees about the axis while it travels
+    `pitch` along it per turn: a spring, a coil or a thread. Swept a turn at a time (long helical
+    sweeps make OpenCascade's booleans unreliable) and joined."""
+    o, d = np.asarray(tuple(axis.position), float), np.asarray(tuple(axis.direction), float)
+    c = np.asarray(tuple(face.center()), float)
+    out = (c - o) - ((c - o) @ d) * d  # from the axis toward the profile
+    r = float(np.linalg.norm(out))
+    if r < 1e-6:
+        raise ValueError("the profile must lie to one side of the axis")
+    z = d if pitch > 0 else -d
+    frame = Plane(origin=tuple(o), x_dir=tuple(out / r), z_dir=tuple(z))
+    local = frame.to_local_coords(face)
+    box = local.bounding_box()
+    if box.min.X < -1e-6:
+        raise ValueError("the profile crosses the axis")
+    p = abs(pitch)
+    if abs(angle) > 360 and box.max.Z - box.min.Z > p - 1e-6:
+        raise ValueError(f"the profile is {box.max.Z - box.min.Z:g} mm along the axis, more than the pitch: "
+                         "the turns would run into each other")
+    lefthand = (angle > 0) != (pitch > 0)  # turning the right way round z (which follows the travel) or not
+    pieces, done, k = [], abs(angle) / 360, 0
+    while k < done - 1e-9:
+        frac = min(1.0, done - k)
+        h = Helix(p, p * frac, r, center=(0, 0, k * p), lefthand=lefthand)
+        pieces.append(Solid.sweep(local.moved(Location((0, 0, k * p))), h, is_frenet=True))
+        k += 1
+    solid = pieces[0] if len(pieces) == 1 else pieces[0].fuse(*pieces[1:]).clean()
+    solids = solid.solids()
+    if len(solids) != 1 or not solids[0].is_valid:
+        raise ValueError("the turns didn't join into one solid")
+    return frame.from_local_coords(solids[0])
 
 
 @dataclass
@@ -1009,8 +1052,9 @@ class Document:
                 return self._combine(part, solid, cut)
             if f.axis not in ("u", "v"):
                 raise ValueError("revolve axis must be sketch U or V")
-            if abs(f.value) < 1e-6 or abs(f.value) > 360:
-                raise ValueError("revolve angle must be between 0 and 360 degrees")
+            most = 360 * (MAX_TURNS if f.pitch else 1)
+            if abs(f.value) < 1e-6 or abs(f.value) > most:
+                raise ValueError(f"revolve angle must be between 0 and {most} degrees")
             if f.datum_ref >= 0:
                 at = self._datum_at(f.datum_ref, "axis", "its axis")
                 n, o = np.asarray(sketch.plane.normal, float), np.asarray(sketch.plane.origin, float)
@@ -1026,7 +1070,7 @@ class Document:
             solid = None
             for face in faces:
                 face = sketch.plane.b123d().from_local_coords(face)
-                revolved = Solid.revolve(face, f.value, axis)
+                revolved = _helical(face, axis, f.value, f.pitch) if f.pitch else Solid.revolve(face, f.value, axis)
                 solid = revolved if solid is None else solid.fuse(revolved).clean()
             if f.new_body:
                 return self._apart(part, solid)

@@ -61,7 +61,7 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 - [x] Split body by a plane (world, construction or a picked face; keep both or one side); mirror across a picked face directly.
 - [ ] Extend push/pull beyond planar faces where the geometry kernel supports a predictable result. Otherwise, make unsupported face types explicit in the UI and error messages.
 - [x] Extrude taper: an angle the sides lean in (or out, when negative) toward the far end, for draft and for a pyramid or cone in one step; holes in the profile lean the other way so every wall drafts alike.
-- [ ] Revolve with travel along the axis for threads and springs (angles above 360°).
+- [x] Revolve with travel along the axis for threads and springs (angles above 360°).
 - [x] Hole tool with ISO screw presets (M2 to M12; plain, counterbore, countersink), through or to a depth, with editable sizes and positions measured from the nearest edges.
 - [x] Thread tool for round faces and holes, using the ISO coarse pitch by default, with a left-hand option and a lead-in at free ends.
 - [x] Delete a face, fillet, or chamfer so the neighbouring faces extend until they meet.
