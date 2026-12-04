@@ -38,6 +38,7 @@ On Wayland with NVIDIA, if the OpenGL context fails to create, try `QT_QPA_PLATF
 
 | Action | Input |
 | --- | --- |
+| Start | a new project (at start-up, or 📄 New) opens a sketch on the XY plane, looking straight down, with Line picked: click to start drawing. ✓ Exit sketch swings the view round to a three-quarter view (when you were still looking straight at the sketch); leaving the starting sketch with nothing drawn removes it |
 | Orbit (3D view) | left or right drag |
 | Pan | middle drag, or Shift + left drag |
 | Zoom | mouse wheel |

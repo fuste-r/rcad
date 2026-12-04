@@ -43,6 +43,7 @@ from .spline_tool import SplineToolMixin
 from .chamfer_tool import ChamferToolMixin
 from .split_tool import SplitToolMixin
 from .saved_views import SavedViewsMixin
+from .onboarding import OnboardingMixin
 from .history_panel import HistoryPanelMixin
 from .section_view import SectionMixin
 from .sketch_transform_tools import SketchTransformMixin
@@ -54,7 +55,7 @@ __all__ = ['MainWindow', 'main', 'Document', 'SweepDialog', 'LoftDialog', 'Expre
 
 
 class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin, ModelToolsMixin, SessionsMixin,
-                 ConstructionMixin, ShortcutsMixin, LooksMixin, RebuildMixin, HistoryPanelMixin, SplineToolMixin, ChamferToolMixin, SplitToolMixin, SavedViewsMixin, QMainWindow):
+                 ConstructionMixin, ShortcutsMixin, LooksMixin, RebuildMixin, HistoryPanelMixin, SplineToolMixin, ChamferToolMixin, SplitToolMixin, SavedViewsMixin, OnboardingMixin, QMainWindow):
     def __init__(self):
         super().__init__()
         self.doc = Document()
@@ -733,9 +734,12 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
         self.refresh()
 
     def finish_sketch(self):
+        index = self.sketch_index
+        drop, face_on = self._leaving_sketch()
         self.set_mode("model")
+        self._after_leaving_sketch(index, drop, face_on)
         self._run_rebuild()
-        self.mark_dirty()
+        self.mark_dirty(bool(self.doc.features) or self.path is not None)
         self.refresh()
 
     def set_tool(self, name):
@@ -952,5 +956,5 @@ def main():
     app = QApplication(sys.argv)
     w = MainWindow()
     w.show()
-    QTimer.singleShot(0, w.offer_recovery)
+    QTimer.singleShot(0, lambda: (w.offer_recovery(), w.start_fresh()))
     sys.exit(app.exec())

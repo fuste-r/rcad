@@ -4,7 +4,7 @@ import math
 
 import numpy as np
 from OpenGL import GL
-from PySide6.QtCore import QRect, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QElapsedTimer, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QPainter
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from PySide6.QtWidgets import QLabel, QRubberBand, QToolButton
@@ -1236,6 +1236,44 @@ class Viewport(QOpenGLWidget):
     def resizeEvent(self, e):
         super().resizeEvent(e)
         self._place_cube_buttons()
+
+    def swing_to(self, back, right, ms: int = 450):
+        """Turn the camera smoothly (about the same target) until it looks along -back with right
+        to the right."""
+        back = np.asarray(back, float) / np.linalg.norm(back)
+        up = np.cross(back, np.asarray(right, float))
+        up /= np.linalg.norm(up)
+        self._swing = (self.camera.back.copy(), self.camera.up.copy(), back, up, ms)
+        if not hasattr(self, "_swing_timer"):
+            self._swing_timer = QTimer(self)
+            self._swing_timer.setInterval(15)
+            self._swing_timer.timeout.connect(self._swing_step)
+            self._swing_clock = QElapsedTimer()
+        self._swing_clock.start()
+        self._swing_timer.start()
+
+    def _swing_step(self, t: float | None = None):
+        if getattr(self, "_swing", None) is None:
+            return
+        b0, u0, b1, u1, ms = self._swing
+        if t is None:
+            t = min(1.0, self._swing_clock.elapsed() / max(ms, 1))
+        k = t * t * (3 - 2 * t)  # eased
+        self.camera.back = b0 + (b1 - b0) * k
+        self.camera.up = u0 + (u1 - u0) * k
+        if np.linalg.norm(self.camera.back) < 1e-6:
+            self.camera.back = b1.copy()
+        self.camera._orthonormalize()
+        if t >= 1.0:
+            self.camera.back, self.camera.up = b1.copy(), u1.copy()
+            self.camera._orthonormalize()
+            self._swing = None
+            self._swing_timer.stop()
+        self.update()
+
+    def finish_swing(self):
+        """Go straight to where a swing in progress is heading."""
+        self._swing_step(1.0)
 
     def turn_view(self, axis: str, deg: float):
         """A quarter turn (or any) of the view about the screen's up or right axis, or a roll."""

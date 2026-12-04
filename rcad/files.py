@@ -84,6 +84,7 @@ class FilesMixin:
         self.autosaver.clear()  # the document it copied is being replaced
         self.doc, self.path = doc, path
         self.sketch_index = -1
+        self._starter_sketch = None
         self._undo.clear()
         self._redo.clear()
         self._clear_sketch_history()
@@ -97,6 +98,7 @@ class FilesMixin:
     def file_new(self):
         if self._confirm_discard():
             self._load(Document(), None)
+            self.start_fresh()
 
     def file_open(self):
         if not self._confirm_discard():
