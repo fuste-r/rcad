@@ -53,6 +53,7 @@ from .gimbal import GimbalMixin
 from .items_panel import ItemsPanelMixin
 from .sketch_text import SketchTextMixin
 from .reference_images import ReferenceImagesMixin
+from .drawing_dialog import DrawingMixin
 from .history_panel import HistoryPanelMixin
 from .section_view import SectionMixin
 from .sketch_transform_tools import SketchTransformMixin
@@ -66,7 +67,7 @@ __all__ = ['MainWindow', 'main', 'Document', 'SweepDialog', 'LoftDialog', 'Expre
 class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin, ModelToolsMixin, SessionsMixin,
                  ConstructionMixin, ShortcutsMixin, LooksMixin, RebuildMixin, HistoryPanelMixin, SplineToolMixin, ChamferToolMixin, SplitToolMixin, SavedViewsMixin, OnboardingMixin, NavigationMixin, DisplayMixin,
                  HoverPreviewMixin, VariableTagsMixin, TutorialMixin, GimbalMixin, ItemsPanelMixin, SketchTextMixin,
-                 ReferenceImagesMixin, QMainWindow):
+                 ReferenceImagesMixin, DrawingMixin, QMainWindow):
     def __init__(self):
         super().__init__()
         self.doc = Document()
@@ -258,7 +259,9 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
                                     ("📋", self.file_save_as, QKeySequence.SaveAs, "Save as"),
                                     ("📥", self.file_import, QKeySequence("Ctrl+I"),
                                      "Import a part (STEP, IGES, BREP, or an STL mesh made solid), or a DXF or SVG drawing into a sketch (Ctrl+I)"),
-                                    ("📤", self.file_export, None, "Export the model as STEP, STL or 3MF (bodies kept apart, in their colours)")]:
+                                    ("📤", self.file_export, None, "Export the model as STEP, STL or 3MF (bodies kept apart, in their colours)"),
+                                    ("📐", self.open_drawing, QKeySequence("Ctrl+D"),
+                                     "2D drawing: the model's views with hidden lines and dimensions, saved as PDF, SVG or DXF (Ctrl+D)")]:
             a = self._act(text, slot, tip, shortcut=sc)
             file_tb.addAction(a)
             self.addAction(a)

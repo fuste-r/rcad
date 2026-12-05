@@ -101,7 +101,8 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 
 ## P3: Larger projects
 
-- [ ] Add 2D drawings with generated views and dimensions.
+- [x] Add 2D drawings with generated views and dimensions (front, top, side and 3D views, hidden lines, overall sizes and hole Ø, title block; PDF, SVG, DXF).
+- [ ] Drawings: section and detail views, dimensions picked by hand, several sheets kept in the project.
 - [ ] Add assemblies with components and joints.
 - [ ] Add rendering with materials and lighting.
 - [x] Add sketch text and reference images.
