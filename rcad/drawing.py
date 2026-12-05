@@ -42,6 +42,35 @@ class View:
     cut_faces: list = field(default_factory=list)  # a section view's cut faces (3D), hatched on the sheet
     frame: tuple | None = None  # (centre, x, y): model point -> view ((p - centre) . x, (p - centre) . y)
     label: str = ""  # shown under it (its name by default)
+    zoom: float = 1.0  # a detail view: its scale is the sheet's times this
+    thin: list = field(default_factory=list)  # thin lines of its own (a detail's hatching), view coordinates
+    cut_at: np.ndarray | None = None  # a section view: a point on its cutting plane (3D)
+    parent: str = ""  # a detail view: the view it enlarges
+    mid: np.ndarray | None = None  # set when placed: the view point at its middle on the paper (`at`)
+    dims_off: int = 0  # how many hand-placed dimensions no longer end on a corner (see _hand_dimension)
+
+    def paper(self, pts, scale: float) -> np.ndarray:
+        """View coordinates -> paper mm."""
+        return (np.asarray(pts, float) - self.mid) * scale * self.zoom + np.asarray(self.at)
+
+    def from_paper(self, pts, scale: float) -> np.ndarray:
+        return (np.asarray(pts, float) - np.asarray(self.at)) / (scale * self.zoom) + self.mid
+
+    def to_view(self, p3) -> np.ndarray:
+        """A model point -> view coordinates."""
+        c, x, y = self.frame
+        d = np.asarray(p3, float) - c
+        return np.array([d @ x, d @ y])
+
+    def to_model(self, p2) -> np.ndarray:
+        """View coordinates -> a model point on the plane through the view's centre, square to its eye."""
+        c, x, y = self.frame
+        return c + x * float(p2[0]) + y * float(p2[1])
+
+    def corners(self) -> np.ndarray:
+        """Points a hand-placed dimension snaps to: the ends of its lines and the centres of its circles."""
+        pts = [p[k] for p in self.visible for k in (0, -1)] + [c for c, _r in self.circles]
+        return np.array(pts, float) if pts else np.zeros((0, 2))
 
 
 @dataclass
@@ -104,20 +133,27 @@ def project(shape, name: str, hidden: bool = True, tol: float = 0.05, centre=Non
 SECTION_LETTERS = {"front": "A", "top": "B", "right": "C", "left": "D", "bottom": "E"}
 
 
-def project_section(shape, name: str, tol: float = 0.05) -> View:
-    """View `name` of `shape` cut through its middle, square to the way it looks: the half nearer
-    the eye is taken away, and the cut faces are kept to hatch."""
+def project_section(shape, name: str, tol: float = 0.05, offset: float = 0.0) -> View:
+    """View `name` of `shape` cut square to the way it looks, through its middle or `offset` mm from
+    it toward the eye: the part nearer the eye is taken away, and the cut faces are kept to hatch."""
     from build123d import Keep, Plane
     d, x, y = _frame(*VIEWS[name])
     centre = _centre(shape)
-    half = shape.split(Plane(origin=tuple(centre), z_dir=tuple(d)), keep=Keep.BOTTOM)
+    at = centre + d * float(offset)
+    try:
+        half = shape.split(Plane(origin=tuple(at), z_dir=tuple(d)), keep=Keep.BOTTOM)
+    except Exception:
+        half = None
     if half is None or not half.solids():
         raise ValueError("the section plane misses the part")
     v = project(half, name, hidden=False, tol=tol, centre=centre)
     size = max(shape.bounding_box().diagonal, 1.0)
     v.cut_faces = [f for f in half.faces()
-                   if abs(float((np.asarray(tuple(f.center())) - centre) @ d)) < 1e-6 * size
+                   if abs(float((np.asarray(tuple(f.center())) - at) @ d)) < 1e-6 * size
                    and f.geom_type.name == "PLANE"]
+    if not v.cut_faces:
+        raise ValueError("the section plane misses the part")
+    v.cut_at = at
     corners = np.array([[px, py, pz] for px in (shape.bounding_box().min.X, shape.bounding_box().max.X)
                         for py in (shape.bounding_box().min.Y, shape.bounding_box().max.Y)
                         for pz in (shape.bounding_box().min.Z, shape.bounding_box().max.Z)])
@@ -125,6 +161,72 @@ def project_section(shape, name: str, tol: float = 0.05) -> View:
     v.box = (float(u.min()), float(w.min()), float(u.max()), float(w.max()))
     letter = SECTION_LETTERS[name]
     v.label = f"Section {letter}–{letter}"
+    return v
+
+
+def section_offset(shape, name: str, point, normal) -> float | None:
+    """How far from the part's middle (toward view `name`'s eye) a plane through `point` with
+    `normal` cuts it, or None when that plane isn't square to the way the view looks."""
+    d = _frame(*VIEWS[name])[0]
+    n = np.asarray(normal, float)
+    n = n / np.linalg.norm(n)
+    if abs(abs(float(n @ d)) - 1) > 1e-6:
+        return None
+    return float((np.asarray(point, float) - _centre(shape)) @ d)
+
+
+DETAIL_LETTERS = "FGHJKLMNPQRSTUVWXYZ"  # (after the sections' A to E; I and O are left out)
+
+
+def clip_circle(poly, c, r: float) -> list[np.ndarray]:
+    """The pieces of polyline `poly` inside the circle about c of radius r."""
+    poly = np.asarray(poly, float)
+    c = np.asarray(c, float)
+    out, cur = [], []
+    for a, b in zip(poly[:-1], poly[1:]):
+        d = b - a
+        f = a - c
+        A, B, C = d @ d, 2 * f @ d, f @ f - r * r
+        if A < 1e-18:
+            continue
+        disc = B * B - 4 * A * C
+        if disc <= 0:
+            if cur:
+                out.append(np.array(cur))
+                cur = []
+            continue
+        sq = math.sqrt(disc)
+        t0, t1 = max((-B - sq) / (2 * A), 0.0), min((-B + sq) / (2 * A), 1.0)
+        if t0 >= t1:
+            if cur:
+                out.append(np.array(cur))
+                cur = []
+            continue
+        p0, p1 = a + d * t0, a + d * t1
+        if cur and np.linalg.norm(np.asarray(cur[-1]) - p0) < 1e-9:
+            cur.append(p1)
+        else:
+            if cur:
+                out.append(np.array(cur))
+            cur = [p0, p1]
+        if t1 < 1.0:
+            out.append(np.array(cur))
+            cur = []
+    if cur:
+        out.append(np.array(cur))
+    return [p for p in out if len(p) > 1 and np.linalg.norm(p[-1] - p[0]) + len(p) > 2 + 1e-9]
+
+
+def make_detail(parent: View, letter: str, at, r: float, zoom: float, hatching: list) -> View:
+    """Detail `letter`: what view `parent` shows within r of model point `at`, to be drawn `zoom` times
+    the sheet's scale."""
+    c = parent.to_view(at)
+    pieces = lambda lines: [q for p in lines for q in clip_circle(p, c, r)]
+    circles = [(cc, rr) for cc, rr in parent.circles if np.linalg.norm(cc - c) + rr <= r + 1e-9]
+    v = View(f"detail:{letter}", pieces(parent.visible), pieces(parent.hidden), circles,
+             (float(c[0] - r), float(c[1] - r), float(c[0] + r), float(c[1] + r)), frame=parent.frame,
+             label=f"Detail {letter} ({scale_name(zoom)})", zoom=float(zoom), parent=parent.name)
+    v.thin = pieces(hatching)
     return v
 
 
@@ -162,7 +264,8 @@ def cut_line(section: View, other: View, margin: float) -> tuple[np.ndarray, np.
     """Where a section's cutting plane crosses another view (its two ends, in that view's
     coordinates, `margin` past the view's box) and which way the arrows point (the way the
     section looks); None when the plane is square to the screen of that view."""
-    centre, xs, ys = section.frame
+    _cs, xs, ys = section.frame
+    centre = section.cut_at if section.cut_at is not None else _cs
     ds = np.cross(xs, ys)  # toward the eye of the section view
     _c, xo, yo = other.frame
     do = np.cross(xo, yo)
@@ -227,23 +330,45 @@ def layout_views(names: list[str], third_angle: bool = True) -> dict[str, tuple[
 
 def make_sheet(shape, names=("front", "top", "right", "iso"), paper: str = "A3", scale: float | None = None,
                hidden: bool = True, dimensions: bool = True, third_angle: bool = True, title: str = "",
-               units: str = "mm", section: str | None = None) -> Sheet:
+               units: str = "mm", section: str | None = None, section_at: float = 0.0, details=(),
+               dims=()) -> Sheet:
     """A drawing sheet of `shape` (None or empty: a blank sheet with its border and title block).
-    `section` names one of the views (not the 3D one) to draw cut through the part's middle and
-    hatched, with its cutting line on a neighbouring view."""
+    `section` names one of the views (not the 3D one) to draw cut (through the part's middle, or
+    `section_at` mm from it toward the eye) and hatched, with its cutting line on a neighbouring view.
+    `details` are {"view", "at" (model point), "r" (mm), "zoom"}: that part of the view enlarged, in a
+    column to the right. `dims` are hand-placed dimensions {"view", "a", "b", "at" (model points),
+    "kind": "auto" | "h" | "v" | "aligned"}."""
     pw, ph = PAPERS[paper]
     views = []
     if shape is not None:
         for n in names:
             if n == section and n != "iso":
-                views.append(project_section(shape, n))
+                views.append(project_section(shape, n, offset=section_at))
             else:
                 views.append(project(shape, n, hidden and n != "iso"))
     cells = layout_views([v.name for v in views], third_angle)
-    cols = sorted({c for c, _ in cells.values()})
-    rows = sorted({r for _, r in cells.values()})
-    col_w = {c: max((v.box[2] - v.box[0] for v in views if cells[v.name][0] == c), default=0) for c in cols}
-    row_h = {r: max((v.box[3] - v.box[1] for v in views if cells[v.name][1] == r), default=0) for r in rows}
+    found = []
+    for k, dt in enumerate(details or ()):
+        parent = next((v for v in views if v.name == dt.get("view")), None)
+        if parent is None or parent.name == "iso" or k >= len(DETAIL_LETTERS):
+            continue
+        found.append((k, dt, parent))
+    if found:  # their own column, right of the rest, from the top down
+        right = max((c for c, _r in cells.values()), default=0) + 1
+        top = max((r for _c, r in cells.values()), default=0)
+    cols = sorted({c for c, _ in cells.values()} | ({right} if found else set()))
+    rows = sorted({r for _, r in cells.values()} | ({top - j for j in range(len(found))} if found else set()))
+    sizes = {v.name: (v.box[2] - v.box[0], v.box[3] - v.box[1]) for v in views}
+    det_cells = {}
+    for j, (k, dt, parent) in enumerate(found):
+        r = max(float(dt.get("r", 5.0)), 1e-3)
+        zoom = float(dt.get("zoom", 2.0))
+        det_cells[k] = (right, top - j)
+        sizes[f"detail:{DETAIL_LETTERS[k]}"] = (2 * r * zoom, 2 * r * zoom)
+    all_cells = dict(cells)
+    all_cells.update({f"detail:{DETAIL_LETTERS[k]}": det_cells[k] for k, _dt, _p in found})
+    col_w = {c: max((sizes[n][0] for n, cell in all_cells.items() if cell[0] == c), default=0) for c in cols}
+    row_h = {r: max((sizes[n][1] for n, cell in all_cells.items() if cell[1] == r), default=0) for r in rows}
     area_w, area_h = pw - 2 * MARGIN - 2 * GAP, ph - 2 * MARGIN - TITLE_H - 2 * GAP
     need_w = sum(col_w.values()) or 1.0
     need_h = sum(row_h.values()) or 1.0
@@ -266,28 +391,128 @@ def make_sheet(shape, names=("front", "top", "right", "iso"), paper: str = "A3",
         y += row_h[r] * scale + GAP
     for v in views:
         c, r = cells[v.name]
-        mid = np.array([(v.box[0] + v.box[2]) / 2, (v.box[1] + v.box[3]) / 2])
+        v.mid = np.array([(v.box[0] + v.box[2]) / 2, (v.box[1] + v.box[3]) / 2])
         v.at = (col_x[c], row_y[r])
+    for k, dt, parent in found:  # (after their views are placed: they are drawn on them)
+        letter = DETAIL_LETTERS[k]
+        r = max(float(dt.get("r", 5.0)), 1e-3)
+        zoom = float(dt.get("zoom", 2.0))
+        v = make_detail(parent, letter, dt["at"], r, zoom, hatch(parent, 3.0 / (scale * zoom)))
+        v.mid = parent.to_view(dt["at"])
+        v.at = (col_x[det_cells[k][0]], row_y[det_cells[k][1]])
+        views.append(v)
+        centre = parent.paper([v.mid], scale)[0]  # its circle and letter on the view it enlarges
+        t = np.linspace(0, 2 * math.pi, 73)
+        rp = r * scale
+        sheet.lines.append((centre + rp * np.c_[np.cos(t), np.sin(t)], "thin"))
+        sheet.texts.append((float(centre[0] - rp * 0.75 - 1.0), float(centre[1] + rp * 0.75 + 1.0), letter,
+                            TEXT * 1.2, "end", 0.0))  # (up and left: hole sizes lead off up and right)
+    for v in views:
+        k = scale * v.zoom
 
-        def place(pts, v=v, mid=mid):
-            return (pts - mid) * scale + np.asarray(v.at)
+        def place(pts, v=v):
+            return v.paper(pts, scale)
 
         sheet.lines += [(place(p), "visible") for p in v.visible]
         sheet.lines += [(place(p), "hidden") for p in v.hidden]
+        sheet.lines += [(place(p), "thin") for p in v.thin]
         x0, y0 = place(np.array([[v.box[0], v.box[1]]]))[0]
         x1, y1 = place(np.array([[v.box[2], v.box[3]]]))[0]
         sheet.texts.append(((x0 + x1) / 2, y0 - (GAP * 0.75 if v.name == "iso" else GAP * 0.8),
                             v.label or NAMES[v.name], TEXT * 0.9, "middle", 0.0))
-        sheet.lines += [(place(p), "thin") for p in hatch(v, 3.0 / scale)]
-        if dimensions and v.name != "iso":
+        if not v.parent:
+            sheet.lines += [(place(p), "thin") for p in hatch(v, 3.0 / k)]
+        if dimensions and v.name != "iso" and not v.parent:
             _overall(sheet, v, (x0, y0, x1, y1), scale, units)
             _holes(sheet, v, place, scale, units)
+        elif dimensions and v.parent:
+            _holes(sheet, v, place, k, units)
     sheet.views = views
-    cut = next((v for v in views if v.cut_faces or v.label.startswith("Section")), None)
+    for dm in dims or ():
+        v = next((v for v in views if v.name == dm.get("view")), None)
+        if v is not None and v.name != "iso":
+            _hand_dimension(sheet, v, dm, scale, units)
+    cut = next((v for v in views if not v.parent and (v.cut_faces or v.label.startswith("Section"))), None)
     if cut is not None:
         _cut_line(sheet, cut, views, scale)
     _border(sheet, title, units, third_angle)
     return sheet
+
+
+def _hand_dimension(sheet: Sheet, v: View, dm: dict, scale: float, units: str):
+    """A dimension placed by hand on view v between model points a and b, its line through `at`:
+    across ("h"), up ("v"), along a to b ("aligned"), or whichever of across or up is longer ("auto").
+    Ends that no longer land on a corner of the view are counted in v.dims_off and the text gets a "?"."""
+    a2, b2, p2 = (v.to_view(dm[k]) for k in ("a", "b", "at"))
+    kind = dm.get("kind", "auto")
+    d = b2 - a2
+    if kind == "auto":
+        kind = "h" if abs(d[0]) >= abs(d[1]) else "v"
+    if kind == "h":
+        u = np.array([1.0, 0.0])
+    elif kind == "v":
+        u = np.array([0.0, 1.0])
+    else:
+        if np.linalg.norm(d) < 1e-9:
+            return
+        u = d / np.linalg.norm(d)
+    length = abs(float(d @ u))
+    corners = v.corners()
+    off = sum(1 for q in (a2, b2) if not len(corners) or np.min(np.linalg.norm(corners - q, axis=1)) > 1e-3)
+    v.dims_off += bool(off)
+    text = _fmt(length, units) + (" ?" if off else "")
+    a, b, p = v.paper([a2, b2, p2], scale)
+    _aligned(sheet, a, b, p, u, text)
+
+
+def _aligned(sheet: Sheet, a, b, p, u, text: str):
+    """A dimension measured along unit direction u (on the paper) between a and b, its line through p."""
+    n = np.array([-u[1], u[0]])
+    e1, e2 = a + n * float((p - a) @ n), b + n * float((p - b) @ n)
+    for q, e in ((a, e1), (b, e2)):
+        out = e - q
+        k = float(np.linalg.norm(out))
+        if k > 1e-9:
+            sheet.lines.append((np.array([q + out / k * 1.0, e + out / k * 1.5]), "thin"))
+    sheet.lines.append((np.array([e1, e2]), "thin"))
+    length = float(np.linalg.norm(e2 - e1))
+    if length > 1e-9:
+        w = (e2 - e1) / length
+        m = np.array([-w[1], w[0]])
+        size = min(2.5, length / 3)
+        for tip, way in ((e1, w), (e2, -w)):
+            sheet.arrows.append(np.array([tip, tip + way * size + m * size * 0.3, tip + way * size - m * size * 0.3]))
+    angle = math.degrees(math.atan2(u[1], u[0]))
+    if angle > 90.0 + 1e-9 or angle <= -90.0 + 1e-9:  # (keep the text readable)
+        angle = angle - 180.0 if angle > 0 else angle + 180.0
+    up = np.array([-math.sin(math.radians(angle)), math.cos(math.radians(angle))])
+    mid = (e1 + e2) / 2 + up * 1.0
+    sheet.texts.append((float(mid[0]), float(mid[1]), text, TEXT, "middle", angle))
+
+
+def view_at(sheet: Sheet, x: float, y: float, margin: float = 4.0) -> View | None:
+    """The view whose box (grown by `margin` paper mm) holds paper point (x, y); the nearest middle wins."""
+    best = None
+    for v in sheet.views:
+        if v.mid is None or v.name == "iso":
+            continue
+        (x0, y0), (x1, y1) = v.paper([(v.box[0], v.box[1]), (v.box[2], v.box[3])], sheet.scale)
+        if x0 - margin <= x <= x1 + margin and y0 - margin <= y <= y1 + margin:
+            d = math.hypot(x - v.at[0], y - v.at[1])
+            if best is None or d < best[0]:
+                best = (d, v)
+    return None if best is None else best[1]
+
+
+def snap(sheet: Sheet, v: View, x: float, y: float, reach: float = 3.0) -> np.ndarray | None:
+    """The corner of view v (view coordinates) within `reach` paper mm of paper point (x, y), or None."""
+    corners = v.corners()
+    if not len(corners):
+        return None
+    on_paper = v.paper(corners, sheet.scale)
+    d = np.linalg.norm(on_paper - np.array([x, y]), axis=1)
+    k = int(np.argmin(d))
+    return corners[k] if d[k] <= reach else None
 
 
 def _cut_line(sheet: Sheet, section: View, views: list, scale: float):
@@ -433,13 +658,29 @@ def to_svg(sheet: Sheet) -> str:
     return "\n".join(out)
 
 
+def _fit(sheet: Sheet, width_px: float, height_px: float):
+    pw, ph = sheet.paper
+    k = min(width_px / pw, height_px / ph)
+    return k, (width_px - pw * k) / 2, (height_px - ph * k) / 2
+
+
+def paper_point(sheet: Sheet, width_px: float, height_px: float, px: float, py: float) -> tuple[float, float]:
+    """Where pixel (px, py) of an area painted by `paint` is on the paper (mm, y up)."""
+    k, ox, oy = _fit(sheet, width_px, height_px)
+    return (px - ox) / k, sheet.paper[1] - (py - oy) / k
+
+
+def pixel_point(sheet: Sheet, width_px: float, height_px: float, x: float, y: float) -> tuple[float, float]:
+    k, ox, oy = _fit(sheet, width_px, height_px)
+    return ox + x * k, oy + (sheet.paper[1] - y) * k
+
+
 def paint(sheet: Sheet, painter, width_px: float, height_px: float, dark: bool = False):
     """Draw the sheet with a QPainter onto a width x height pixel area (kept in proportion, centred)."""
     from PySide6.QtCore import QPointF, Qt
     from PySide6.QtGui import QBrush, QColor, QFont, QPen, QPolygonF
     pw, ph = sheet.paper
-    k = min(width_px / pw, height_px / ph)
-    ox, oy = (width_px - pw * k) / 2, (height_px - ph * k) / 2
+    k, ox, oy = _fit(sheet, width_px, height_px)
 
     def P(x, y):
         return QPointF(ox + x * k, oy + (ph - y) * k)

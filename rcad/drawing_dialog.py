@@ -6,20 +6,24 @@ from __future__ import annotations
 import os
 
 from build123d import Compound
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QPainter
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLabel,
-                               QLineEdit, QMessageBox, QPushButton, QVBoxLayout, QWidget)
+import numpy as np
+from PySide6.QtCore import QPointF, Qt, Signal
+from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFormLayout, QHBoxLayout,
+                               QLabel, QLineEdit, QListWidget, QMessageBox, QPushButton, QVBoxLayout, QWidget)
 
-from . import drawing
+from . import construction, drawing
 
 VIEW_CHOICES = [("front", "Front"), ("top", "Top"), ("right", "Right"), ("left", "Left"), ("iso", "3D view")]
 
 
 class SheetPreview(QWidget):
+    clicked = Signal(float, float)  # where on the paper (mm)
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.sheet: drawing.Sheet | None = None
+        self.marks: list = []  # paper points picked so far (a dimension being placed)
         self.setMinimumSize(560, 400)
 
     def paintEvent(self, _event):
@@ -27,11 +31,23 @@ class SheetPreview(QWidget):
         p.fillRect(self.rect(), self.palette().window())
         if self.sheet is not None:
             drawing.paint(self.sheet, p, self.width(), self.height())
+            p.setPen(QPen(QColor(220, 60, 40), 2))
+            for x, y in self.marks:
+                px, py = drawing.pixel_point(self.sheet, self.width(), self.height(), x, y)
+                p.drawEllipse(QPointF(px, py), 5, 5)
         p.end()
+
+    def mousePressEvent(self, event):
+        if self.sheet is not None and event.button() == Qt.LeftButton:
+            pos = event.position()
+            self.clicked.emit(*drawing.paper_point(self.sheet, self.width(), self.height(), pos.x(), pos.y()))
 
 
 SHEET = {"title": "", "paper": "A3", "scale": None, "views": ["front", "top", "right", "iso"], "hidden": True,
-         "dimensions": True, "third_angle": True, "section": None}
+         "dimensions": True, "third_angle": True, "section": None, "section_at": 0.0, "section_plane": None,
+         "details": [], "dims": []}
+DIM_KINDS = [("auto", "Auto"), ("h", "Across"), ("v", "Up"), ("aligned", "Along")]
+ZOOMS = [2, 3, 4, 5, 10]
 SECTION_CHOICES = [(None, "None"), ("front", "Front cut (A–A)"), ("top", "Top cut (B–B)"),
                    ("right", "Right cut (C–C)"), ("left", "Left cut (D–D)")]
 
@@ -47,6 +63,20 @@ def sheet_settings(stored: dict | None, title: str) -> dict:
     out["views"] = [v for v in out["views"] if v in drawing.VIEWS] if isinstance(out["views"], list) else SHEET["views"]
     if out["section"] not in [k for k, _ in SECTION_CHOICES]:
         out["section"] = None
+    try:
+        out["section_at"] = float(out["section_at"] or 0.0)
+    except (TypeError, ValueError):
+        out["section_at"] = 0.0
+    if not isinstance(out["section_plane"], int):
+        out["section_plane"] = None
+
+    def points(d, keys):
+        return all(isinstance(d.get(k), (list, tuple)) and len(d[k]) == 3 for k in keys)
+
+    out["details"] = [dict(d) for d in (out["details"] if isinstance(out["details"], list) else [])
+                      if isinstance(d, dict) and d.get("view") in drawing.VIEWS and points(d, ("at",))]
+    out["dims"] = [dict(d) for d in (out["dims"] if isinstance(out["dims"], list) else [])
+                   if isinstance(d, dict) and isinstance(d.get("view"), str) and points(d, ("a", "b", "at"))]
     return out
 
 
@@ -55,13 +85,16 @@ class DrawingDialog(QDialog):
     Changes go straight into the project (`changed()` is called so it is saved)."""
 
     def __init__(self, shape, title: str, units: str, parent=None, folder: str = "", sheets: list | None = None,
-                 changed=None):
+                 changed=None, planes: dict | None = None):
         super().__init__(parent)
         self.setWindowTitle("2D drawing")
         self.shape, self.units, self.folder = shape, units, folder
         self.default_title = title
         self.sheets = sheets if sheets is not None else []  # (the project's own list)
         self.changed = changed or (lambda: None)
+        self.planes = planes or {}  # construction plane step -> (name, point, normal)
+        self.picking = None  # "dim" or "detail" while clicks on the preview place one
+        self.picks: list = []  # (view name, view point) picked so far
         self.stored = bool(self.sheets)  # a first sheet joins the project only once it is changed or saved
         if not self.sheets:
             self.working = [sheet_settings(None, title)]
@@ -97,6 +130,38 @@ class DrawingDialog(QDialog):
         self.section = QComboBox()
         for key, label in SECTION_CHOICES:
             self.section.addItem(label, key)
+        self.through = QComboBox()
+        self.through.setToolTip("Where the section cuts: through the part's middle, or a construction plane "
+                                "square to the way the view looks")
+        self.section_at = QDoubleSpinBox()
+        self.section_at.setRange(-1e5, 1e5)
+        self.section_at.setDecimals(2)
+        self.section_at.setSuffix(" mm")
+        self.section_at.setToolTip("How far from there to cut (+ toward you)")
+        self.add_dim = QPushButton("📏 Dimension")
+        self.add_dim.setToolTip("Click two corners on a view, then where the dimension line goes")
+        self.add_dim.clicked.connect(lambda: self.start_picking("dim"))
+        self.dim_kind = QComboBox()
+        for key, label in DIM_KINDS:
+            self.dim_kind.addItem(label, key)
+        self.dim_kind.setToolTip("Measure across, up, along the line between the corners, or whichever of "
+                                 "across and up is longer")
+        self.add_detail = QPushButton("🔍 Detail")
+        self.add_detail.setToolTip("Click the middle of what to enlarge on a view, then how far round it")
+        self.add_detail.clicked.connect(lambda: self.start_picking("detail"))
+        self.zoom = QComboBox()
+        for z in ZOOMS:
+            self.zoom.addItem(f"{z}:1", z)
+        self.zoom.setToolTip("How much a detail is enlarged (the picked one, and new ones)")
+        self.zoom.currentIndexChanged.connect(self._zoom_changed)
+        self.added = QListWidget()
+        self.added.setMaximumHeight(90)
+        self.added.currentRowChanged.connect(self._added_picked)
+        drop = QPushButton("🗑")
+        drop.setFixedWidth(34)
+        drop.setToolTip("Remove the picked dimension or detail")
+        drop.clicked.connect(self.remove_added)
+        self.preview.clicked.connect(self.on_paper_click)
         self.view_boxes = {key: QCheckBox(label) for key, label in VIEW_CHOICES}
         self.hidden = QCheckBox("Hidden lines (dashed)")
         self.dims = QCheckBox("Dimensions and hole sizes")
@@ -110,6 +175,22 @@ class DrawingDialog(QDialog):
             views.addWidget(box)
         side.addRow("Views", views)
         side.addRow("Section", self.section)
+        cut_row = QHBoxLayout()
+        cut_row.addWidget(self.through, 1)
+        cut_row.addWidget(self.section_at)
+        side.addRow("Through", cut_row)
+        add_row = QHBoxLayout()
+        add_row.addWidget(self.add_dim)
+        add_row.addWidget(self.dim_kind)
+        side.addRow(add_row)
+        det_row = QHBoxLayout()
+        det_row.addWidget(self.add_detail)
+        det_row.addWidget(self.zoom)
+        side.addRow(det_row)
+        list_row = QHBoxLayout()
+        list_row.addWidget(self.added, 1)
+        list_row.addWidget(drop, 0, Qt.AlignTop)
+        side.addRow(list_row)
         side.addRow(self.hidden)
         side.addRow(self.dims)
         self.status = QLabel("")
@@ -129,12 +210,13 @@ class DrawingDialog(QDialog):
         left.addLayout(buttons)
         holder = QWidget()
         holder.setLayout(left)
-        holder.setFixedWidth(270)
+        holder.setFixedWidth(300)
         layout = QHBoxLayout(self)
         layout.addWidget(holder)
         layout.addWidget(self.preview, 1)
-        for w in (self.paper, self.scale, self.projection, self.section):
+        for w in (self.paper, self.scale, self.projection, self.section, self.through):
             w.currentIndexChanged.connect(self._edited)
+        self.section_at.valueChanged.connect(self._edited)
         for box in list(self.view_boxes.values()) + [self.hidden, self.dims]:
             box.toggled.connect(self._edited)
         self.title_edit.textChanged.connect(self._edited)
@@ -192,6 +274,9 @@ class DrawingDialog(QDialog):
             self.scale.setCurrentIndex(max(self.scale.findData(s["scale"]), 0))
             self.projection.setCurrentIndex(0 if s["third_angle"] else 1)
             self.section.setCurrentIndex(max(self.section.findData(s["section"]), 0))
+            self._fill_through(s)
+            self.section_at.setValue(s["section_at"])
+            self._fill_added(s)
             for key, box in self.view_boxes.items():
                 box.setChecked(key in s["views"])
             self.hidden.setChecked(bool(s["hidden"]))
@@ -208,7 +293,14 @@ class DrawingDialog(QDialog):
         s.update(title=self.title_edit.text(), paper=self.paper.currentText(), scale=self.scale.currentData(),
                  third_angle=bool(self.projection.currentData()), section=self.section.currentData(),
                  views=[k for k, b in self.view_boxes.items() if b.isChecked()], hidden=self.hidden.isChecked(),
-                 dimensions=self.dims.isChecked())
+                 dimensions=self.dims.isChecked(), section_at=self.section_at.value(),
+                 section_plane=self.through.currentData())
+        self._loading = True
+        try:
+            self._fill_through(s)  # (the planes square to the section's view)
+            s["section_plane"] = self.through.currentData()
+        finally:
+            self._loading = False
         self.sheet_pick.setItemText(self.current, f"{self.current + 1}: {s['title'] or 'Untitled'}")
         self.changed()
         self.update_sheet()
@@ -216,22 +308,158 @@ class DrawingDialog(QDialog):
     def options(self) -> dict:
         s = self.working[self.current]
         section = s["section"] if s["section"] in s["views"] else None
+        at = s["section_at"]
+        if section and s["section_plane"] is not None and s["section_plane"] in self.planes and self.shape is not None:
+            _name, point, normal = self.planes[s["section_plane"]]
+            base = drawing.section_offset(self.shape, section, point, normal)
+            at += base if base is not None else 0.0
         return {"names": list(s["views"]), "paper": s["paper"], "scale": s["scale"], "hidden": s["hidden"],
                 "dimensions": s["dimensions"], "third_angle": s["third_angle"], "title": s["title"],
-                "units": self.units, "section": section}
+                "units": self.units, "section": section, "section_at": at, "details": list(s["details"]),
+                "dims": list(s["dims"])}
+
+    # -- section planes
+    def _fill_through(self, s: dict):
+        """The middle, and the construction planes square to the section's view."""
+        self.through.clear()
+        self.through.addItem("The middle", None)
+        if s["section"] and self.shape is not None:
+            for j, (name, point, normal) in sorted(self.planes.items()):
+                if drawing.section_offset(self.shape, s["section"], point, normal) is not None:
+                    self.through.addItem(name, j)
+        k = self.through.findData(s["section_plane"])
+        self.through.setCurrentIndex(max(k, 0))
+        self.through.setEnabled(bool(s["section"]))
+        self.section_at.setEnabled(bool(s["section"]))
+
+    # -- dimensions and details placed by hand
+    def _fill_added(self, s: dict):
+        self.added.clear()
+        for k, d in enumerate(s["details"]):
+            letter = drawing.DETAIL_LETTERS[k] if k < len(drawing.DETAIL_LETTERS) else "?"
+            self.added.addItem(f"Detail {letter} ({drawing.NAMES[d['view']]}, {d.get('zoom', 2):g}:1)")
+        for k, d in enumerate(s["dims"]):
+            kind = dict(DIM_KINDS).get(d.get("kind", "auto"), "Auto")
+            where = d["view"].replace("detail:", "detail ") if d["view"].startswith("detail:") else drawing.NAMES.get(d["view"], d["view"])
+            self.added.addItem(f"Dimension {k + 1} ({where}, {kind.lower()})")
+
+    def start_picking(self, what: str):
+        self.picking, self.picks = what, []
+        self.preview.marks = []
+        self.preview.update()
+        self.status.setText("Click the first corner on a view." if what == "dim"
+                            else "Click the middle of what to enlarge on a view.")
+
+    def on_paper_click(self, x: float, y: float):
+        if self.picking is None or self.sheet is None:
+            return
+        if self.picks:
+            v = next((v for v in self.sheet.views if v.name == self.picks[0][0]), None)
+        else:
+            v = drawing.view_at(self.sheet, x, y)
+        if v is None:
+            self.status.setText("Click on a view (not the 3D one).")
+            return
+        p = v.from_paper([(x, y)], self.sheet.scale)[0]
+        if self.picking == "dim" and len(self.picks) < 2:
+            near = drawing.snap(self.sheet, v, x, y)
+            if near is None:
+                self.status.setText("Click on a corner (the end of a line or the middle of a circle).")
+                return
+            p = near
+        self.picks.append((v.name, p))
+        self.preview.marks.append(tuple(v.paper([p], self.sheet.scale)[0]))
+        self.preview.update()
+        if self.picking == "dim":
+            if len(self.picks) == 1:
+                self.status.setText("Click the second corner.")
+            elif len(self.picks) == 2:
+                self.status.setText("Click where the dimension line goes.")
+            else:
+                (_n, a), (_n2, b), (_n3, at) = self.picks
+                self.add(v, {"view": v.name, "a": a, "b": b, "at": at, "kind": self.dim_kind.currentData()}, "dims")
+        else:
+            if len(self.picks) == 1:
+                self.status.setText("Click how far round it to take in.")
+            else:
+                (_n, c), (_n2, rim) = self.picks
+                r = float(np.linalg.norm(rim - c))
+                if r < 1e-6:
+                    return
+                self.add(v, {"view": v.name, "at": c, "r": round(r, 3), "zoom": self.zoom.currentData()}, "details")
+
+    def add(self, v, item: dict, key: str):
+        """Keep a placed dimension or detail on the sheet (its points as model points, so they stay put)."""
+        for k in ("a", "b", "at"):
+            if k in item:
+                item[k] = [round(float(q), 6) for q in v.to_model(item[k])]
+        if key == "details" and v.parent:
+            self.status.setText("A detail is taken from a view, not from another detail.")
+            self.picking, self.picks, self.preview.marks = None, [], []
+            return
+        self._store()
+        s = self.working[self.current]
+        s[key].append(item)
+        self.picking, self.picks, self.preview.marks = None, [], []
+        self.changed()
+        self._fill_added(s)
+        self.update_sheet()
+
+    def _added_item(self, row: int):
+        s = self.working[self.current]
+        if 0 <= row < len(s["details"]):
+            return "details", row
+        if 0 <= row - len(s["details"]) < len(s["dims"]):
+            return "dims", row - len(s["details"])
+        return None
+
+    def _added_picked(self, row: int):
+        found = self._added_item(row)
+        if found and found[0] == "details":
+            z = self.working[self.current]["details"][found[1]].get("zoom", 2)
+            self.zoom.blockSignals(True)
+            self.zoom.setCurrentIndex(max(self.zoom.findData(z), 0))
+            self.zoom.blockSignals(False)
+
+    def _zoom_changed(self, *_):
+        found = self._added_item(self.added.currentRow())
+        if self._loading or not found or found[0] != "details":
+            return
+        self._store()
+        row = self.added.currentRow()
+        self.working[self.current]["details"][found[1]]["zoom"] = self.zoom.currentData()
+        self.changed()
+        self._fill_added(self.working[self.current])
+        self.added.setCurrentRow(row)
+        self.update_sheet()
+
+    def remove_added(self):
+        found = self._added_item(self.added.currentRow())
+        if not found:
+            self.status.setText("Pick a dimension or detail in the list to remove it.")
+            return
+        self._store()
+        del self.working[self.current][found[0]][found[1]]
+        self.changed()
+        self._fill_added(self.working[self.current])
+        self.update_sheet()
 
     def update_sheet(self, *_):
         o = self.options()
         try:
             self.sheet = drawing.make_sheet(self.shape, **o)
-        except Exception as e:  # (a projection OpenCascade can't do)
-            self.sheet = drawing.make_sheet(None, **{**o, "names": [], "section": None})
+        except Exception as e:  # (a projection OpenCascade can't do, a section plane that misses)
+            self.sheet = drawing.make_sheet(None, **{**o, "names": [], "section": None, "details": [], "dims": []})
             self.status.setText(f"Can't draw the views: {e}")
         else:
             fit = o["scale"] is None
             note = ""
             if self.working[self.current]["section"] and not o["section"]:
                 note = " Tick the view the section is of to see it."
+            off = sum(v.dims_off for v in self.sheet.views)
+            if off:
+                note += (f" {off} dimension{'s' if off > 1 else ''} no longer end{'' if off > 1 else 's'} on corners "
+                         "(marked ?): the model changed.")
             self.status.setText((f"Scale {drawing.scale_name(self.sheet.scale)}{' (fits the paper)' if fit else ''}."
                                  if self.shape is not None else "Nothing to draw yet: make a part first.") + note)
         self.preview.sheet = self.sheet
@@ -275,8 +503,16 @@ class DrawingMixin:
             return None
         name = os.path.splitext(os.path.basename(self.path))[0] if self.path else "Untitled"
         units = "in" if getattr(self.unit, "name", "mm") == "in" else "mm"
+        planes = {}
+        for j, g in enumerate(self.doc.features[:self.doc.applied]):
+            if g.kind == "plane":
+                try:
+                    o, _x, n = construction.plane_frame(self.doc._datum_at(j, "plane", "its plane"))
+                except ValueError:
+                    continue
+                planes[j] = (g.name or f"Plane #{j}", o, n)
         dlg = DrawingDialog(self.drawing_shape(), name, units, self, os.path.dirname(self.path or ""),
-                            sheets=self.doc.drawings, changed=self.mark_dirty)
+                            sheets=self.doc.drawings, changed=self.mark_dirty, planes=planes)
         self.drawing_dialog = dlg
         dlg.setWindowModality(Qt.NonModal)
         dlg.show()

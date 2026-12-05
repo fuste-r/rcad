@@ -1,12 +1,13 @@
 """2D drawings: standard views with hidden lines, overall dimensions and hole sizes on a sheet with
 a title block, scaled to fit, and saved as SVG, PDF and DXF."""
+import math
 import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import numpy as np
 import pytest
-from build123d import Align, Box, Cylinder, Location
+from build123d import Align, Box, Cylinder, Location, Pos
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from rcad import drawing
@@ -139,4 +140,99 @@ def test_sheets_are_kept_in_the_project(monkeypatch, tmp_path):
     assert len(w.doc.drawings) == 1
     dlg.remove_sheet()  # the last one stays
     assert len(w.doc.drawings) == 1
+    dlg.close()
+
+
+def test_clip_to_a_circle():
+    line = np.array([(-10.0, 0.0), (10.0, 0.0)])
+    (piece,) = drawing.clip_circle(line, (0, 0), 4)
+    assert piece[0] == pytest.approx((-4, 0)) and piece[-1] == pytest.approx((4, 0))
+    assert drawing.clip_circle(line, (0, 20), 4) == []
+    bend = np.array([(-10.0, 0.0), (0.0, 0.0), (0.0, 10.0)])  # one piece round the corner
+    (piece,) = drawing.clip_circle(bend, (0, 0), 3)
+    assert len(piece) == 3 and piece[-1] == pytest.approx((0, 3))
+
+
+def test_section_off_the_middle_details_and_hand_dimensions():
+    part = Box(60, 40, 20) - Pos(15, 0, 0) * Cylinder(5, 30)
+    mid = drawing.make_sheet(part, section="front")
+    s = drawing.make_sheet(part, section="front", section_at=-15.0,
+                           details=[{"view": "top", "at": [15, 0, 10], "r": 8, "zoom": 3}],
+                           dims=[{"view": "front", "a": [-30, -20, -10], "b": [30, -20, 10], "at": [0, 0, 25]},
+                                 {"view": "top", "a": [-30, -20, 10], "b": [30, 20, 10], "at": [0, 30, 0],
+                                  "kind": "aligned"}])
+    cut = lambda sheet: next(p for p, style in sheet.lines if style == "cut")
+    top = next(v for v in s.views if v.name == "top")
+    top_of = lambda sheet: next(v for v in sheet.views if v.name == "top")
+    rise = lambda sheet: (cut(sheet)[0][1] - top_of(sheet).at[1]) / sheet.scale
+    assert rise(s) - rise(mid) == pytest.approx(15)  # 15 mm back: up the top view
+    section = next(v for v in s.views if v.name == "front")
+    assert not section.dims_off and section.cut_at[1] == pytest.approx(15)
+    detail = next(v for v in s.views if v.parent)
+    assert detail.label == "Detail F (3:1)" and detail.parent == "top" and detail.zoom == 3
+    assert len(detail.circles) == 1 and detail.at[0] > top.at[0]  # the hole, in a column to the right
+    texts = [t[2] for t in s.texts]
+    assert "F" in texts and "Ø10" in texts and "72.11" in texts and texts.count("60") >= 3
+    aligned = next(t for t in s.texts if t[2] == "72.11")
+    assert aligned[5] == pytest.approx(math.degrees(math.atan2(40, 60)))
+    assert drawing.section_offset(part, "front", (0, 12, 0), (0, 1, 0)) == pytest.approx(-12)
+    assert drawing.section_offset(part, "front", (0, 0, 0), (1, 0, 0)) is None
+    with pytest.raises(ValueError, match="misses"):
+        drawing.make_sheet(part, section="front", section_at=50)
+    smaller = Box(50, 40, 20)  # the model changed: the dimension's ends are off its corners
+    s = drawing.make_sheet(smaller, dims=[{"view": "front", "a": [-30, -20, -10], "b": [30, -20, 10],
+                                          "at": [0, 0, 25]}])
+    assert next(v for v in s.views if v.name == "front").dims_off == 1 and "60 ?" in [t[2] for t in s.texts]
+
+
+def test_placing_dimensions_and_details_in_the_window(monkeypatch):
+    QApplication.instance() or QApplication([])
+    from rcad.app import MainWindow
+    from rcad.construction import new_plane
+    from rcad.kernel import Document, Feature
+    from rcad.sketch import Sketch, standard_plane
+    w = MainWindow()
+    sk = Sketch(standard_plane("XY"))
+    sk.add_rect(0, 0, 40, 30)
+    w.doc = Document([Feature("sketch", sketch=sk), Feature("extrude", sketch_ref=0, value=10),
+                      Feature("plane", "Back", datum={**new_plane("offset", "XZ"), "dist": -10.0})])
+    w.rebuild()
+    assert not w.doc.errors, w.doc.errors
+    dlg = w.open_drawing()
+    dlg.dims.setChecked(False)
+    front = next(v for v in dlg.sheet.views if v.name == "front")
+    corners = front.corners()
+    a = min(corners, key=lambda p: (p[0], p[1]))
+    b = max(corners, key=lambda p: (p[0], -p[1]))
+    on = lambda v, p: tuple(v.paper([p], dlg.sheet.scale)[0])
+    dlg.start_picking("dim")
+    dlg.on_paper_click(*(np.asarray(on(front, a)) + 1.0))  # near enough: snaps to the corner
+    dlg.on_paper_click(*on(front, b))
+    assert len(dlg.preview.marks) == 2
+    dlg.on_paper_click(*on(front, (0, -12)))
+    (dm,) = w.doc.drawings[0]["dims"]
+    assert dm["view"] == "front" and dm["kind"] == "auto" and dlg.picking is None
+    assert "40" in [t[2] for t in dlg.sheet.texts]
+    top = next(v for v in dlg.sheet.views if v.name == "top")
+    dlg.zoom.setCurrentIndex(dlg.zoom.findData(4))
+    dlg.start_picking("detail")
+    dlg.on_paper_click(*on(top, (20, 15)))  # the corner at x 40, y 30
+    dlg.on_paper_click(*on(top, (20, 10)))
+    (dt,) = w.doc.drawings[0]["details"]
+    assert dt["r"] == pytest.approx(5) and dt["zoom"] == 4 and dt["at"][:2] == pytest.approx([40, 30])
+    assert any(v.label == "Detail F (4:1)" for v in dlg.sheet.views)
+    assert dlg.added.count() == 2
+    dlg.added.setCurrentRow(0)
+    dlg.zoom.setCurrentIndex(dlg.zoom.findData(2))
+    assert w.doc.drawings[0]["details"][0]["zoom"] == 2
+    dlg.section.setCurrentIndex(dlg.section.findData("front"))
+    assert dlg.through.count() == 2 and dlg.through.itemText(1) == "Back"
+    dlg.through.setCurrentIndex(1)
+    dlg.section_at.setValue(5.0)
+    o = dlg.options()
+    assert o["section_at"] == pytest.approx(5 + 5)  # (the plane at y 10 is 5 in front of the middle)
+    assert dlg.sheet.views[0].cut_at[1] == pytest.approx(5)
+    dlg.added.setCurrentRow(1)
+    dlg.remove_added()
+    assert w.doc.drawings[0]["dims"] == [] and dlg.added.count() == 1
     dlg.close()
