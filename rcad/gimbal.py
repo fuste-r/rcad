@@ -116,19 +116,16 @@ def draw(view):
     active = view._gimbal_drag["key"] if view._gimbal_drag else None
     GL.glDisable(GL.GL_LIGHTING)
     GL.glDisable(GL.GL_DEPTH_TEST)
+    from .gl_buffers import draw_strips
+    gpu = view.gpu if getattr(view, "use_gpu", False) and view.gpu.ready() else None
     for h in spec["handles"]:
         pts = handle_points(view, spec, h)
-        GL.glLineWidth(4 if h["key"] == active else 2.5)
-        GL.glColor3f(*h["color"])
-        GL.glBegin(GL.GL_LINE_STRIP)
-        for p in pts:
-            GL.glVertex3f(*p)
-        GL.glEnd()
+        big = h["key"] == active
+        GL.glLineWidth(4 if big else 2.5)
+        draw_strips(gpu, [np.asarray(pts, float)], [tuple(h["color"])])
         if h["kind"] == "arrow":  # its tip
-            GL.glPointSize(11 if h["key"] == active else 9)
-            GL.glBegin(GL.GL_POINTS)
-            GL.glVertex3f(*pts[-1])
-            GL.glEnd()
+            GL.glPointSize(11 if big else 9)
+            draw_strips(gpu, [np.asarray(pts[-1:], float)], [tuple(h["color"])], GL.GL_POINTS)
     GL.glPointSize(1)
     GL.glLineWidth(1)
     GL.glEnable(GL.GL_DEPTH_TEST)

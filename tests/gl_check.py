@@ -69,6 +69,24 @@ def main():
     w.refresh()
     v.grabFramebuffer()
     out["uploads_new_mesh"] = v.gpu.uploads - before
+    # a sketch being drawn: its curves, points and a preview, streamed in batches
+    sk = Sketch(standard_plane("XY"))
+    sk.add_rect(0, 0, 40, 30)
+    sk.add_circle(sk.add_point(20, 15), 6)
+    sk.construction.add(("l", 0))
+    w.doc = Document([Feature("sketch", sketch=sk)])
+    w.rebuild()
+    w.enter_sketch(0)
+    v.camera.look_at_plane((20, 15, 0), (0, 0, 1), (1, 0, 0), 80)
+    v.sketch_sel = {("c", 0), ("p", 1)}
+    v.preview = [[(0, 0, 0), (20, 40, 0)]]
+    before = v.gpu.streamed
+    v.use_gpu = True
+    new = pixels(v.grabFramebuffer())
+    out["streamed"] = v.gpu.streamed - before
+    v.use_gpu = False
+    old = pixels(v.grabFramebuffer())
+    diffs["sketch"] = [int((abs(new - old).max(axis=2) > 24).sum()), int(new.size // 3)]
     out["diffs"] = diffs
     print("RESULT " + json.dumps(out))
     w._worker.close()

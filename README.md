@@ -34,7 +34,7 @@ rcad            # or: python -m rcad
 
 On Wayland with NVIDIA, if the OpenGL context fails to create, try `QT_QPA_PLATFORM=xcb rcad`.
 
-The model is kept on the graphics card (vertex and index buffers, sent again only when the model or its looks change) and lit per pixel by a small GLSL 1.20 shader; edges are drawn in one call. Where the driver can't do that, the view draws the older way by itself; set `RCAD_NO_GPU_BUFFERS=1` to force the older way (to compare, or work round a driver). On a plate with 361 holes (183,000 triangles, 1,095 edges) under software OpenGL, a frame with edges went from 45 to 21 ms, hidden lines from 70 to 20 ms and wireframe from 29 to 3 ms; shaded alone is the same there (the software rasteriser is the cost), and on a real graphics card it saves sending about 20 MB of triangles every frame.
+The model is kept on the graphics card (vertex and index buffers, sent again only when the model or its looks change) and lit per pixel by a small GLSL 1.20 shader; edges are drawn in one call. Where the driver can't do that, the view draws the older way by itself; set `RCAD_NO_GPU_BUFFERS=1` to force the older way (to compare, or work round a driver). On a plate with 361 holes (183,000 triangles, 1,095 edges) under software OpenGL, a frame with edges went from 45 to 21 ms, hidden lines from 70 to 20 ms and wireframe from 29 to 3 ms; shaded alone is the same there (the software rasteriser is the cost), and on a real graphics card it saves sending about 20 MB of triangles every frame. The overlays (the sketch being drawn, previews, the grid, plane outlines, gimbals) are gathered with numpy and sent a batch at a time: a sketch of 600 lines, 120 circles and 60 arcs went from 26 to 6 ms a frame.
 
 ## Controls
 

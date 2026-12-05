@@ -18,7 +18,7 @@ from .sketch import Sketch
 from .theme import LIGHT, Theme
 from .units import MM, Unit
 from . import reference_images_gl, rendering, section_view
-from .gl_buffers import Buffers
+from .gl_buffers import Buffers, draw_strips, plane_points
 from .touch import TouchMixin
 from .value_box import ValueBox, format_angle
 
@@ -619,7 +619,20 @@ class Viewport(TouchMixin, QOpenGLWidget):
         GL.glDisable(GL.GL_COLOR_LOGIC_OP)
         GL.glPolygonMode(GL.GL_FRONT_AND_BACK, GL.GL_FILL)
 
+    def _gl_usable(self) -> bool:
+        """Whether there is an OpenGL context to draw with (there isn't on a headless platform)."""
+        ctx = self.context()
+        if ctx is None or not ctx.isValid():
+            return False
+        try:  # (Qt may have a context PyOpenGL can't use, e.g. headless; ask PyOpenGL)
+            from OpenGL import contextdata
+            return bool(contextdata.getContext())
+        except Exception:
+            return False
+
     def paintGL(self):
+        if not self._gl_usable():
+            return  # (nothing to draw with: a headless test, say)
         self._reset_gl_state()
         GL.glClearColor(*self.theme.background, 1)
         GL.glClear(GL.GL_COLOR_BUFFER_BIT | GL.GL_DEPTH_BUFFER_BIT)
@@ -663,26 +676,22 @@ class Viewport(TouchMixin, QOpenGLWidget):
         step = self._grid_step()
         n = 10
         pl = self.sketch.plane if self.sketch else None
+        key = (float(step), None if pl is None else (tuple(pl.origin), tuple(pl.xdir), tuple(pl.normal)))
+        if getattr(self, "_grid", (None,))[0] != key:  # (made again only when the step or plane changes)
+            k = np.arange(-n, n + 1) * step
+            ends = np.concatenate([np.stack([np.c_[k, np.full_like(k, -n * step)], np.c_[k, np.full_like(k, n * step)]], 1),
+                                   np.stack([np.c_[np.full_like(k, -n * step), k], np.c_[np.full_like(k, n * step), k]], 1)])
+            uv = ends.reshape(-1, 2)
+            pts = plane_points(pl, uv) if pl is not None else np.c_[uv, np.zeros(len(uv))]
+            self._grid = (key, list(pts.reshape(-1, 2, 3)))
+        gpu = self.gpu if self.use_gpu and self.gpu.ready() else None
         GL.glLineWidth(1)
-        GL.glColor3f(*self.theme.grid)
-        GL.glBegin(GL.GL_LINES)
-        for i in range(-n, n + 1):
-            for a, b in (((i * step, -n * step), (i * step, n * step)), ((-n * step, i * step), (n * step, i * step))):
-                if pl:
-                    GL.glVertex3f(*pl.to3d(*a))
-                    GL.glVertex3f(*pl.to3d(*b))
-                else:
-                    GL.glVertex3f(a[0], a[1], 0)
-                    GL.glVertex3f(b[0], b[1], 0)
-        GL.glEnd()
+        lines = self._grid[1]
+        draw_strips(gpu, lines, [tuple(self.theme.grid)] * len(lines), GL.GL_LINES)
         GL.glLineWidth(2)
-        GL.glBegin(GL.GL_LINES)
         ext = step * n
-        for col, vec in (((0.85, 0.2, 0.2), (ext, 0, 0)), ((0.2, 0.7, 0.2), (0, ext, 0)), ((0.2, 0.3, 0.9), (0, 0, ext))):
-            GL.glColor3f(*col)
-            GL.glVertex3f(0, 0, 0)
-            GL.glVertex3f(*vec)
-        GL.glEnd()
+        axes = [np.array([(0, 0, 0), vec], float) for vec in ((ext, 0, 0), (0, ext, 0), (0, 0, ext))]
+        draw_strips(gpu, axes, [(0.85, 0.2, 0.2), (0.2, 0.7, 0.2), (0.2, 0.3, 0.9)], GL.GL_LINES)
         GL.glLineWidth(1)
         GL.glEnable(GL.GL_LIGHTING)
 
@@ -1136,17 +1145,15 @@ class Viewport(TouchMixin, QOpenGLWidget):
         GL.glDisable(GL.GL_POLYGON_OFFSET_FILL)
         GL.glDepthMask(GL.GL_TRUE)
         GL.glDisable(GL.GL_BLEND)
-        for name in keys:
-            if name == self.sel_plane:
-                GL.glColor3f(*t.face_select)
-                GL.glLineWidth(2)
-            else:
-                GL.glColor3f(*(t.datum_hover if name == self.hover_plane else t.datum_edge))
-                GL.glLineWidth(1)
-            GL.glBegin(GL.GL_LINE_LOOP)
-            for p in self._corners(name):
-                GL.glVertex3f(*p)
-            GL.glEnd()
+        gpu = self.gpu if self.use_gpu and self.gpu.ready() else None
+        loop = lambda name: np.vstack([np.asarray(self._corners(name), float), np.asarray(self._corners(name), float)[:1]])
+        rest = [name for name in keys if name != self.sel_plane]
+        GL.glLineWidth(1)
+        draw_strips(gpu, [loop(name) for name in rest],
+                    [tuple(t.datum_hover if name == self.hover_plane else t.datum_edge) for name in rest])
+        if self.sel_plane in keys:
+            GL.glLineWidth(2)
+            draw_strips(gpu, [loop(self.sel_plane)], [tuple(t.face_select)])
         GL.glLineWidth(1)
         GL.glEnable(GL.GL_LIGHTING)
 
@@ -1294,70 +1301,67 @@ class Viewport(TouchMixin, QOpenGLWidget):
         GL.glEnable(GL.GL_LIGHTING)
 
     def _draw_sketch_geometry(self, sk: Sketch, selected: set, base_color):
+        """A sketch's curves and points, gathered into a few arrays and drawn a batch at a time (solid
+        curves, dashed construction curves, points), each in its colour."""
         pl = sk.plane
-        world = np.array([pl.to3d(*p) for p in sk.points]).reshape(-1, 3)
+        world = plane_points(pl, sk.points) if len(sk.points) else np.zeros((0, 3))
 
         focus = next((c for c in (self.dim_hover, self.dim_active, self.sel_constraint) if c is not None), None)
         measured = self.dim_items(focus) if sk is self.sketch else set()
         measured_color = self.mark_color(sk.constraints[focus].kind) if measured else self.DIM_COLOR
-
         projected = sk.projected_items()
+        select, faded = tuple(self.theme.sketch_select), tuple(base_color)
 
         def col(kind, i):
             if (kind, i) in measured:
-                GL.glColor3f(*measured_color)  # in the label's colour: what it measures or holds
-            elif (kind, i) in selected:
-                GL.glColor3f(*self.theme.sketch_select)
-            else:  # projected model edges in their own colour
-                GL.glColor3f(*(self.PROJECTED if (kind, i) in projected else base_color))
+                return tuple(measured_color)  # in the label's colour: what it measures or holds
+            if (kind, i) in selected:
+                return select
+            return tuple(self.PROJECTED) if (kind, i) in projected else faded  # projected model edges in their own colour
+
+        solid, dashed = ([], []), ([], [])
 
         def stroke(kind, i, pts):
-            """A curve; construction geometry is thin and dashed."""
-            col(kind, i)
-            dashed = sk.is_construction(kind, i)
-            GL.glLineWidth(1.5 if dashed else 2.5)
-            if dashed:
-                GL.glEnable(GL.GL_LINE_STIPPLE)
-                GL.glLineStipple(3, 0x5555)
-            GL.glBegin(GL.GL_LINE_STRIP)
-            for p in pts:
-                GL.glVertex3f(*p)
-            GL.glEnd()
-            if dashed:
-                GL.glDisable(GL.GL_LINE_STIPPLE)
+            group = dashed if sk.is_construction(kind, i) else solid  # construction: thin and dashed
+            group[0].append(pts)
+            group[1].append(col(kind, i))
 
         for i, (a, b) in enumerate(sk.lines):
-            stroke("l", i, (world[a], world[b]))
+            stroke("l", i, world[[a, b]])
+        t = np.linspace(0, 2 * np.pi, 65)
+        ring = np.c_[np.cos(t), np.sin(t)]
         for i, (c, r) in enumerate(sk.circles):
-            stroke("c", i, self._circle_world(pl, sk.points[c], r))
+            stroke("c", i, plane_points(pl, np.asarray(sk.points[c], float) + r * ring))
         for i in range(len(sk.arcs)):
-            stroke("a", i, [pl.to3d(*q) for q in sk.arc_polyline(i)])
+            stroke("a", i, plane_points(pl, sk.arc_polyline(i)))
         for i in range(len(sk.splines)):
-            stroke("s", i, [pl.to3d(*q) for q in sk.spline_polyline(i)])
+            stroke("s", i, plane_points(pl, sk.spline_polyline(i)))
         for i in range(len(sk.ellipses)):
-            stroke("e", i, [pl.to3d(*q) for q in sk.ellipse_polyline(i)])
+            stroke("e", i, plane_points(pl, sk.ellipse_polyline(i)))
         for i in range(len(sk.texts)):
             for poly in sk.text_polylines(i):
-                stroke("t", i, [pl.to3d(*q) for q in poly])
+                stroke("t", i, plane_points(pl, poly))
+        gpu = self.gpu if self.use_gpu and self.gpu.ready() else None
+        GL.glLineWidth(2.5)
+        draw_strips(gpu, *solid)
+        if dashed[0]:
+            GL.glLineWidth(1.5)
+            GL.glEnable(GL.GL_LINE_STIPPLE)
+            GL.glLineStipple(3, 0x5555)
+            draw_strips(gpu, *dashed)
+            GL.glDisable(GL.GL_LINE_STIPPLE)
         if sk is self.sketch and sk.ellipses:  # while editing: each ellipse's axes, faint and dashed
             GL.glLineWidth(1)
             GL.glEnable(GL.GL_LINE_STIPPLE)
             GL.glLineStipple(2, 0x3333)
-            GL.glColor3f(*(0.5 * np.asarray(base_color) + 0.5 * np.asarray(self.theme.background)))
-            GL.glBegin(GL.GL_LINES)
-            for c, a, b, *_ in sk.ellipses:
-                for end in (a, b):
-                    GL.glVertex3f(*world[c])
-                    GL.glVertex3f(*world[end])
-            GL.glEnd()
+            axes = [world[[c, end]] for c, a, b, *_ in sk.ellipses for end in (a, b)]
+            draw_strips(gpu, axes, [tuple(0.5 * np.asarray(base_color) + 0.5 * np.asarray(self.theme.background))]
+                        * len(axes))
             GL.glDisable(GL.GL_LINE_STIPPLE)
         GL.glLineWidth(2.5)
         GL.glPointSize(8)
-        GL.glBegin(GL.GL_POINTS)
-        for i, p in enumerate(world):
-            col("p", i)
-            GL.glVertex3f(*p)
-        GL.glEnd()
+        if len(world):
+            draw_strips(gpu, [world], [col("p", i) for i in range(len(world))], GL.GL_POINTS)
 
     def _draw_sketch(self):
         sk = self.sketch
@@ -1390,22 +1394,15 @@ class Viewport(TouchMixin, QOpenGLWidget):
             self._draw_sketch_geometry(sk, self.sketch_sel, self.theme.sketch)
         if sk is not None and self.snap_mark is not None:
             self._draw_snap_mark(self.snap_mark)
+        gpu = self.gpu if self.use_gpu and self.gpu.ready() else None
         if sk is not None and self.trim_preview:
-            GL.glColor3f(*self.DIM_COLOR)
             GL.glLineWidth(4)
-            for poly in self.trim_preview:
-                GL.glBegin(GL.GL_LINE_STRIP)
-                for p in poly:
-                    GL.glVertex3f(*p)
-                GL.glEnd()
-            GL.glLineWidth(1)
-        GL.glColor3f(*self.theme.preview)
-        GL.glLineWidth(1.5)
-        for poly in self.preview:
-            GL.glBegin(GL.GL_LINE_STRIP)
-            for p in poly:
-                GL.glVertex3f(*p)
-            GL.glEnd()
+            polys = [np.asarray(p, float).reshape(-1, 3) for p in self.trim_preview]
+            draw_strips(gpu, polys, [self.DIM_COLOR] * len(polys))
+        if self.preview:
+            GL.glLineWidth(1.5)
+            polys = [np.asarray(p, float).reshape(-1, 3) for p in self.preview]
+            draw_strips(gpu, polys, [tuple(self.theme.preview)] * len(polys))
         GL.glLineWidth(1)
         GL.glEnable(GL.GL_DEPTH_TEST)
         GL.glEnable(GL.GL_LIGHTING)

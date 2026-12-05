@@ -1,6 +1,6 @@
 """The model drawn from buffers on the graphics card (gl_buffers): it looks the same as drawing it
-the old way, the buffers aren't sent again while only the view turns, and without OpenGL the view
-falls back to the old way."""
+the old way, the buffers aren't sent again while only the view turns, the sketch overlay is streamed
+in batches and looks the same, and without OpenGL the view falls back to the old way."""
 import json
 import os
 import shutil
@@ -12,8 +12,14 @@ import pytest
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
-def test_without_a_gl_context_the_buffers_say_no():
+def test_without_a_gl_context_the_buffers_say_no(monkeypatch):
+    from OpenGL import contextdata, error
     from rcad.gl_buffers import Buffers
+
+    def none(*_a):
+        raise error.Error("Attempt to retrieve context when no valid context")
+
+    monkeypatch.setattr(contextdata, "getContext", none)  # (whatever earlier tests left current)
     b = Buffers()
     assert b.ready() is False and b.ok is False and b.why
     b.release()  # (nothing to give back)
@@ -36,6 +42,7 @@ def test_buffers_draw_what_the_old_way_drew():
     assert got["ok"], got["why"]
     assert got["uploads_turning"] == 0  # turning the view sends nothing again
     assert got["uploads_new_mesh"] >= 3  # a new model: vertices, normals, edges
+    assert got["streamed"] >= 4  # the sketch's curves, points and preview went as streamed batches
     for style, (off, total) in got["diffs"].items():
         # (lit per pixel, not per corner: a few pixels of highlight shift on shaded faces)
         assert off <= total * 0.001, (style, off)

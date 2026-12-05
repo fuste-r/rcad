@@ -4,6 +4,9 @@ the edges are drawn a whole batch at a time rather than point by point. Bodies a
 small shader that uses the same lights and materials as the fixed pipeline (so the Rendered style's
 three lights, a section's clipping plane and two-sided lighting work as before).
 
+Overlays that change from frame to frame (the sketch being drawn, previews) are gathered into a few
+arrays with numpy and sent as a stream: one call for all of a kind, instead of one per point.
+
 When the card or driver can't do buffers or shaders, `Buffers.ok` is False and the view draws the
 way it did before (vertex arrays from memory)."""
 from __future__ import annotations
@@ -67,11 +70,14 @@ class Buffers:
         self.edge_first = np.zeros(0, np.int32)  # first vertex of each edge's line strip
         self.edge_count = np.zeros(0, np.int32)
         self.uploads = 0  # buffers filled (for tests: what is sent again and what isn't)
+        self.streamed = 0  # overlay arrays streamed
 
     # -- setting up
     def ready(self) -> bool:
         if self.ok is None:
             try:
+                from OpenGL import contextdata
+                contextdata.getContext()  # (raises when PyOpenGL has no context to draw with)
                 self.program = _program(VERTEX, FRAGMENT)
                 self._lights = GL.glGetUniformLocation(self.program, "lights")
                 self.ok = True
@@ -182,6 +188,18 @@ class Buffers:
                              np.ascontiguousarray(self.edge_count[which]), len(which))
         GL.glDisableClientState(GL.GL_VERTEX_ARRAY)
 
+    # -- overlays (sent again each frame)
+    def stream(self, name: str, array: np.ndarray) -> int:
+        """`array` into buffer `name`, sent again each time (for what changes every frame)."""
+        held = self.arrays.get(name)
+        buf = held[1] if held is not None else int(GL.glGenBuffers(1))
+        GL.glBindBuffer(GL.GL_ARRAY_BUFFER, buf)
+        GL.glBufferData(GL.GL_ARRAY_BUFFER, array.nbytes, array, GL.GL_STREAM_DRAW)
+        GL.glBindBuffer(GL.GL_ARRAY_BUFFER, 0)
+        self.arrays[name] = (None, buf)  # (never matches an array: always sent again)
+        self.streamed += 1
+        return buf
+
     # -- letting go
     def release_ids(self):
         if self.ids:
@@ -221,3 +239,46 @@ def _program(vertex: str, fragment: str) -> int:
         GL.glDeleteShader(s)
     return int(p)
 
+
+def draw_strips(buffers: Buffers | None, strips: list, colours, mode=GL.GL_LINE_STRIP):
+    """Polylines (each an (N, 3) array) in one call, each in its colour (RGB, one per strip, or one per
+    point when there are as many colours as points), from a
+    streamed buffer when `buffers` can, else from memory. The line width and stipple are the caller's."""
+    cols = np.asarray(colours, np.float32).reshape(-1, 3)
+    per_point = len(cols) == sum(len(s) for s in strips) and len(cols) != len(strips)
+    if not per_point:  # one colour a strip: (drop those too short to draw, with their colours)
+        keep = [k for k, s in enumerate(strips) if len(s) > (0 if mode == GL.GL_POINTS else 1)]
+        strips, cols = [strips[k] for k in keep], cols[keep]
+    if not strips:
+        return
+    counts = np.array([len(s) for s in strips], np.int32)
+    first = np.concatenate([[0], np.cumsum(counts)[:-1]]).astype(np.int32)
+    verts = np.ascontiguousarray(np.concatenate(strips), dtype=np.float32)
+    if not per_point:
+        cols = np.repeat(cols, counts, axis=0)
+    cols = np.ascontiguousarray(cols)
+    gpu = buffers is not None and buffers.ok
+    GL.glEnableClientState(GL.GL_VERTEX_ARRAY)
+    GL.glEnableClientState(GL.GL_COLOR_ARRAY)
+    if gpu:
+        GL.glBindBuffer(GL.GL_ARRAY_BUFFER, buffers.stream("overlay_verts", verts))
+        GL.glVertexPointer(3, GL.GL_FLOAT, 0, None)
+        GL.glBindBuffer(GL.GL_ARRAY_BUFFER, buffers.stream("overlay_colours", cols))
+        GL.glColorPointer(3, GL.GL_FLOAT, 0, None)
+        GL.glBindBuffer(GL.GL_ARRAY_BUFFER, 0)
+    else:
+        GL.glVertexPointer(3, GL.GL_FLOAT, 0, verts)
+        GL.glColorPointer(3, GL.GL_FLOAT, 0, cols)
+    if mode == GL.GL_POINTS:
+        GL.glDrawArrays(GL.GL_POINTS, 0, len(verts))
+    else:
+        GL.glMultiDrawArrays(mode, first, counts, len(strips))
+    GL.glDisableClientState(GL.GL_COLOR_ARRAY)
+    GL.glDisableClientState(GL.GL_VERTEX_ARRAY)
+
+
+def plane_points(plane, uv) -> np.ndarray:
+    """Sketch-plane (u, v) points -> world points, all at once."""
+    uv = np.asarray(uv, float).reshape(-1, 2)
+    o, x, y = (np.asarray(t, float) for t in (plane.origin, plane.xdir, plane.ydir))
+    return o + np.outer(uv[:, 0], x) + np.outer(uv[:, 1], y)
