@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .constraints import ConstraintsMixin
+from .constraints import CONSTRAINT_LABELS, ConstraintEditor
 from .dialogs import VariablesDialog
 from .files import FilesMixin
 from .kernel import Document, Feature
@@ -65,7 +65,7 @@ from .viewport import Viewport
 __all__ = ['MainWindow', 'main', 'Document', 'VariablesDialog']
 
 
-class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin, ConstraintsMixin, ModelToolsMixin, SessionsMixin,
+class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin, ModelToolsMixin, SessionsMixin,
                  ConstructionMixin, ShortcutsMixin, LooksMixin, RebuildMixin, HistoryPanelMixin, SplineToolMixin, ChamferToolMixin, SplitToolMixin, SavedViewsMixin, OnboardingMixin, NavigationMixin, DisplayMixin,
                  HoverPreviewMixin, VariableTagsMixin, TutorialMixin, GimbalMixin, ItemsPanelMixin, SketchTextMixin,
                  ReferenceImagesMixin, DrawingMixin, AssemblyMixin, QMainWindow):
@@ -89,9 +89,32 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
     def sketch_fillet(self):
         return self.sketcher.sketch_fillet()
 
+    # the constraint editor's: its commands, and the last dimension menu
+    CONSTRAINT_LABELS = CONSTRAINT_LABELS
+    dimension_menu = property(lambda self: self.constraint_editor.menu)
+
+    def add_constraint(self, kind):
+        return self.constraint_editor.add_constraint(kind)
+
+    def edit_constraint(self, item):
+        return self.constraint_editor.edit_constraint(item)
+
+    def edit_dimension(self, i: int):
+        return self.constraint_editor.edit_dimension(i)
+
+    def delete_dimension(self, i: int):
+        return self.constraint_editor.delete_dimension(i)
+
+    def select_constraint(self, i: int):
+        return self.constraint_editor.select_constraint(i)
+
+    def delete_constraint(self):
+        return self.constraint_editor.delete_constraint()
+
     def __init__(self):
         super().__init__()
         self.sketcher = SketchEditor(self)  # drawing in a sketch (see sketch_editor)
+        self.constraint_editor = ConstraintEditor(self)  # its constraints and dimensions (see constraints)
         self.exploded = 0.0  # 💥 Explode's spread (0: the bodies where they are)
         self.doc = Document()
         self._init_rebuilding()
@@ -124,7 +147,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
         self.view.planes_toggled.connect(self._on_planes_toggled)
         self.view.construction_key.connect(self.toggle_construction)
         self.view.dim_clicked.connect(self.edit_dimension)
-        self.view.dim_menu.connect(self._dimension_menu)
+        self.view.dim_menu.connect(self.constraint_editor.dimension_menu_at)
         self.view.mark_clicked.connect(self.select_constraint)
         self.view.delete_key.connect(self.delete_selection)
         self.view.fillet_commit.connect(self.on_fillet_commit)
@@ -214,10 +237,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
         self._undo: list[dict] = []
         self._redo: list[dict] = []
         self._restoring = False
-        self._mirror_axis = None   # (a_idx, b_idx, line_idx) for symmetry tool
-        self._mirroring = False
         self.selection_menu = None  # the last right-click tools menu
-        self.dimension_menu = None  # the last right-click menu of a dimension on the sketch
         self._sketch_undo: dict[int, list[dict]] = {}
         self._sketch_redo: dict[int, list[dict]] = {}
         self._sketch_restoring = False
@@ -415,7 +435,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
             text, kind = item
             constraints.append(act(text, lambda _=False, k=kind: self.add_constraint(k),
                                    tips.get(text, f"Add a {kind} constraint to the selection")))
-        self.marks_action = act("👁 Show constraint marks", self._toggle_marks,
+        self.marks_action = act("👁 Show constraint marks", self.constraint_editor.toggle_marks,
                                 "Small symbols beside the geometry each constraint holds", checkable=True)
         self.marks_action.setChecked(True)
         constraints += [None, self.marks_action]
@@ -881,8 +901,8 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
         for f in self.doc.features:
             if f.kind == "sketch" and (self.mode == "model" or f is self.doc.features[self.sketch_index]):
                 f.sketch.selection = []
-        self._mirror_axis = None
-        self._mirroring = False
+        self.constraint_editor.mirror_axis = None
+        self.constraint_editor.mirroring = False
         # A held drag is reverted to the pre-drag positions before re-solving
         if self.sketcher._sketch_drag_active and self.sketcher._sketch_drag_orig is not None:
             for pi, (u, v) in self.sketcher._sketch_drag_orig.items():

@@ -180,7 +180,7 @@ class ShortcutsMixin:
         """D: the dimension that fits the sketch selection (a line's length, two points' distance,
         a circle's Ø, an arc's radius)."""
         sel = sorted(self.view.sketch_sel)
-        kinds = self._sketch_quick_kinds(*([i for k, i in sel if k == c] for c in "plcase"))
+        kinds = self.constraint_editor.quick_kinds(*([i for k, i in sel if k == c] for c in "plcase"))
         kind = next((k for k in kinds if k in DIMENSIONS), None)
         if kind is None:
             self.statusBar().showMessage("Select a line, two points, two lines, a circle or an arc to dimension.", 5000)

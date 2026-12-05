@@ -106,6 +106,6 @@ def test_drawing_a_line_to_touch_and_the_button(w):
     w.set_tool("select")
     sk.add_line(sk.add_point(-20, 20), sk.add_point(20, 25))
     w.view.sketch_sel = {("l", 1), ("c", 0)}
-    assert w._sketch_quick_kinds([], [1], [0]) == ["tangent"]
+    assert w.constraint_editor.quick_kinds([], [1], [0]) == ["tangent"]
     w.add_constraint("tangent")
     assert sk.constraints[-1] == Constraint("touch_circle", [1, 0]) and _gap(sk, 1, c, 8) < 1e-6

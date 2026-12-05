@@ -152,6 +152,6 @@ def test_right_click_ends_a_mirror_pick(qapp, quiet):
     w.sketch.solve()
     w.view.sketch_sel = {("l", 0)}
     w.add_constraint("symmetry")
-    assert w._mirror_axis is not None
+    assert w.constraint_editor.mirror_axis is not None
     _right(w, (40, 40, 0))
-    assert w._mirror_axis is None and w.mode == "sketch"
+    assert w.constraint_editor.mirror_axis is None and w.mode == "sketch"

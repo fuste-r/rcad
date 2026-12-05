@@ -121,5 +121,6 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 - [ ] Picking on the graphics card for very large models (it is done with numpy on the CPU).
 - [x] Split the large application module into focused UI, interaction, and document modules without changing behavior (mixins on MainWindow: `constraints`, `selection`, `model_tools`, `sessions`, `files`, `dialogs`).
 - [x] The sketch editor is an object of its own (`sketch_editor.SketchEditor`, `MainWindow.sketcher`): it holds what is being drawn and reaches the window through `win`; the window keeps its commands as one-line calls and `tool`/`pending` as properties.
-- [ ] Turn the next mixins into objects the same way: constraints, then the spline, chamfer and split sketch tools (which share the editor's state).
+- [x] Constraints are an object of their own too (`constraints.ConstraintEditor`, `MainWindow.constraint_editor`), with the mirror (symmetry) state; the window keeps its commands as one-line calls.
+- [ ] Turn the spline, chamfer and split sketch tools into objects the same way (they share the sketch editor's state).
 - [ ] Review dependency licensing, including the SolveSpace/libslvs integration, and choose and document rCad's license before distributing builds.

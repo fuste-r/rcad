@@ -1,5 +1,9 @@
 """Sketch constraints: adding them (refusing ones that clash), dimensions edited on the sketch,
-constraint marks, and mirroring."""
+constraint marks, and mirroring.
+
+An object of its own (MainWindow.constraint_editor), like the sketch editor: it reaches the window
+(the sketch, the view, the undo history, the settings bar) through `win`, and the window's menus and
+keys call its commands."""
 from __future__ import annotations
 
 import math
@@ -11,31 +15,40 @@ from .sketch import Constraint, CONSTRAINT_KINDS, QUANTITY, line_angle, reflect_
 from .typed_values import keepable, names_variable
 from .tool_bar import Number, Words
 
+# what each constraint is called (in menus, the tools beside the selection and messages)
+CONSTRAINT_LABELS = {
+    "horizontal": "Horizontal", "vertical": "Vertical", "coincident": "Coincident", "parallel": "Parallel",
+    "perpendicular": "Perpendicular", "equal": "Equal", "distance": "Distance", "spacing": "Spacing",
+    "diameter": "Diameter", "expression": "Expression", "fixed": "Fixed", "point_on_line": "Point on line",
+    "midpoint": "Midpoint", "point_on_circle": "Point on circle", "point_on_arc": "Point on arc",
+    "radius": "Radius", "tangent": "Tangent", "concentric": "Concentric", "angle": "Angle",
+    "equal_radius": "Equal radius", "equal_radius_ca": "Equal radius", "equal_radius_aa": "Equal radius",
+    "radius_gap": "Offset", "touch_circle": "Tangent", "touch_arc": "Tangent",
+    "point_on_spline": "Point on spline", "point_on_ellipse": "Point on ellipse",
+}
 
-class ConstraintsMixin:
-    """Sketch constraints: adding them (refusing ones that clash), dimensions edited on the sketch, constraint marks, and mirroring. Mixed into MainWindow."""
+
+class ConstraintEditor:
+    """Constraints on the sketch being edited (see the module's docstring)."""
+
+    def __init__(self, win):
+        self.win = win
+        self.mirror_axis = None  # (a_idx, b_idx, line_idx) for the symmetry tool
+        self.mirroring = False
+        self.menu = None  # the last right-click menu of a dimension on the sketch
+        self._conflict_token = 0
 
     # ---- quick buttons beside the selection
-    CONSTRAINT_LABELS = {
-        "horizontal": "Horizontal", "vertical": "Vertical", "coincident": "Coincident", "parallel": "Parallel",
-        "perpendicular": "Perpendicular", "equal": "Equal", "distance": "Distance", "spacing": "Spacing",
-        "diameter": "Diameter", "expression": "Expression", "fixed": "Fixed", "point_on_line": "Point on line",
-        "midpoint": "Midpoint", "point_on_circle": "Point on circle", "point_on_arc": "Point on arc",
-        "radius": "Radius", "tangent": "Tangent", "concentric": "Concentric", "angle": "Angle",
-        "equal_radius": "Equal radius", "equal_radius_ca": "Equal radius", "equal_radius_aa": "Equal radius",
-        "radius_gap": "Offset", "touch_circle": "Tangent", "touch_arc": "Tangent",
-        "point_on_spline": "Point on spline", "point_on_ellipse": "Point on ellipse",
-    }
 
-    def _sketch_quick_kinds(self, pts, lines, circles, arcs=(), splines=(), ellipses=()) -> list[str]:
+    def quick_kinds(self, pts, lines, circles, arcs=(), splines=(), ellipses=()) -> list[str]:
         """Constraints that fit a sketch selection, likeliest first (same rules as add_constraint)."""
         if ellipses:
             if len(ellipses) == 1 and len(pts) == 1 and not (lines or circles or arcs or splines):
-                return [] if pts[0] in self.sketch.ellipses[ellipses[0]][1:] else ["point_on_ellipse"]
+                return [] if pts[0] in self.win.sketch.ellipses[ellipses[0]][1:] else ["point_on_ellipse"]
             return []
         if splines:
             if len(splines) == 1 and len(pts) == 1 and not (lines or circles or arcs):
-                return [] if pts[0] in self.sketch.splines[splines[0]] else ["point_on_spline"]
+                return [] if pts[0] in self.win.sketch.splines[splines[0]] else ["point_on_spline"]
             return ["tangent"] if len(splines) == 1 and len(lines) == 1 and not (pts or circles or arcs) else []
         if len(arcs) + len(circles) > 2 and not pts and not lines:
             return ["equal_radius"]
@@ -57,7 +70,7 @@ class ConstraintsMixin:
             if len(lines) == 1:
                 return ["distance", "horizontal", "vertical"]
             if len(lines) == 2:
-                if _parallel(self.sketch, *lines):  # D: the gap between them
+                if _parallel(self.win.sketch, *lines):  # D: the gap between them
                     return ["parallel", "perpendicular", "equal", "spacing"]
                 return ["parallel", "perpendicular", "equal", "angle", "spacing"]
         if pts and not lines and not circles:
@@ -74,9 +87,9 @@ class ConstraintsMixin:
 
     # ---- constraints
     def add_constraint(self, kind):
-        self._push_sketch_undo()
-        sk = self.sketch
-        sel = sorted(self.view.sketch_sel)
+        self.win._push_sketch_undo()
+        sk = self.win.sketch
+        sel = sorted(self.win.view.sketch_sel)
         pts = [i for k, i in sel if k == "p"]
         lines = [i for k, i in sel if k == "l"]
         circles = [i for k, i in sel if k == "c"]
@@ -89,46 +102,46 @@ class ConstraintsMixin:
             if kind == "point_on_ellipse" and len(ellipses) == 1 and len(pts) == 1 and not (lines or circles or arcs
                                                                                               or splines):
                 if pts[0] in sk.ellipses[ellipses[0]][1:]:
-                    self.statusBar().showMessage("That point is on the ellipse already.", 6000)
+                    self.win.statusBar().showMessage("That point is on the ellipse already.", 6000)
                     return
                 sk.constraints.append(Constraint("point_on_ellipse", [pts[0], ellipses[0]]))
                 sk.version += 1
-                self.sketcher.solve()
+                self.win.sketcher.solve()
                 return
-            self.statusBar().showMessage("Ellipses take points held on them; their centre and axis ends take "
+            self.win.statusBar().showMessage("Ellipses take points held on them; their centre and axis ends take "
                                          "the rest.", 6000)
             return
-        if splines and not (kind == "symmetry" and self._mirror_axis is not None):
+        if splines and not (kind == "symmetry" and self.mirror_axis is not None):
             if kind == "tangent" and len(splines) == 1 and len(lines) == 1 and not (pts or circles or arcs):
                 sp = sk.splines[splines[0]]
                 if not set(sk.lines[lines[0]]) & {sp[0], sp[-1]}:
-                    self.statusBar().showMessage("The spline must end where the line ends.", 6000)
+                    self.win.statusBar().showMessage("The spline must end where the line ends.", 6000)
                     return
                 if sk.spline_closed(splines[0]):
-                    self.statusBar().showMessage("A closed spline has no end to make tangent.", 6000)
+                    self.win.statusBar().showMessage("A closed spline has no end to make tangent.", 6000)
                     return
                 sk.constraints.append(Constraint("tangent_spline", [lines[0], splines[0]]))
                 sk.version += 1
-                self.sketcher.solve()
+                self.win.sketcher.solve()
                 return
             if kind == "point_on_spline" and len(splines) == 1 and len(pts) == 1 and not (lines or circles or arcs):
                 if pts[0] in sk.splines[splines[0]]:
-                    self.statusBar().showMessage("The spline runs through that point already.", 6000)
+                    self.win.statusBar().showMessage("The spline runs through that point already.", 6000)
                     return
                 new = [Constraint("point_on_spline", [pts[0], splines[0]])]
             else:
-                self.statusBar().showMessage("Splines take a tangent with a line at their end, and points held on "
+                self.win.statusBar().showMessage("Splines take a tangent with a line at their end, and points held on "
                                              "them; their own points take the rest.", 6000)
                 return
         if arcs and kind not in ("radius", "tangent", "concentric", "point_on_arc", "symmetry", "fixed",
                                  "equal_radius"):
-            self.statusBar().showMessage(f"'{kind}' does not apply to arcs.", 6000)
+            self.win.statusBar().showMessage(f"'{kind}' does not apply to arcs.", 6000)
             return
         try:
             if kind == "radius":
                 if len(arcs) == 1 and not pts and not lines and not circles:
                     cur = sk.arc_geometry(arcs[0])[1]
-                    return self._constraint_session("Radius", Constraint("radius", arcs, cur), new=True)
+                    return self.constraint_session("Radius", Constraint("radius", arcs, cur), new=True)
             elif kind == "tangent":
                 if len(lines) == 1 and len(arcs) == 1 and not pts and not circles:
                     shared = set(sk.lines[lines[0]]) & set(sk.arcs[arcs[0]][1:])
@@ -138,7 +151,7 @@ class ConstraintsMixin:
                     new = [Constraint("touch_circle", [lines[0], circles[0]])]
                 elif len(arcs) == 2 and not pts and not lines and not circles:
                     if not set(sk.arcs[arcs[0]][1:]) & set(sk.arcs[arcs[1]][1:]):
-                        self.statusBar().showMessage("The arcs must share an end.", 6000)
+                        self.win.statusBar().showMessage("The arcs must share an end.", 6000)
                         return
                     new = [Constraint("tangent_arcs", arcs)]
             elif kind == "equal_radius":
@@ -149,10 +162,10 @@ class ConstraintsMixin:
             elif kind == "angle":
                 if len(lines) == 2 and not pts and not circles:
                     if _parallel(sk, *lines):
-                        self.statusBar().showMessage("The lines are parallel: there is no angle to set.", 6000)
+                        self.win.statusBar().showMessage("The lines are parallel: there is no angle to set.", 6000)
                         return
                     cur = line_angle(sk, *lines)
-                    return self._constraint_session("Angle", Constraint("angle", lines, cur), new=True)
+                    return self.constraint_session("Angle", Constraint("angle", lines, cur), new=True)
             elif kind == "concentric":
                 centres = [sk.circles[i][0] for i in circles] + [sk.arcs[i][0] for i in arcs]
                 if len(centres) == 2 and not pts and not lines and centres[0] != centres[1]:
@@ -176,27 +189,27 @@ class ConstraintsMixin:
                 ax, ay = a
                 (x1, y1), (x2, y2) = b, c
                 cur = abs((x2 - x1) * (y1 - ay) - (x1 - ax) * (y2 - y1)) / max(math.hypot(x2 - x1, y2 - y1), 1e-12)
-                return self._constraint_session(
+                return self.constraint_session(
                     "Spacing", Constraint("spacing", [sk.lines[lines[0]][0], lines[1]], cur), new=True)
             elif kind == "expression" and len(pts) == 2 and not lines and not circles:
                 now = math.dist(sk.points[pts[0]], sk.points[pts[1]])
-                return self._expression_session(
+                return self.expression_session(
                     "Expression", Constraint("expression", [pts[0], pts[1]], expression=f"{round(now, 6):g}"), new=True)
             elif kind == "distance":
                 ends = pts if len(pts) == 2 and not lines else list(sk.lines[lines[0]]) if len(lines) == 1 and not pts else None
                 if ends:
                     cur = math.dist(sk.points[ends[0]], sk.points[ends[1]])
-                    return self._constraint_session("Distance", Constraint(kind, ends, cur), new=True)
+                    return self.constraint_session("Distance", Constraint(kind, ends, cur), new=True)
             elif kind == "diameter" and len(circles) == 1 and not pts and not lines:
                 cur = 2 * sk.circles[circles[0]][1]
-                return self._constraint_session("Diameter", Constraint(kind, circles, cur), new=True)
+                return self.constraint_session("Diameter", Constraint(kind, circles, cur), new=True)
             elif kind == "fixed" and pts and not lines and not circles:
                 new = [Constraint(kind, [p]) for p in pts]
             elif kind == "point_on_line" and len(pts) == 1 and len(lines) == 1 and not circles:
                 new = [Constraint(kind, [pts[0], lines[0]])]
             elif kind == "symmetry":
                 # Two-step mirror: set mirror line
-                if self._mirror_axis is None:
+                if self.mirror_axis is None:
                     # Expect exactly one line in selection
                     lines = [i for k, i in sel if k == "l"]
                     if len(lines) == 1 and not pts and not circles:
@@ -205,30 +218,30 @@ class ConstraintsMixin:
                         a_idx, b_idx = line_pts
                         a = sk.points[a_idx]
                         b = sk.points[b_idx]
-                        self._mirror_axis = (a_idx, b_idx, line_idx)
-                        self._mirroring = True
-                        self.statusBar().showMessage(
+                        self.mirror_axis = (a_idx, b_idx, line_idx)
+                        self.mirroring = True
+                        self.win.statusBar().showMessage(
                             "Select points/lines to mirror across this line, then press Symmetry again.",
                             6000,
                         )
                         # Keep the selection (so the user can add more items)
                         return
                     else:
-                        self.statusBar().showMessage(
+                        self.win.statusBar().showMessage(
                             "To set a mirror axis, select exactly one line first.", 6000
                         )
                         return
                 else:
                     # We have a mirror axis; mirror the selected items
                     if not pts and not lines and not circles and not arcs and not splines and not ellipses:
-                        self.statusBar().showMessage(
+                        self.win.statusBar().showMessage(
                             "Select points, lines, circles, arcs, splines or ellipses to mirror (or press Escape to "
                             "cancel).", 6000
                         )
                         return
-                    self._push_sketch_undo()
-                    sk = self.sketch
-                    a_idx, b_idx, mirror_line_idx = self._mirror_axis
+                    self.win._push_sketch_undo()
+                    sk = self.win.sketch
+                    a_idx, b_idx, mirror_line_idx = self.mirror_axis
                     # Exclude the mirror line and its endpoints from the items to mirror
                     lines = [i for i in lines if i != mirror_line_idx]
                     pts = [i for i in pts if i not in (a_idx, b_idx)]
@@ -287,16 +300,16 @@ class ConstraintsMixin:
                     if new_constraints:
                         sk.constraints += new_constraints
                         sk.version += 1
-                        self._mirror_axis = None
-                        self._mirroring = False
-                        self.view.sketch_sel.clear()
-                        self.sketcher.solve()
-                        self.statusBar().showMessage(
+                        self.mirror_axis = None
+                        self.mirroring = False
+                        self.win.view.sketch_sel.clear()
+                        self.win.sketcher.solve()
+                        self.win.statusBar().showMessage(
                             f"Mirrored {len(pts) + len(lines) + len(circles) + len(arcs) + len(splines) + len(ellipses)} item(s).",
                             6000
                         )
                     else:
-                        self.statusBar().showMessage(
+                        self.win.statusBar().showMessage(
                             "No items selected to mirror.", 6000
                         )
                     return
@@ -307,25 +320,25 @@ class ConstraintsMixin:
         if not new:
             needs = {"concentric": "two circles or arcs", "equal_radius": "two or more circles or arcs",
                      "angle": "two lines"}.get(kind) or CONSTRAINT_KINDS[kind][0]
-            self.statusBar().showMessage(f"Select the right items for '{kind}' ({needs}).", 6000)
+            self.win.statusBar().showMessage(f"Select the right items for '{kind}' ({needs}).", 6000)
             return
-        self._add_strict(new, kind)
+        self.add_strict(new, kind)
 
-    def _add_strict(self, new: list[Constraint], kind: str):
+    def add_strict(self, new: list[Constraint], kind: str):
         """Add constraints only if the sketch can take them as it is: one that contradicts or repeats
         others is refused with their names (shown red on the sketch), and so is one that would shrink
         a line, circle or arc to nothing."""
-        sk = self.sketch
+        sk = self.win.sketch
         n0, before = len(sk.constraints), sk.collapsed()
         snapshot = [list(p) for p in sk.points], list(sk.circles)
         sk.constraints += new
-        sk.variables = self.doc.variables
+        sk.variables = self.win.doc.variables
         ok = sk.solve()
         squashed = sk.collapsed() - before if ok else set()
         if ok and not squashed:
             sk.version += 1
-            self.view.conflicts = set()
-            self.sketcher.solve()
+            self.win.view.conflicts = set()
+            self.win.sketcher.solve()
             return True
         clash = [i for i in sk.failed if i < n0] if not ok else []
         del sk.constraints[n0:]
@@ -333,127 +346,127 @@ class ConstraintsMixin:
         if not ok and not clash:  # the solver named only the new one: find what it clashes with
             clash = sk.clashing(new)
         sk.solve()
-        label = self.CONSTRAINT_LABELS.get(kind, kind.replace("_", " ").capitalize())
+        label = CONSTRAINT_LABELS.get(kind, kind.replace("_", " ").capitalize())
         if squashed:
             names = {"l": "line", "c": "circle", "a": "arc"}
             what = ", ".join(sorted({names[k] for k, _ in squashed}))
             msg = f"{label} refused: it would shrink a {what} to nothing."
         elif clash:
             msg = (f"{label} refused: it contradicts or repeats "
-                   + ", ".join(self._constraint_name(sk.constraints[i]) for i in clash) + " (shown in red).")
-            self._flash_conflicts(clash)
+                   + ", ".join(self.name(sk.constraints[i]) for i in clash) + " (shown in red).")
+            self.flash_conflicts(clash)
         else:
             msg = f"{label} refused: no shape fits it together with the sketch's other constraints."
-        self.statusBar().showMessage(msg, 8000)
-        self.refresh_constraints()
-        self._update_regions()
+        self.win.statusBar().showMessage(msg, 8000)
+        self.win.refresh_constraints()
+        self.win._update_regions()
         return False
 
     def edit_constraint(self, item):
-        self.edit_dimension(self.constraints.row(item))
+        self.edit_dimension(self.win.constraints.row(item))
 
     def edit_dimension(self, i: int):
         """Change constraint i's value (a click on its label, or a double-click in the list)."""
-        if self.mode != "sketch" or not 0 <= i < len(self.sketch.constraints):
+        if self.win.mode != "sketch" or not 0 <= i < len(self.win.sketch.constraints):
             return
-        self._settle_session()
-        if self.pending is not None:
-            self.set_tool(self.tool)  # drop a half-drawn shape
-        self.constraints.setCurrentRow(i)
-        sk = self.sketch
+        self.win._settle_session()
+        if self.win.pending is not None:
+            self.win.set_tool(self.win.tool)  # drop a half-drawn shape
+        self.win.constraints.setCurrentRow(i)
+        sk = self.win.sketch
         c = sk.constraints[i]
         if c.expression is not None and c.value is None:  # a two-point expression
-            self._push_sketch_undo()
-            self._expression_session("Expression", c, new=False)
+            self.win._push_sketch_undo()
+            self.expression_session("Expression", c, new=False)
             return
         if c.value is None:
             return
-        self._push_sketch_undo()
-        self._constraint_session(self.CONSTRAINT_LABELS.get(c.kind, c.kind.title()), c, new=False)
+        self.win._push_sketch_undo()
+        self.constraint_session(CONSTRAINT_LABELS.get(c.kind, c.kind.title()), c, new=False)
 
     def delete_dimension(self, i: int):
         """Remove constraint i (a dimension or a mark)."""
-        if self.mode != "sketch" or not 0 <= i < len(self.sketch.constraints):
+        if self.win.mode != "sketch" or not 0 <= i < len(self.win.sketch.constraints):
             return
-        self.view.sel_constraint = None
-        self.view.conflicts = set()
-        self._settle_session()
-        self._push_sketch_undo()
-        group = self.sketch.constraints[i].group
+        self.win.view.sel_constraint = None
+        self.win.view.conflicts = set()
+        self.win._settle_session()
+        self.win._push_sketch_undo()
+        group = self.win.sketch.constraints[i].group
         if group:  # one of an offset's distances: the offset stops following, all of it together
-            self.sketch.constraints = [c for c in self.sketch.constraints if c.group != group]
+            self.win.sketch.constraints = [c for c in self.win.sketch.constraints if c.group != group]
         else:
-            self.sketch.remove_constraint(i)
-        self.sketch.version += 1
-        self.view.set_dim_hover(None)
-        self.sketcher.solve()
+            self.win.sketch.remove_constraint(i)
+        self.win.sketch.version += 1
+        self.win.view.set_dim_hover(None)
+        self.win.sketcher.solve()
 
     def select_constraint(self, i: int):
         """A click on a constraint mark: select it (again: drop it), so Delete removes it."""
-        if self.mode != "sketch" or not 0 <= i < len(self.sketch.constraints):
+        if self.win.mode != "sketch" or not 0 <= i < len(self.win.sketch.constraints):
             return
-        v = self.view
+        v = self.win.view
         v.sel_constraint = None if v.sel_constraint == i else i
         v.sketch_sel.clear()
         if v.sel_constraint is not None:
-            self.constraints.setCurrentRow(i)
-            c = self.sketch.constraints[i]
-            self.statusBar().showMessage(f"{self._constraint_name(c)} selected: Delete removes it.", 4000)
+            self.win.constraints.setCurrentRow(i)
+            c = self.win.sketch.constraints[i]
+            self.win.statusBar().showMessage(f"{self.name(c)} selected: Delete removes it.", 4000)
         v._restyle_dims()
-        self._update_regions()
+        self.win._update_regions()
 
-    def _constraint_name(self, c: Constraint) -> str:
-        name = self.CONSTRAINT_LABELS.get(c.kind, c.kind.replace("_", " ").capitalize())
-        return f"{name} {self.unit.fmt(c.value)}" if c.value is not None else name
+    def name(self, c: Constraint) -> str:
+        name = CONSTRAINT_LABELS.get(c.kind, c.kind.replace("_", " ").capitalize())
+        return f"{name} {self.win.unit.fmt(c.value)}" if c.value is not None else name
 
-    def _toggle_marks(self, on: bool):
-        self.view.show_marks = bool(on)
-        self.view.update()
+    def toggle_marks(self, on: bool):
+        self.win.view.show_marks = bool(on)
+        self.win.view.update()
 
-    def _flash_conflicts(self, cids):
+    def flash_conflicts(self, cids):
         """Show the constraints a refused one clashed with in red for a few seconds."""
-        self.view.conflicts = set(cids)
-        self.view._restyle_dims()
-        self.view.update()
+        self.win.view.conflicts = set(cids)
+        self.win.view._restyle_dims()
+        self.win.view.update()
         token = object()
         self._conflict_token = token
 
         def clear():
             if getattr(self, "_conflict_token", None) is token:
-                self.view.conflicts = set()
-                self.view._restyle_dims()
-                self.view.update()
+                self.win.view.conflicts = set()
+                self.win.view._restyle_dims()
+                self.win.view.update()
         QTimer.singleShot(4000, clear)
 
-    def _dimension_menu(self, i: int, x: float, y: float):
+    def dimension_menu_at(self, i: int, x: float, y: float):
         """Right-click on a dimension's label: change it or delete it."""
-        if self.mode != "sketch" or not 0 <= i < len(self.sketch.constraints):
+        if self.win.mode != "sketch" or not 0 <= i < len(self.win.sketch.constraints):
             return
-        c = self.sketch.constraints[i]
-        menu = QMenu(self.view)
+        c = self.win.sketch.constraints[i]
+        menu = QMenu(self.win.view)
         sized = c.value is not None or c.expression is not None
         if sized:
             menu.addAction("✎ Change", lambda: self.edit_dimension(i))
         menu.addAction("🗑 Delete dimension" if sized else "🗑 Delete constraint", lambda: self.delete_dimension(i))
-        self.dimension_menu = menu
-        menu.popup(self.view.mapToGlobal(QPoint(int(x), int(y))))
+        self.menu = menu
+        menu.popup(self.win.view.mapToGlobal(QPoint(int(x), int(y))))
 
     def delete_constraint(self):
-        i = self.constraints.currentRow()
+        i = self.win.constraints.currentRow()
         if i >= 0:
-            self._push_sketch_undo()
-            self.sketch.remove_constraint(i)
-            self.sketch.version += 1
-            self.sketcher.solve()
+            self.win._push_sketch_undo()
+            self.win.sketch.remove_constraint(i)
+            self.win.sketch.version += 1
+            self.win.sketcher.solve()
 
-    def _constraint_session(self, title: str, c: Constraint, new: bool):
+    def constraint_session(self, title: str, c: Constraint, new: bool):
         """A sketch dimension in the bar: the sketch re-solves as the value changes.
         The caller has pushed the sketch undo snapshot; new constraints are added here."""
-        sk, index = self.sketch, self.sketch_index
+        sk, index = self.win.sketch, self.win.sketch_index
         snapshot = sk.to_dict()
         if new:
             sk.constraints.append(c)
-        self.view.set_dim_active(next((i for i, x in enumerate(sk.constraints) if x is c), None))
+        self.win.view.set_dim_active(next((i for i, x in enumerate(sk.constraints) if x is c), None))
 
         quantity = QUANTITY.get(c.kind, "length")
 
@@ -462,36 +475,36 @@ class ConstraintsMixin:
             tangent = _tangent_lines(sk, c)
             before = {li: _direction(sk, li) for li in tangent}
             c.value = values["value"]
-            text = self.tool_bar.text("value")  # typed with variables: the dimension keeps the text
-            c.expression = keepable(text, self.unit, quantity) if names_variable(text, self.doc.variables) else None
+            text = self.win.tool_bar.text("value")  # typed with variables: the dimension keeps the text
+            c.expression = keepable(text, self.win.unit, quantity) if names_variable(text, self.win.doc.variables) else None
             for other in sk.constraints:  # an offset's distances change together
                 if c.group and other.group == c.group and other.value is not None:
                     other.value = c.value
             sk.version += 1
-            if not self.sketcher.solve():
+            if not self.win.sketcher.solve():
                 return f"Can't solve the sketch ({sk.status})"
             if any(float(before[li] @ _direction(sk, li)) <= 0 for li in tangent):
                 c.value, sk.points = old_value, points  # a line it rounds would turn back on itself
                 sk.version += 1
-                self.sketcher.solve()
+                self.win.sketcher.solve()
                 return "Too big for the lines it joins"
             return None
 
         def restore():
-            self.view.set_dim_active(None)
-            self._sketch_restoring = True
+            self.win.view.set_dim_active(None)
+            self.win._sketch_restoring = True
             try:
-                self._restore_sketch(snapshot, index)
+                self.win._restore_sketch(snapshot, index)
             finally:
-                self._sketch_restoring = False
-            stack = self._sketch_undo.get(index)
+                self.win._sketch_restoring = False
+            stack = self.win._sketch_undo.get(index)
             if stack:
                 stack.pop()  # the snapshot taken when the dimension was started
             sk.version += 1
-            self.sketcher.solve()
+            self.win.sketcher.solve()
 
         def done():
-            self.view.set_dim_active(None)
+            self.win.view.set_dim_active(None)
 
         if quantity == "angle":
             item = Number("value", "Angle", c.value, "angle", lo=0.01, hi=179.99)
@@ -499,13 +512,13 @@ class ConstraintsMixin:
             item = Number("value", "Value", c.value, lo=1e-6, hi=1e6)
         item.text = c.expression
         items = [item]
-        self._open_session(title, items, preview, lambda: None, restore, done)
+        self.win._open_session(title, items, preview, lambda: None, restore, done)
 
 
-    def _expression_session(self, title: str, c: Constraint, new: bool):
+    def expression_session(self, title: str, c: Constraint, new: bool):
         """A two-point distance given by an expression (`2*a + 3`, in mm), typed in the bar; the sketch
         re-solves as it changes. The caller has pushed the sketch undo snapshot."""
-        sk, index = self.sketch, self.sketch_index
+        sk, index = self.win.sketch, self.win.sketch_index
         snapshot = sk.to_dict()
         if new:
             sk.constraints.append(c)
@@ -517,27 +530,27 @@ class ConstraintsMixin:
                 return "Type an expression (numbers, variables, + − × ÷)"
             c.expression = text
             sk.version += 1
-            if not self.sketcher.solve():
+            if not self.win.sketcher.solve():
                 return f"Can't solve the sketch with that ({sk.status})"
             return None
 
         def restore():
             c.expression = first
-            self._sketch_restoring = True
+            self.win._sketch_restoring = True
             try:
-                self._restore_sketch(snapshot, index)
+                self.win._restore_sketch(snapshot, index)
             finally:
-                self._sketch_restoring = False
-            stack = self._sketch_undo.get(index)
+                self.win._sketch_restoring = False
+            stack = self.win._sketch_undo.get(index)
             if stack:
                 stack.pop()
             sk.version += 1
-            self.sketcher.solve()
+            self.win.sketcher.solve()
 
         def done():
-            self.statusBar().showMessage(f"Expression: {c.expression}", 6000)
+            self.win.statusBar().showMessage(f"Expression: {c.expression}", 6000)
 
-        self._open_session(title, [Words("expr", "Distance =", c.expression or "", width=200)], preview, lambda: None,
+        self.win._open_session(title, [Words("expr", "Distance =", c.expression or "", width=200)], preview, lambda: None,
                            restore, done)
 
 

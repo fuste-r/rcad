@@ -128,7 +128,7 @@ def test_a_contradiction_names_what_it_clashes_with(qapp, monkeypatch):
     sk.constraints.append(Constraint("distance", [0, 1], 40.0))
     assert sk.solve()
     n = len(sk.constraints)
-    w._add_strict([Constraint("distance", [0, 1], 55.0)], "distance")  # the same two corners
+    w.constraint_editor.add_strict([Constraint("distance", [0, 1], 55.0)], "distance")  # the same two corners
     assert len(sk.constraints) == n
     msg = w.statusBar().currentMessage()
     assert msg.startswith("Distance refused: it contradicts or repeats") and "Distance 40 mm" in msg
@@ -144,7 +144,7 @@ def test_an_unreachable_value_says_why(qapp, monkeypatch):
     sk.constraints += [Constraint("distance", [0, 1], 40.0), Constraint("distance", [1, 2], 30.0)]
     assert sk.solve()
     n = len(sk.constraints)
-    w._add_strict([Constraint("distance", [0, 2], 10.0)], "distance")  # a 40 x 30 rectangle's diagonal
+    w.constraint_editor.add_strict([Constraint("distance", [0, 2], 10.0)], "distance")  # a 40 x 30 rectangle's diagonal
     assert len(sk.constraints) == n and sk.points[2] == pytest.approx([40, 30])
     assert w.statusBar().currentMessage().startswith("Distance refused:")
     assert "DOF" not in w.statusBar().currentMessage()

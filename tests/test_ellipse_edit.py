@@ -219,8 +219,8 @@ def test_the_point_on_ellipse_constraint_from_the_selection(w):
     sk.points, sk.lines, sk.ellipses = s.points, s.lines, s.ellipses
     p = sk.add_point(3, 14)
     sk.version += 1
-    assert w._sketch_quick_kinds([p], [], [], [], [], [0]) == ["point_on_ellipse"]
-    assert w._sketch_quick_kinds([1], [], [], [], [], [0]) == []  # an axis end is on it already
+    assert w.constraint_editor.quick_kinds([p], [], [], [], [], [0]) == ["point_on_ellipse"]
+    assert w.constraint_editor.quick_kinds([1], [], [], [], [], [0]) == []  # an axis end is on it already
     w.view.sketch_sel = {("p", p), ("e", 0)}
     w.add_constraint("point_on_ellipse")
     assert sk.constraints[-1].kind == "point_on_ellipse"

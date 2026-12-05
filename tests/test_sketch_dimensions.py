@@ -113,7 +113,7 @@ def test_equal_radius_on_several_circles_and_a_fillet(win):
         sk.add_circle(sk.add_point(30 * i, 0), r)
     sk.solve()
     w.view.sketch_sel = {("c", 0), ("c", 1), ("c", 2)}
-    assert w._sketch_quick_kinds([], [], [0, 1, 2]) == ["equal_radius"]
+    assert w.constraint_editor.quick_kinds([], [], [0, 1, 2]) == ["equal_radius"]
     w.add_constraint("equal_radius")
     assert [c.kind for c in sk.constraints] == ["equal_radius", "equal_radius"]
     radii = [r for _c, r in sk.circles]
@@ -125,7 +125,7 @@ def test_equal_radius_on_several_circles_and_a_fillet(win):
     w.sketch_fillet()
     w.tool_bar.finish()
     w.view.sketch_sel = {("c", 0), ("a", 0)}
-    assert w._sketch_quick_kinds([], [], [0], [0])[0] == "equal_radius"
+    assert w.constraint_editor.quick_kinds([], [], [0], [0])[0] == "equal_radius"
     w.add_constraint("equal_radius")
     assert sk.constraints[-1].kind == "equal_radius_ca"
     dim = next(i for i, c in enumerate(sk.constraints) if c.kind == "radius")

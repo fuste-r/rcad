@@ -176,7 +176,7 @@ def test_off_a_line_it_carries_on_along_it_and_enter_finishes(w):
     assert list(heading(sk, 0, 0)) == [1, 0]
     w.set_tool("select")
     w.view.sketch_sel = {("l", 0), ("s", 0)}
-    assert w._sketch_quick_kinds([], [0], [], [], [0]) == ["tangent"]
+    assert w.constraint_editor.quick_kinds([], [0], [], [], [0]) == ["tangent"]
     assert w.sketcher.chain(("s", 0)) == {("l", 0), ("s", 0)}
     sk.constraints.pop()
     w.add_constraint("tangent")  # the same, picked by hand

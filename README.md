@@ -156,7 +156,7 @@ A joint's axis is a construction axis where it is in the history: make it from t
 
 ## Code layout
 
-`rcad/kernel.py` is the document: the history of steps and how each is built (with build123d and OpenCascade). `rcad/app.py` is the main window; most of what it does lives in mixins beside it (`model_tools`, `selection`, `constraints`, `sessions`, `files`, `assembly`…). The sketch editor is an object of its own (`sketch_editor.SketchEditor`, `window.sketcher`) that holds what is being drawn and reaches the window through `win`; the other mixins are to follow it. `rcad/viewport.py` draws and picks in 3D, with the model kept on the graphics card by `gl_buffers`; `rcad/drawing.py` makes 2D drawing sheets.
+`rcad/kernel.py` is the document: the history of steps and how each is built (with build123d and OpenCascade). `rcad/app.py` is the main window; most of what it does lives in mixins beside it (`model_tools`, `selection`, `constraints`, `sessions`, `files`, `assembly`…). The sketch editor (`sketch_editor.SketchEditor`, `window.sketcher`) and its constraints (`constraints.ConstraintEditor`, `window.constraint_editor`) are objects of their own that hold their state and reach the window through `win`; the other mixins are to follow them. `rcad/viewport.py` draws and picks in 3D, with the model kept on the graphics card by `gl_buffers`; `rcad/drawing.py` makes 2D drawing sheets.
 
 ## Tests
 

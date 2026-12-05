@@ -326,9 +326,9 @@ class SketchEditor:
             hit = self.win.view.pick_sketch(x, y)
             sel = self.win.view.sketch_sel
             multi = bool(mods & Qt.ControlModifier)
-            # In mirror mode (self.win._mirror_axis is set) we always add hits to the selection,
+            # In mirror mode (self.win.constraint_editor.mirror_axis is set) we always add hits to the selection,
             # without requiring Ctrl and without replacing the current selection.
-            if self.win._mirror_axis is not None:
+            if self.win.constraint_editor.mirror_axis is not None:
                 if hit is not None:
                     sel.add(hit)
                 # background clicks are ignored in mirror mode

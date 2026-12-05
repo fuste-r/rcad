@@ -78,7 +78,7 @@ class SelectionMixin:
                 return None
             anchor = np.asarray(sk.plane.to3d(*np.mean(uvs, axis=0)), float)
             tools = [(self.CONSTRAINT_LABELS[k], lambda k=k: self.add_constraint(k), f"Add a {k} constraint")
-                     for k in self._sketch_quick_kinds(pts, lines, circles, arcs, splines, ellipses)]
+                     for k in self.constraint_editor.quick_kinds(pts, lines, circles, arcs, splines, ellipses)]
             if len(texts) == 1 and len(sel) == 1:
                 tools.insert(0, ("✎ Edit text", lambda i=texts[0]: self.edit_sketch_text(i),
                                  "Change the words, size, angle, font or style (or double-click the text)"))
@@ -595,7 +595,7 @@ class SelectionMixin:
             self._cancel_session()
             return "cancel tool"
         if self.mode == "sketch":
-            if self.pending is not None or self._mirror_axis is not None:
+            if self.pending is not None or self.constraint_editor.mirror_axis is not None:
                 self.cancel()
                 return "drop step"
             if self.tool != "select":

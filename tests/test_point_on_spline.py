@@ -105,8 +105,8 @@ def test_the_button(w):
     w.sketch.points, w.sketch.splines = s.points, s.splines
     p = w.sketch.add_point(6, 4)
     w.set_tool("select")
-    assert w._sketch_quick_kinds([p], [], [], [], [0]) == ["point_on_spline"]
-    assert w._sketch_quick_kinds([1], [], [], [], [0]) == []  # its own point
+    assert w.constraint_editor.quick_kinds([p], [], [], [], [0]) == ["point_on_spline"]
+    assert w.constraint_editor.quick_kinds([1], [], [], [], [0]) == []  # its own point
     w.view.sketch_sel = {("p", p), ("s", 0)}
     w.add_constraint("point_on_spline")
     assert w.sketch.constraints[-1] == Constraint("point_on_spline", [p, 0]) and _off(w.sketch, p) < 1e-6
