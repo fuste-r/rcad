@@ -166,4 +166,4 @@ pytest
 
 ## Licensing
 
-rCad hasn't chosen its own licence yet. Its sketch solver, SolveSpace's libslvs (`py-slvs`), is GPL-3.0, and that decides what a distributed build can be. [LICENSES.md](LICENSES.md) reviews every dependency and the options. `python -m rcad.licenses` lists what is installed, with each licence, and names anything that hasn't been reviewed; the tests fail when there is such a package.
+rCad is free software under the GNU General Public License, version 3 or (at your option) any later version (GPL-3.0-or-later); the full text is in [LICENSE](LICENSE). Its sketch solver, SolveSpace's libslvs (`py-slvs`), is GPL-3.0 too, and every other dependency can go into a GPL-3.0 program. [LICENSES.md](LICENSES.md) reviews every dependency and the options. `python -m rcad.licenses` lists what is installed, with each licence, and names anything that hasn't been reviewed; the tests fail when there is such a package.

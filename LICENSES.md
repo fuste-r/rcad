@@ -9,8 +9,8 @@ This is an engineering review, not legal advice.
 
 ## What it comes to
 
-- **rCad has no licence yet.** There is no `LICENSE` file and no `license` in `pyproject.toml`, so
-  nobody else may copy or redistribute it. One has to be chosen before builds are distributed.
+- **rCad is GPL-3.0-or-later.** The full text is in `LICENSE`, and `pyproject.toml` says
+  `license = "GPL-3.0-or-later"`.
 - **The sketch solver is GPL-3.0.** `rcad/sketch.py` imports `py_slvs` (SolveSpace's libslvs) on
   every start, and every sketch is solved with it. A distributed rCad that includes it is one work
   with GPL-3.0 code in it, so the whole has to be distributable under the GPL-3.0's terms.
@@ -23,15 +23,14 @@ This is an engineering review, not legal advice.
 
 ## Choosing rCad's licence
 
+GPL-3.0-or-later was chosen (5 December 2026). The options that were weighed:
+
 | Option | What it means | Fits the dependencies as they are? |
 |---|---|---|
 | **GPL-3.0-or-later** (recommended) | rCad and the solver under the same terms; anyone may share and change it, and changed versions they distribute stay open | Yes, with nothing to replace |
 | MIT or Apache-2.0 for rCad's own files | Others may reuse rCad's code freely, but any build that includes py-slvs is still distributed under the GPL-3.0 as a whole; the two licences have to be explained side by side | Yes, but confusing; the GPL still governs every build you ship |
 | Permissive throughout | Needs a sketch solver under a permissive licence (written or found) to replace libslvs: a large change to the core of sketching | No |
 | Proprietary / commercial | Not possible while libslvs is used, unless SolveSpace's copyright holders license it otherwise | No |
-
-Once chosen: add a `LICENSE` file with the full text, `license = "…"` (an SPDX expression) in
-`pyproject.toml`, and a line in the README.
 
 ## Dependencies by kind
 
@@ -89,7 +88,7 @@ Tools used only for development and tests (pytest and its dependencies) are not 
 
 ## When distributing builds
 
-These apply whichever licence rCad gets, as long as libslvs, Qt and OpenCascade are in it:
+These apply to every build that includes libslvs, Qt and OpenCascade:
 
 1. Give the complete source of rCad and of libslvs (py-slvs) with each build, or a written offer of
    it (GPL-3.0 §6).
