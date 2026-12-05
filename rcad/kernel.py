@@ -73,6 +73,7 @@ class Feature:
     folder: str = ""  # the history folder it is in (a key of Document.folders), "" for none
     # sizes typed with variables, kept so they follow them: {attribute: [text, "length" | "angle"]}
     exprs: dict = field(default_factory=dict)
+    hidden: bool = False  # plane/axis: not shown in the view (it still applies; `visible` switches it off)
 
     def label(self, unit: Unit = MM) -> str:
         if self.kind == "sketch":
@@ -179,6 +180,8 @@ class Feature:
             d["folder"] = self.folder
         if self.exprs:
             d["exprs"] = {k: list(v) for k, v in self.exprs.items()}
+        if self.hidden:
+            d["hidden"] = True
         if self.sketch:
             d["sketch"] = self.sketch.to_dict()
         return d
@@ -205,7 +208,8 @@ class Feature:
                        pitch=float(d.get("pitch", 0.0)),
                        keep=d.get("keep", "both"), op=d.get("op", "union"), thread=d.get("thread"),
                        new_body=bool(d.get("new_body", False)), folder=str(d.get("folder") or ""),
-                       exprs={k: list(v) for k, v in (d.get("exprs") or {}).items()})
+                       exprs={k: list(v) for k, v in (d.get("exprs") or {}).items()},
+                       hidden=bool(d.get("hidden", False)))
 
 
 def pivot_edge(face, near=None):
@@ -1037,7 +1041,7 @@ class Document:
 
     # -- body colours
     def body_looks(self) -> dict[int, dict]:
-        """{body index: {"color": [r, g, b] or None, "alpha"}} for the bodies of the current part that
+        """{body index: {"color": [r, g, b] or None, "alpha"[, "hidden": True]}} for the bodies of the current part that
         have a look. Each look follows its body as the history changes it: by its signature, or else
         the one body of the same volume (a body that was moved). A look whose body is gone is kept,
         in case the body comes back (a step switched back on)."""
@@ -1053,7 +1057,8 @@ class Document:
                 if b is None:
                     continue
                 look["sig"] = refs.body_signature(solids[b])  # follow it
-                out[b] = {"color": look.get("color"), "alpha": float(look.get("alpha", 1.0))}
+                out[b] = {"color": look.get("color"), "alpha": float(look.get("alpha", 1.0)),
+                          **({"hidden": True} if look.get("hidden") else {})}
         self._looks_for = (part, out)
         return out
 
@@ -1066,16 +1071,18 @@ class Document:
             return same[0] if len(same) == 1 else None
 
     def set_look(self, body: int, **change) -> None:
-        """Change body's look (color=[r, g, b] or None for the default, alpha=1 opaque .. 0.1);
-        a look back to the default is dropped."""
+        """Change body's look (color=[r, g, b] or None for the default, alpha=1 opaque .. 0.1,
+        hidden: not shown); a look back to the default is dropped."""
         solids = self.part.solids()
         current = self.body_looks()
         scale = max(float(self.part.bounding_box().diagonal), 1e-6)
         self.looks = [lk for lk in self.looks if self._find_body(solids, lk["sig"], scale) != body]
-        look = dict(current.get(body, {"color": None, "alpha": 1.0}), **change)
-        if look["color"] is not None or look["alpha"] < 1.0:
+        look = {"color": None, "alpha": 1.0, "hidden": False}
+        look.update(current.get(body, {}))
+        look.update(change)
+        if look["color"] is not None or look["alpha"] < 1.0 or look["hidden"]:
             self.looks.append({"sig": refs.body_signature(solids[body]), "color": look["color"],
-                               "alpha": float(look["alpha"])})
+                               "alpha": float(look["alpha"]), **({"hidden": True} if look["hidden"] else {})})
         self._looks_for = (None, None)
 
     def step_inputs(self, i: int) -> dict:

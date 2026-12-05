@@ -555,14 +555,14 @@ class ModelToolsMixin:
 
     def _step_to_repeat(self, step: int | None, title: str) -> int | None:
         """The step a pattern or mirror repeats: given, or the one that made the selected face, or the
-        one picked in the Layers panel. None (with a hint) if there is none that can be."""
+        one picked in the History panel. None (with a hint) if there is none that can be."""
         if step is None:
             faces = sorted(self.view.sel_faces)
             step = self._step_of_face(faces[0]) if faces else self._current_step()
         if (step is None or not 0 <= step < len(self.doc.features)
                 or self.doc.features[step].kind in ("sketch", "plane", "axis")):
             QMessageBox.information(self, title, "Select a face of the hole, cut or boss to repeat (or pick "
-                                    "its step in the Layers panel).")
+                                    "its step in the History panel).")
             return None
         if step >= self.doc.applied:
             QMessageBox.information(self, title, "That step is rolled back: roll forward past it first.")
@@ -571,7 +571,7 @@ class ModelToolsMixin:
 
     def pattern(self, step: int | None = None):
         """Repeat a step's change (a hole, a cut, a boss…) in a row, a grid or around an axis. The step
-        is the one that made the selected face, or the one picked in the Layers panel. A selected
+        is the one that made the selected face, or the one picked in the History panel. A selected
         round edge is the axis to turn about."""
         step = self._step_to_repeat(step, "Pattern")
         if step is None:

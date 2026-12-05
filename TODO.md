@@ -84,7 +84,7 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 ## P2: Workflow and inspection
 
 - [x] Extend feature history with rollback, reorder, and rename operations, while preserving dependency checks and recovery from invalid downstream features.
-- [ ] Replace the flat Layers list with a structured items panel for bodies, sketches, planes, and folders, including visibility controls.
+- [x] Replace the flat Layers list with a structured items panel for bodies, sketches, planes, and folders, including visibility controls (the list is now History, beside Items).
 - [x] Measurements of the selection (length, Ø, area, distance, gap, angle, volume, size) in the selection tag.
 - [x] Pick model corners: measure to and between them; planes through three and axes through two.
 - [x] A draggable section plane (display only; capped, hatched cuts).

@@ -101,9 +101,12 @@ class LooksMixin:
         shown = self._isolated_bodies()
         n = len(self.doc.part.solids()) if self.doc.part is not None else 0
         hidden = set() if shown is None else set(range(n)) - shown
+        hidden |= {b for b, look in self.doc.body_looks().items() if look.get("hidden")}  # hidden in Items
         v = self.view
         if hidden:  # a hidden body can't stay selected
             m = self.doc.mesh
             v.sel_faces = {f for f in v.sel_faces if m.face_body[f] not in hidden}
             v.sel_edges = {e for e in v.sel_edges if m.edge_body[e] not in hidden}
         v.set_looks(self.doc.body_looks(), hidden)
+        if hasattr(self, "items_tree"):
+            self.refresh_items()

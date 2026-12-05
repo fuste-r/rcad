@@ -50,6 +50,7 @@ from .hover_preview import HoverPreviewMixin
 from .variable_tags import VariableTagsMixin
 from .tutorial import TutorialMixin
 from .gimbal import GimbalMixin
+from .items_panel import ItemsPanelMixin
 from .history_panel import HistoryPanelMixin
 from .section_view import SectionMixin
 from .sketch_transform_tools import SketchTransformMixin
@@ -62,7 +63,7 @@ __all__ = ['MainWindow', 'main', 'Document', 'SweepDialog', 'LoftDialog', 'Expre
 
 class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin, ModelToolsMixin, SessionsMixin,
                  ConstructionMixin, ShortcutsMixin, LooksMixin, RebuildMixin, HistoryPanelMixin, SplineToolMixin, ChamferToolMixin, SplitToolMixin, SavedViewsMixin, OnboardingMixin, NavigationMixin, DisplayMixin,
-                 HoverPreviewMixin, VariableTagsMixin, TutorialMixin, GimbalMixin, QMainWindow):
+                 HoverPreviewMixin, VariableTagsMixin, TutorialMixin, GimbalMixin, ItemsPanelMixin, QMainWindow):
     def __init__(self):
         super().__init__()
         self.doc = Document()
@@ -183,9 +184,17 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
             self.step_actions.append(a)
         self.features.setContextMenuPolicy(Qt.CustomContextMenu)
         self.features.customContextMenuRequested.connect(self._step_menu)
-        dock = QDockWidget("Layers", self)
+        dock = QDockWidget("History", self)
+        dock.setObjectName("historyDock")
         dock.setWidget(self.features)
         self.addDockWidget(Qt.RightDockWidgetArea, dock)
+        self.history_dock = dock
+        self.items_dock = QDockWidget("Items", self)  # bodies, sketches, planes and folders, shown or hidden
+        self.items_dock.setObjectName("itemsDock")
+        self.items_dock.setWidget(self._init_items_panel())
+        self.addDockWidget(Qt.RightDockWidgetArea, self.items_dock)
+        self.tabifyDockWidget(self.history_dock, self.items_dock)
+        self.history_dock.raise_()
 
         self.constraints = QListWidget()
         self.constraints.itemDoubleClicked.connect(self.edit_constraint)
@@ -307,9 +316,9 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
             act("⊚ Hole", self.hole, "A screw hole (ISO M2 to M12) where you clicked on the selected face"),
             act("◫ Shell", self.shell, "Hollow the body out, leaving the selected faces open"),
             act("▦ Pattern", lambda: self.pattern(), "Repeat a step (the one that made the selected face, or "
-                "the one picked in Layers) in a row, a grid or around an axis"),
+                "the one picked in History) in a row, a grid or around an axis"),
             act("⇋ Mirror step", lambda: self.mirror_step(), "Mirror a step (the one that made the selected "
-                "face, or the one picked in Layers) across a plane"),
+                "face, or the one picked in History) across a plane"),
             act("⇡ Thicken", self.thicken, "Grow the selected faces (flat or curved) by a thickness"),
             act("🔩 Thread", self.thread, "An ISO metric thread on the selected round face: outside on a "
                 "rod, inside a hole"),

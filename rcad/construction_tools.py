@@ -21,7 +21,7 @@ class ConstructionMixin:
         """Put the applied, switched-on plane and axis steps in the view."""
         v, planes, axes = self.view, {}, []
         for i, f in enumerate(self.doc.features[:self.doc.applied]):
-            if f.kind not in ("plane", "axis") or not f.visible or i in self.doc.errors:
+            if f.kind not in ("plane", "axis") or not f.visible or f.hidden or i in self.doc.errors:
                 continue
             at = (f.datum or {}).get("at")
             if at is None:

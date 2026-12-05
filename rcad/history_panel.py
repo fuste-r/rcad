@@ -1,4 +1,4 @@
-"""The history panel (Layers): one row per step, folder rows over the steps grouped under them, and
+"""The History panel: one row per step, folder rows over the steps grouped under them, and
 the rollback bar after the applied steps. Steps are dragged to reorder them, F2 renames, Ctrl+G
 groups the selected steps into a folder that folds (double-click its row), and the bar is dragged
 up to roll back.
