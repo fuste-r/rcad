@@ -328,7 +328,9 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
             act("⌫ Delete face", self.delete_faces, "Remove the selected faces (a fillet, chamfer, hole or "
                 "boss); the faces around them extend to close the gap"),
             act("⟀ Tilt face", self.tilt_face, "Turn the selected flat face about one of its edges (with the "
-                "edge selected too: that one); the faces around it follow"),
+                "edge selected too: that one) or a construction axis on it; the faces around it follow"),
+            act("⇶ Flush face", self.flush_face, "Line the selected flat face up with another selected flat face "
+                "or a construction plane, a gap off it if you like; the faces around it follow"),
             act("⇱ Offset face", self.offset_faces, "Move the selected faces (flat or curved) out or in; the faces "
                 "around them stretch to follow"),
             act("◐ Fillet", self.fillet, "Round the selected edges"),
@@ -940,6 +942,9 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
             return
         if f.kind == "tilt_face":
             self._tilt_session(f, "Edit tilt face", new=False)
+            return
+        if f.kind == "flush_face":
+            self._flush_session(f, "Edit flush face", new=False)
             return
         if f.kind == "offset_face":
             self._value_session(f, "Edit offset face", "Distance (+ out)", new=False, lo=-1e5, hi=1e5, nonzero=True)

@@ -28,7 +28,7 @@ from .units import MM, UNITS, Unit
 FORMAT_VERSION = 1
 KINDS = ("sketch", "extrude", "revolve", "sweep", "loft", "pushpull", "fillet", "chamfer", "move", "mirror", "split", "combine",
          "hole", "shell", "thicken", "offset_face", "thread", "delete_face", "pattern", "plane", "axis", "import",
-         "tilt_face")
+         "tilt_face", "flush_face")
 
 
 @dataclass
@@ -120,7 +120,12 @@ class Feature:
         if self.kind == "delete_face":
             return f"Delete face x{len(self.ref_sigs)}"
         if self.kind == "tilt_face":
-            return f"Tilt face {'out' if self.value >= 0 else 'in'} {abs(self.value):g} deg"
+            about = f" about axis #{self.datum_ref}" if self.datum_ref >= 0 else ""
+            return f"Tilt face {'out' if self.value >= 0 else 'in'} {abs(self.value):g} deg{about}"
+        if self.kind == "flush_face":
+            to = f"plane #{self.datum_ref}" if self.datum_ref >= 0 else "a face"
+            gap = f", {unit.fmt(self.value)} off" if self.value else ""
+            return f"Flush face with {to}{gap}"
         if self.kind == "offset_face":
             return f"Offset face {'+' if self.value >= 0 else '-'}{unit.fmt(abs(self.value))} x{len(self.ref_sigs)}"
         if self.kind == "thicken":
@@ -418,6 +423,11 @@ class MeshData:
                 faces = [f for f in self.shape.faces() if any(fe.wrapped.IsSame(e.wrapped) for fe in f.edges())]
                 self._away[i] = _edge_out(e, e @ 0.5, [(e, f) for f in faces])
         return self._away[i]
+
+
+def _unit(v) -> np.ndarray:
+    v = np.asarray(v, float)
+    return v / np.linalg.norm(v)
 
 
 def _vec(v) -> np.ndarray:
@@ -1242,6 +1252,8 @@ class Document:
             return self._offset_faces(part, f)
         if f.kind == "tilt_face":
             return self._tilt_face(part, f)
+        if f.kind == "flush_face":
+            return self._flush_face(part, f)
         if f.kind == "thread":
             return self._thread(part, f)
         if f.kind == "delete_face":
@@ -1638,40 +1650,65 @@ class Document:
             out[k] = new
         return out[0] if len(out) == 1 else Compound(out)  # bodies stay apart
 
-    @staticmethod
-    def _tilt_face(part, f: Feature):
-        """Turn the picked flat face `value` degrees about one of its straight edges (the one nearest
-        f.edges[0]; > 0 leans it out of the body, < 0 in), the faces around it following."""
+    def _tilt_face(self, part, f: Feature):
+        """Turn the picked flat face `value` degrees (> 0 leans it out of the body, < 0 in), the faces
+        around it following: about one of its straight edges (the one nearest f.edges[0]), or about
+        construction axis f.datum_ref, which must lie on the face's plane."""
         if abs(f.value) < 1e-9:
             raise ValueError("the angle must not be zero")
         if abs(f.value) >= 89:
             raise ValueError("the angle must be less than 89 degrees")
-        if len(f.ref_sigs) != 1:
-            raise ValueError("pick one flat face")
-        face = Document._picked_faces(part, f)[0]
-        if face.geom_type != GeomType.PLANE:
-            raise ValueError("only a flat face can be tilted")
-        pivot = pivot_edge(face, f.edges[0] if f.edges else None)
-        if pivot is None:
-            raise ValueError("the face has no straight edge to turn about")
-        f.edges = [tuple(map(float, _vec(pivot @ 0.5)))]  # follow the edge
-        a = np.asarray(_vec((pivot @ 1) - (pivot @ 0)), float)
-        a /= np.linalg.norm(a)
-        c = np.asarray(_vec(face.center()), float)
+        face = self._one_flat_face(part, f, "tilted")
         n = np.asarray(_vec(face.normal_at(face.center())), float)
-        m = np.asarray(_vec(pivot @ 0.5), float)
-        d = np.cross(a, n)
-        if (c - m) @ d < 0:
-            d = -d  # from the edge across the face
+        if f.datum_ref >= 0:
+            at = self._datum_at(f.datum_ref, "axis", "its axis")
+            a = _unit(np.asarray(at["dir"], float))
+            p = np.asarray(at["point"], float)
+            c = np.asarray(_vec(face.center()), float)
+            size = max(face.bounding_box().diagonal, 1.0)
+            if abs(a @ n) > 1e-6 or abs((p - c) @ n) > 1e-6 * size:
+                raise ValueError("the axis must lie on the face's plane (make it from an edge of the face, say)")
+            m = p
+        else:
+            pivot = pivot_edge(face, f.edges[0] if f.edges else None)
+            if pivot is None:
+                raise ValueError("the face has no straight edge to turn about")
+            f.edges = [tuple(map(float, _vec(pivot @ 0.5)))]  # follow the edge
+            a = _unit(np.asarray(_vec((pivot @ 1) - (pivot @ 0)), float))
+            m = np.asarray(_vec(pivot @ 0.5), float)
+        how = f"{'out' if f.value > 0 else 'in'} by {abs(f.value):g} deg"
+        return self._turn_face(part, face, m, a, f.value, f"can't tilt that face {how}: the faces around it "
+                                                          f"can't follow (try a smaller angle)")
+
+    def _one_flat_face(self, part, f: Feature, what: str):
+        if not f.ref_sigs:
+            raise ValueError("pick one flat face")
+        face = Document._picked_faces(part, Feature(f.kind, ref_sigs=f.ref_sigs[:1]))[0]
+        if face.geom_type != GeomType.PLANE:
+            raise ValueError(f"only a flat face can be {what}")
+        return face
+
+    @staticmethod
+    def _body_of(part, face):
         solids = part.solids()
         k = next((k for k, s in enumerate(solids) if any(face.wrapped.IsSame(g.wrapped) for g in s.faces())), None)
         if k is None:
             raise ValueError("its face is on no body")
-        body = solids[k]
-        how = f"{'out' if f.value > 0 else 'in'} by {abs(f.value):g} deg"
+        return solids, k
+
+    @staticmethod
+    def _turn_face(part, face, m, a, degrees: float, failed: str):
+        """Turn flat `face` about the line through m along a (on its plane) by `degrees`: > 0 moves the
+        side of the face away from the line out of the body."""
+        n = np.asarray(_vec(face.normal_at(face.center())), float)
+        c = np.asarray(_vec(face.center()), float)
+        d = np.cross(a, n)
+        if (c - m) @ d < 0:
+            d = -d  # from the line across the face
+        solids, k = Document._body_of(part, face)
         try:
-            dr = BRepOffsetAPI_DraftAngle(body.wrapped)
-            dr.Add(face.wrapped, gp_Dir(*map(float, d)), math.radians(-f.value),
+            dr = BRepOffsetAPI_DraftAngle(solids[k].wrapped)
+            dr.Add(face.wrapped, gp_Dir(*map(float, d)), math.radians(-degrees),
                    gp_Pln(gp_Pnt(*map(float, m)), gp_Dir(*map(float, d))), True)
             ok = dr.AddDone()
             if ok:
@@ -1681,10 +1718,57 @@ class Document:
         except Exception:
             ok = False
         if not ok:
-            raise ValueError(f"can't tilt that face {how}: the faces around it can't follow (try a smaller angle)")
+            raise ValueError(failed)
         out = list(solids)
         out[k] = got[0]
         return out[0] if len(out) == 1 else Compound(out)
+
+    def flush_target(self, part, f: Feature):
+        """(point, normal) of what a flush step lines its face up with: construction plane
+        f.datum_ref, or the second picked face (which must be flat)."""
+        if f.datum_ref >= 0:
+            o, _x, n = construction.plane_frame(self._datum_at(f.datum_ref, "plane", "its plane"))
+            return o, _unit(n)
+        if len(f.ref_sigs) < 2:
+            raise ValueError("pick the face to line it up with, or a construction plane")
+        target = Document._picked_faces(part, Feature(f.kind, ref_sigs=f.ref_sigs[1:2]))[0]
+        if target.geom_type != GeomType.PLANE:
+            raise ValueError("the face to line up with must be flat")
+        return (np.asarray(_vec(target.center()), float),
+                _unit(np.asarray(_vec(target.normal_at(target.center())), float)))
+
+    def _flush_face(self, part, f: Feature):
+        """Move (and, if need be, turn) the first picked flat face onto the plane of the second (or of
+        a construction plane), `value` mm off it; the faces around it follow."""
+        if part is None:
+            raise ValueError("nothing to change")
+        face = self._one_flat_face(part, f, "lined up")
+        q, n2 = self.flush_target(part, f)
+        n = np.asarray(_vec(face.normal_at(face.center())), float)
+        c = np.asarray(_vec(face.center()), float)
+        if abs(n2 @ n) < 1e-6:
+            raise ValueError("the face can't be turned to lie on a plane square to it")
+        if n2 @ n < 0:
+            n2 = -n2
+        q = q + f.value * n2
+        a = np.cross(n, n2)
+        if np.linalg.norm(a) < 1e-9:  # parallel: slide the face along its normal
+            s = float((q - c) @ n)
+            if abs(s) < 1e-7:
+                raise ValueError("the face is already there")
+            solid = Solid.extrude(face, Vector(*(float(v) for v in n * s)))
+            return self._combine(part, solid, s < 0)
+        a = _unit(a)
+        # a point on both planes: the line the face turns about
+        A = np.array([n, n2, a])
+        m = np.linalg.solve(A, np.array([n @ c, n2 @ q, a @ c]))
+        d = np.cross(a, n)
+        if (c - m) @ d < 0:
+            d = -d
+        degrees = math.degrees(math.atan2(-(n2 @ d), n2 @ n))
+        if abs(degrees) >= 89:
+            raise ValueError("the face would have to turn too far (89 degrees or more)")
+        return self._turn_face(part, face, m, a, degrees, "can't line that face up: the faces around it can't follow")
 
     @staticmethod
     def _shell(part, f: Feature):

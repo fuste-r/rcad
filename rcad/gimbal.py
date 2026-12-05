@@ -168,8 +168,9 @@ class GimbalMixin:
                 return None
             mid = np.mean([(np.asarray(s["min"], float) + np.asarray(s["max"], float)) / 2 for s in boxes], axis=0)
             return {"center": mid + np.asarray(f.offset, float), "handles": body_handles()}
-        if g["kind"] == "tilt" and f.edges:
-            return {"center": np.asarray(f.edges[0], float),
+        about_axis = f.datum_ref >= 0 and g.get("centre") is not None  # a construction axis: its point by the face
+        if g["kind"] == "tilt" and (about_axis or f.edges):
+            return {"center": np.asarray(g["centre"] if about_axis else f.edges[0], float),
                     "handles": [{"key": "tilt", "kind": "ring", "axis": g["axis"], "color": (1.0, 0.6, 0.15),
                                  "scale": 0.6}]}
         return None

@@ -192,7 +192,7 @@ class SelectionMixin:
             tools = [("✏️ Sketch", self._sketch_on_selected_face, "Start a sketch on this face"),
                      ("↕️ Push/Pull", self.pushpull, "Move this face along its normal")]
             more = [("⊚ Hole", self.hole, "A screw hole where you clicked on this face (ISO M2 to M12)")] + shell
-            more.append(("⟀ Tilt", self.tilt_face, "Turn this face about one of its edges (a ring on the edge "
+            more.append(("⟀ Tilt", self.tilt_face, "Turn this face about one of its edges or an axis on it (a ring "
                          "turns it); the faces around it follow"))
             more.append(("▦ Pattern", lambda: self.pattern(), "Repeat the step that made this face"))
             more.append(("⇋ Mirror", lambda: self.mirror_step(), "Mirror the step that made this face across a plane"))
@@ -204,7 +204,9 @@ class SelectionMixin:
             if faces:
                 more = []
                 if len(faces) == 2 and all(mesh.faces[f].normal is not None for f in faces):
-                    more = [("▱ Plane", self.construct_plane, "A construction plane midway between these faces"),
+                    more = [("⇶ Flush", self.flush_face, "Line one face up with the other: it moves, and turns if "
+                             "need be, onto the other's plane"),
+                            ("▱ Plane", self.construct_plane, "A construction plane midway between these faces"),
                             ("⟋ Axis", self.construct_axis, "A construction axis where these faces meet")]
                 more.append(remove)
                 return ("faces", tuple(faces)), np.asarray(mesh.faces[faces[0]].center, float), shell, more, None

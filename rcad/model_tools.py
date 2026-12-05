@@ -669,21 +669,82 @@ class ModelToolsMixin:
         near = np.asarray(f.edges[0], float) if f.edges else None
         cur = 0 if near is None or not mids else int(np.argmin([np.linalg.norm(np.asarray(q) - near) for q in mids]))
         options = [(str(k), f"Edge {k + 1} of {len(mids)}") for k in range(len(mids))]
+        rings = {str(k): (mids[k], axes[k]) for k in range(len(mids))}
+        if shape is not None:  # construction axes lying on the face's plane
+            size = max(shape.bounding_box().diagonal, 1.0)
+            for j, name in self.axis_steps(self._step_position(f, new)):
+                at = (self.doc.features[j].datum or {}).get("at")
+                if j in self.doc.errors or not at:
+                    continue
+                p, a = np.asarray(at["point"], float), np.asarray(at["dir"], float)
+                a /= np.linalg.norm(a)
+                if abs(a @ n) > 1e-6 or abs((p - c) @ n) > 1e-6 * size:
+                    continue
+                d = np.cross(a, n)
+                if (c - p) @ d < 0:
+                    d = -d
+                options.append((f"ref:{j}", name))
+                rings[f"ref:{j}"] = (tuple(map(float, p + a * float((c - p) @ a))), np.cross(d, n))
+        start = f"ref:{f.datum_ref}" if f.datum_ref >= 0 and f"ref:{f.datum_ref}" in rings else str(cur)
         items = [Number("angle", "Tilt (+ out)", f.value, "angle", lo=-88.0, hi=88.0)]
-        if len(mids) > 1:
-            items.append(Choice("pivot", "About", options, str(cur)))
+        if len(options) > 1:
+            items.append(Choice("pivot", "About", options, start))
 
         def apply(f, v):
             f.value = v["angle"]
-            k = int(v.get("pivot", cur))
-            if mids:
-                f.edges = [mids[k]]
-                if self._gimbal is not None and self._gimbal["feature"] is f:
-                    self._gimbal["axis"] = axes[k]
+            key = v.get("pivot", start)
+            if key.startswith("ref:"):
+                f.datum_ref = int(key[4:])
+            elif mids:
+                f.datum_ref = -1
+                f.edges = [mids[int(key)]]
+            if key in rings and self._gimbal is not None and self._gimbal["feature"] is f:
+                self._gimbal["centre"], self._gimbal["axis"] = rings[key]
 
         self._begin_session(title, items, f, new, apply)
-        if mids:
-            self.gimbal_for(f, "tilt", axis=axes[cur])
+        if start in rings:
+            self.gimbal_for(f, "tilt", axis=rings[start][1], centre=rings[start][0])
+
+    def flush_face(self):
+        """Line the selected flat face up with another selected flat face (or a construction plane):
+        it moves, and turns if need be, onto that plane, the faces around it following."""
+        m = self.doc.mesh
+        faces = sorted(k for k in self.view.sel_faces if m is not None and 0 <= k < len(m._face_shapes))
+        flat = [k for k in faces if m._face_shapes[k].geom_type.name == "PLANE"]
+        planes = self.plane_steps(self.doc.applied)
+        if len(flat) != len(faces) or not 1 <= len(flat) <= 2 or (len(flat) == 1 and not planes):
+            QMessageBox.information(self, "Flush", "Select two flat faces: the one to move and the one to line it "
+                                                   "up with (or one face, with a construction plane to line it "
+                                                   "up with).")
+            return
+        topo = refs.Topology(self.doc.part)
+        sigs = [refs.face_signature(topo, m._face_shapes[k]) for k in flat]
+        f = Feature("flush_face", ref_sigs=sigs)
+        if len(flat) == 1:
+            f.datum_ref = int(planes[0][0][4:])
+        self._flush_session(f, "Flush", new=True)
+
+    def _flush_session(self, f: Feature, title: str, new: bool):
+        """Which face moves, what it lines up with (the other face or a construction plane) and how
+        far off it to stop (the gap)."""
+        two = len(f.ref_sigs) == 2
+        sigs = list(f.ref_sigs)
+        planes = self.plane_steps(self._step_position(f, new))
+        targets = ([("face", "The other face")] if two else []) + planes
+        items = [Number("gap", "Gap", f.value, lo=-1e5, hi=1e5)]
+        if two:
+            items.insert(0, Choice("which", "Moves", [("0", "Face 1"), ("1", "Face 2")], "0"))
+        if len(targets) > 1:
+            items.append(Choice("to", "Onto", targets, f"ref:{f.datum_ref}" if f.datum_ref >= 0 else targets[0][0]))
+
+        def apply(f, v):
+            f.value = v["gap"]
+            if two:
+                f.ref_sigs = sigs if v["which"] == "0" else sigs[::-1]
+            to = v.get("to", targets[0][0])
+            f.datum_ref = int(to[4:]) if to.startswith("ref:") else -1
+
+        self._begin_session(title, items, f, new, apply)
 
     def delete_faces(self):
         """Remove the selected faces; the faces around them extend to close the gap."""
