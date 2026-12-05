@@ -314,3 +314,55 @@ def test_picking_radius_and_angle_dimensions_in_the_window():
     dm = w.doc.drawings[0]["dims"][2]
     assert dm["ra"]["vertex"]["at"][2] == pytest.approx(10) and "40" in [t[2] for t in dlg.sheet.texts]
     dlg.close()
+
+
+def test_a_section_along_a_plane_at_an_angle():
+    import math
+    from build123d import Align, Pos
+    low = (Align.MIN,) * 3
+    part = Box(60, 40, 20, align=low) - Pos(20, 20, 0) * Cylinder(5, 50)
+    n = (math.sin(math.radians(30)), -math.cos(math.radians(30)), 0.0)  # upright, turned 30° from the front
+    s = drawing.make_sheet(part, section="plane", section_along=((20, 20, 10), n),
+                           details=[{"view": "section", "at": [20, 20, 10], "r": 6, "zoom": 2}])
+    sec = next(v for v in s.views if v.name == "section")
+    top = next(v for v in s.views if v.name == "top")
+    assert sec.label == "Section A–A" and len(sec.cut_faces) == 2  # through the hole: two cut faces
+    assert sec.at[0] > max(v.at[0] for v in s.views if v.name in drawing.VIEWS)  # in the column on the right
+    eye = np.cross(sec.frame[1], sec.frame[2])
+    assert eye == pytest.approx(n)
+    ends = next(p for p, style in s.lines if style == "cut")  # its cutting line is on the top view, at 30°
+    d = ends[1] - ends[0]
+    assert abs(math.degrees(math.atan2(d[1], d[0])) % 180 - 30) < 1e-6
+    x0, y0 = top.paper([top.box[:2]], s.scale)[0]
+    x1, y1 = top.paper([top.box[2:]], s.scale)[0]
+    assert x0 - 10 < ends[:, 0].min() and ends[:, 0].max() < x1 + 10
+    assert any(v.parent == "section" for v in s.views)  # a detail of it
+    misses = (100, 20, 10)
+    with pytest.raises(ValueError, match="misses"):
+        drawing.make_sheet(part, section="plane", section_along=(misses, n))
+
+
+def test_choosing_a_plane_at_an_angle_in_the_window():
+    QApplication.instance() or QApplication([])
+    from rcad.app import MainWindow
+    from rcad.construction import new_plane
+    from rcad.kernel import Document, Feature
+    from rcad.sketch import Sketch, standard_plane
+    w = MainWindow()
+    sk = Sketch(standard_plane("XY"))
+    sk.add_rect(0, 0, 40, 30)
+    w.doc = Document([Feature("sketch", sketch=sk), Feature("extrude", sketch_ref=0, value=10)])
+    w.rebuild()
+    from rcad.refs import Topology, edge_signature
+    upright = min(w.doc.part.edges(), key=lambda e: np.linalg.norm(np.subtract(tuple(e @ 0.5), (0, 0, 5))))
+    edge = edge_signature(Topology(w.doc.part), upright)  # turned 30° about the block's front left upright
+    w.doc.features.append(Feature("plane", "Slant", datum={**new_plane("angle", "XZ"), "angle": -30.0},
+                                  ref_sigs=[edge]))
+    w.rebuild()
+    assert not w.doc.errors, w.doc.errors
+    dlg = w.open_drawing()
+    dlg.section.setCurrentIndex(dlg.section.findData("plane"))
+    assert dlg.through.count() == 1 and dlg.through.itemText(0) == "Slant"
+    assert any(v.name == "section" for v in dlg.sheet.views), dlg.status.text()
+    assert w.doc.drawings[0]["section_plane"] == 2
+    dlg.close()

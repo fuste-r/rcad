@@ -106,7 +106,7 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 - [x] Drawings: section views and several sheets kept in the project.
 - [x] Drawings: detail views, dimensions picked by hand, sections through other planes (offset, or a construction plane square to the view).
 - [x] Drawings: dimensions that follow the corners, circles and edges they were put on; radius, diameter and angle dimensions.
-- [ ] Drawings: sections through planes at an angle.
+- [x] Drawings: sections through planes at an angle (looked at square onto the plane).
 - [x] Add assemblies with components and joints (components from projects or STEP and other files, updated from their files; hinge, slider, cylindrical and fixed joints that chain; an interference check).
 - [ ] Assemblies: joint limits, joints that line faces up (mates), and an exploded view.
 - [x] Add rendering with materials and lighting (body materials, a Rendered display style with three lights and a ground shadow, Save image).

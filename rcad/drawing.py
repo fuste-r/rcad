@@ -47,6 +47,7 @@ class View:
     cut_at: np.ndarray | None = None  # a section view: a point on its cutting plane (3D)
     parent: str = ""  # a detail view: the view it enlarges
     mid: np.ndarray | None = None  # set when placed: the view point at its middle on the paper (`at`)
+    letter: str = ""  # a section view's letter (A for Section A–A)
     dims_off: int = 0  # how many hand-placed dimensions no longer end on a corner (see _hand_dimension)
 
     def paper(self, pts, scale: float) -> np.ndarray:
@@ -102,10 +103,11 @@ def _centre(shape) -> np.ndarray:
     return np.array([(bb.min.X + bb.max.X) / 2, (bb.min.Y + bb.max.Y) / 2, (bb.min.Z + bb.max.Z) / 2])
 
 
-def project(shape, name: str, hidden: bool = True, tol: float = 0.05, centre=None) -> View:
+def project(shape, name: str, hidden: bool = True, tol: float = 0.05, centre=None, look=None) -> View:
     """One view of `shape`: its visible (and hidden) edges as 2D polylines, x to the right and y up,
-    centred on `centre` (the shape's middle by default)."""
-    d, x, y = _frame(*VIEWS[name])
+    centred on `centre` (the shape's middle by default). `look` is (direction to the eye, up) for a
+    view that isn't one of VIEWS."""
+    d, x, y = _frame(*(look or VIEWS[name]))
     bb = shape.bounding_box()
     centre = _centre(shape) if centre is None else np.asarray(centre, float)
     far = centre + d * (bb.diagonal * 4 + 100)
@@ -140,13 +142,36 @@ def project_section(shape, name: str, tol: float = 0.05, offset: float = 0.0) ->
     d, x, y = _frame(*VIEWS[name])
     centre = _centre(shape)
     at = centre + d * float(offset)
+    return _section(shape, name, d, x, y, centre, at, SECTION_LETTERS[name], tol)
+
+
+def plane_look(normal) -> tuple:
+    """(direction to the eye, up) for looking square onto a plane with `normal` (from its side):
+    up is world Z laid on the plane (world Y when the plane faces up or down)."""
+    n = np.asarray(normal, float)
+    n = n / np.linalg.norm(n)
+    up = np.array([0.0, 0.0, 1.0]) if abs(n[2]) < 0.9 else np.array([0.0, 1.0, 0.0])
+    up = up - n * float(up @ n)
+    return tuple(n), tuple(up / np.linalg.norm(up))
+
+
+def project_section_along(shape, point, normal, letter: str = "A", tol: float = 0.05) -> View:
+    """A section through any plane (a construction plane at an angle): looked at square onto the
+    plane from its normal's side, that side taken away, the cut hatched. Named "section"."""
+    look = plane_look(normal)
+    d, x, y = _frame(*look)
+    return _section(shape, "section", d, x, y, _centre(shape), np.asarray(point, float), letter, tol, look)
+
+
+def _section(shape, name, d, x, y, centre, at, letter, tol, look=None) -> View:
+    from build123d import Keep, Plane
     try:
         half = shape.split(Plane(origin=tuple(at), z_dir=tuple(d)), keep=Keep.BOTTOM)
     except Exception:
         half = None
     if half is None or not half.solids():
         raise ValueError("the section plane misses the part")
-    v = project(half, name, hidden=False, tol=tol, centre=centre)
+    v = project(half, name, hidden=False, tol=tol, centre=centre, look=look)
     size = max(shape.bounding_box().diagonal, 1.0)
     v.cut_faces = [f for f in half.faces()
                    if abs(float((np.asarray(tuple(f.center())) - at) @ d)) < 1e-6 * size
@@ -154,13 +179,15 @@ def project_section(shape, name: str, tol: float = 0.05, offset: float = 0.0) ->
     if not v.cut_faces:
         raise ValueError("the section plane misses the part")
     v.cut_at = at
+    if look is not None:  # at an angle: lined up with nothing, so the box of what it shows
+        v.label, v.letter = f"Section {letter}–{letter}", letter
+        return v
     corners = np.array([[px, py, pz] for px in (shape.bounding_box().min.X, shape.bounding_box().max.X)
                         for py in (shape.bounding_box().min.Y, shape.bounding_box().max.Y)
                         for pz in (shape.bounding_box().min.Z, shape.bounding_box().max.Z)])
     u, w = (corners - centre) @ x, (corners - centre) @ y  # the whole part's extent, so it lines up with the rest
     v.box = (float(u.min()), float(w.min()), float(u.max()), float(w.max()))
-    letter = SECTION_LETTERS[name]
-    v.label = f"Section {letter}–{letter}"
+    v.label, v.letter = f"Section {letter}–{letter}", letter
     return v
 
 
@@ -331,11 +358,13 @@ def layout_views(names: list[str], third_angle: bool = True) -> dict[str, tuple[
 def make_sheet(shape, names=("front", "top", "right", "iso"), paper: str = "A3", scale: float | None = None,
                hidden: bool = True, dimensions: bool = True, third_angle: bool = True, title: str = "",
                units: str = "mm", section: str | None = None, section_at: float = 0.0, details=(),
-               dims=()) -> Sheet:
+               dims=(), section_along=None) -> Sheet:
     """A drawing sheet of `shape` (None or empty: a blank sheet with its border and title block).
     `section` names one of the views (not the 3D one) to draw cut (through the part's middle, or
     `section_at` mm from it toward the eye) and hatched, with its cutting line on a neighbouring view.
-    `details` are {"view", "at" (model point), "r" (mm), "zoom"}: that part of the view enlarged, in a
+    `section` "plane" with `section_along` (point, normal) cuts along any plane instead: that section
+    is looked at square onto the plane, first in a column to the right.
+    `details` are {"view", "at" (model point), "r" (mm), "zoom"}: that part of the view enlarged, in the
     column to the right. `dims` are hand-placed dimensions {"view", "a", "b", "at" (model points),
     "kind": "auto" | "h" | "v" | "aligned"}."""
     pw, ph = PAPERS[paper]
@@ -347,20 +376,28 @@ def make_sheet(shape, names=("front", "top", "right", "iso"), paper: str = "A3",
             else:
                 views.append(project(shape, n, hidden and n != "iso"))
     cells = layout_views([v.name for v in views], third_angle)
+    aux = None
+    if shape is not None and section == "plane" and section_along is not None:
+        aux = project_section_along(shape, *section_along)
+        views.append(aux)  # (laid out in the column on the right, below)
     found = []
     for k, dt in enumerate(details or ()):
         parent = next((v for v in views if v.name == dt.get("view")), None)
         if parent is None or parent.name == "iso" or k >= len(DETAIL_LETTERS):
             continue
         found.append((k, dt, parent))
-    if found:  # their own column, right of the rest, from the top down
+    extra = len(found) + (aux is not None)
+    if extra:  # their own column, right of the rest, from the top down
         right = max((c for c, _r in cells.values()), default=0) + 1
         top = max((r for _c, r in cells.values()), default=0)
-    cols = sorted({c for c, _ in cells.values()} | ({right} if found else set()))
-    rows = sorted({r for _, r in cells.values()} | ({top - j for j in range(len(found))} if found else set()))
+    cols = sorted({c for c, _ in cells.values()} | ({right} if extra else set()))
+    rows = sorted({r for _, r in cells.values()} | ({top - j for j in range(extra)} if extra else set()))
     sizes = {v.name: (v.box[2] - v.box[0], v.box[3] - v.box[1]) for v in views}
     det_cells = {}
-    for j, (k, dt, parent) in enumerate(found):
+    if aux is not None:
+        sizes["section"] = (aux.box[2] - aux.box[0], aux.box[3] - aux.box[1])
+        cells["section"] = (right, top)
+    for j, (k, dt, parent) in enumerate(found, start=aux is not None):
         r = max(float(dt.get("r", 5.0)), 1e-3)
         zoom = float(dt.get("zoom", 2.0))
         det_cells[k] = (right, top - j)
@@ -419,7 +456,7 @@ def make_sheet(shape, names=("front", "top", "right", "iso"), paper: str = "A3",
         x0, y0 = place(np.array([[v.box[0], v.box[1]]]))[0]
         x1, y1 = place(np.array([[v.box[2], v.box[3]]]))[0]
         sheet.texts.append(((x0 + x1) / 2, y0 - (GAP * 0.75 if v.name == "iso" else GAP * 0.8),
-                            v.label or NAMES[v.name], TEXT * 0.9, "middle", 0.0))
+                            v.label or NAMES.get(v.name, v.name), TEXT * 0.9, "middle", 0.0))
         if not v.parent:
             sheet.lines += [(place(p), "thin") for p in hatch(v, 3.0 / k)]
         if dimensions and v.name != "iso" and not v.parent:
@@ -752,10 +789,16 @@ def snap(sheet: Sheet, v: View, x: float, y: float, reach: float = 3.0) -> np.nd
 
 
 def _cut_line(sheet: Sheet, section: View, views: list, scale: float):
-    """The cutting plane's line on a neighbouring view, with arrows the way the section looks and its letter."""
-    prefer = {"front": ("top", "right", "left"), "top": ("front", "right"), "right": ("front", "top"),
-              "left": ("front", "top"), "bottom": ("front", "right")}[section.name]
-    other = next((v for n in prefer for v in views if v.name == n), None)
+    """The cutting plane's line on a neighbouring view (for a plane at an angle, the view that sees it
+    most nearly edge on), with arrows the way the section looks and its letter."""
+    if section.name in SECTION_LETTERS:
+        prefer = {"front": ("top", "right", "left"), "top": ("front", "right"), "right": ("front", "top"),
+                  "left": ("front", "top"), "bottom": ("front", "right")}[section.name]
+        other = next((v for n in prefer for v in views if v.name == n), None)
+    else:
+        n = np.cross(section.frame[1], section.frame[2])
+        flat = [v for v in views if v.name in SECTION_LETTERS and v is not section]
+        other = min(flat, key=lambda v: abs(float(n @ np.cross(v.frame[1], v.frame[2]))), default=None)
     if other is None:
         return
     found = cut_line(section, other, 6.0 / scale)
@@ -765,7 +808,7 @@ def _cut_line(sheet: Sheet, section: View, views: list, scale: float):
     mid = np.array([(other.box[0] + other.box[2]) / 2, (other.box[1] + other.box[3]) / 2])
     ends = (ends - mid) * scale + np.asarray(other.at)
     sheet.lines.append((ends, "cut"))
-    letter = SECTION_LETTERS[section.name]
+    letter = section.letter or SECTION_LETTERS.get(section.name, "A")
     along = (ends[1] - ends[0]) / max(float(np.linalg.norm(ends[1] - ends[0])), 1e-9)
     for end, out in ((ends[0], -along), (ends[1], along)):
         sheet.lines.append((np.array([end, end - out * 5]), "border"))  # the thick ends

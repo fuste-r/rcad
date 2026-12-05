@@ -50,7 +50,8 @@ DIM_KINDS = [("auto", "Auto"), ("h", "Across"), ("v", "Up"), ("aligned", "Along"
              ("diameter", "Diameter"), ("angle", "Angle")]
 ZOOMS = [2, 3, 4, 5, 10]
 SECTION_CHOICES = [(None, "None"), ("front", "Front cut (A–A)"), ("top", "Top cut (B–B)"),
-                   ("right", "Right cut (C–C)"), ("left", "Left cut (D–D)")]
+                   ("right", "Right cut (C–C)"), ("left", "Left cut (D–D)"),
+                   ("plane", "Along a plane (A–A)")]
 
 
 def sheet_settings(stored: dict | None, title: str) -> dict:
@@ -75,7 +76,7 @@ def sheet_settings(stored: dict | None, title: str) -> dict:
         return all(isinstance(d.get(k), (list, tuple)) and len(d[k]) == 3 for k in keys)
 
     out["details"] = [dict(d) for d in (out["details"] if isinstance(out["details"], list) else [])
-                      if isinstance(d, dict) and d.get("view") in drawing.VIEWS and points(d, ("at",))]
+                      if isinstance(d, dict) and (d.get("view") in drawing.VIEWS or d.get("view") == "section") and points(d, ("at",))]
     def dim_ok(d) -> bool:
         if not isinstance(d, dict) or not isinstance(d.get("view"), str):
             return False
@@ -319,23 +320,37 @@ class DrawingDialog(QDialog):
 
     def options(self) -> dict:
         s = self.working[self.current]
-        section = s["section"] if s["section"] in s["views"] else None
+        section = s["section"] if s["section"] in s["views"] or s["section"] == "plane" else None
         at = s["section_at"]
-        if section and s["section_plane"] is not None and s["section_plane"] in self.planes and self.shape is not None:
+        along = None
+        if section == "plane":  # a construction plane at any angle, moved `at` along its normal
+            if s["section_plane"] in self.planes:
+                _name, point, normal = self.planes[s["section_plane"]]
+                n = np.asarray(normal, float) / np.linalg.norm(normal)
+                along = (np.asarray(point, float) + n * at, n)
+            else:
+                section = None
+        elif section and s["section_plane"] is not None and s["section_plane"] in self.planes and self.shape is not None:
             _name, point, normal = self.planes[s["section_plane"]]
             base = drawing.section_offset(self.shape, section, point, normal)
             at += base if base is not None else 0.0
         return {"names": list(s["views"]), "paper": s["paper"], "scale": s["scale"], "hidden": s["hidden"],
                 "dimensions": s["dimensions"], "third_angle": s["third_angle"], "title": s["title"],
                 "units": self.units, "section": section, "section_at": at, "details": list(s["details"]),
-                "dims": list(s["dims"])}
+                "dims": list(s["dims"]), "section_along": along}
 
     # -- section planes
     def _fill_through(self, s: dict):
         """The middle, and the construction planes square to the section's view."""
         self.through.clear()
-        self.through.addItem("The middle", None)
-        if s["section"] and self.shape is not None:
+        if s["section"] == "plane":  # any construction plane
+            for j, (name, _point, _normal) in sorted(self.planes.items()):
+                self.through.addItem(name, j)
+            if not self.planes:
+                self.through.addItem("(make a construction plane)", None)
+        else:
+            self.through.addItem("The middle", None)
+        if s["section"] and s["section"] != "plane" and self.shape is not None:
             for j, (name, point, normal) in sorted(self.planes.items()):
                 if drawing.section_offset(self.shape, s["section"], point, normal) is not None:
                     self.through.addItem(name, j)
@@ -349,10 +364,12 @@ class DrawingDialog(QDialog):
         self.added.clear()
         for k, d in enumerate(s["details"]):
             letter = drawing.DETAIL_LETTERS[k] if k < len(drawing.DETAIL_LETTERS) else "?"
-            self.added.addItem(f"Detail {letter} ({drawing.NAMES[d['view']]}, {d.get('zoom', 2):g}:1)")
+            where = "section" if d["view"] == "section" else drawing.NAMES.get(d["view"], d["view"])
+            self.added.addItem(f"Detail {letter} ({where}, {d.get('zoom', 2):g}:1)")
         for k, d in enumerate(s["dims"]):
             kind = dict(DIM_KINDS).get(d.get("kind", "auto"), "Auto")
-            where = d["view"].replace("detail:", "detail ") if d["view"].startswith("detail:") else drawing.NAMES.get(d["view"], d["view"])
+            where = (d["view"].replace("detail:", "detail ") if d["view"].startswith("detail:")
+                     else "section" if d["view"] == "section" else drawing.NAMES.get(d["view"], d["view"]))
             self.added.addItem(f"Dimension {k + 1} ({where}, {kind.lower()})")
 
     PROMPTS = {"dim": ["Click the first corner on a view.", "Click the second corner.",
@@ -503,12 +520,15 @@ class DrawingDialog(QDialog):
         try:
             self.sheet = drawing.make_sheet(self.shape, **o)
         except Exception as e:  # (a projection OpenCascade can't do, a section plane that misses)
-            self.sheet = drawing.make_sheet(None, **{**o, "names": [], "section": None, "details": [], "dims": []})
+            self.sheet = drawing.make_sheet(None, **{**o, "names": [], "section": None, "details": [], "dims": [],
+                                                     "section_along": None})
             self.status.setText(f"Can't draw the views: {e}")
         else:
             fit = o["scale"] is None
             note = ""
-            if self.working[self.current]["section"] and not o["section"]:
+            if self.working[self.current]["section"] == "plane" and not o["section"]:
+                note = " Pick the construction plane to cut along (Through)."
+            elif self.working[self.current]["section"] and not o["section"]:
                 note = " Tick the view the section is of to see it."
             off = sum(v.dims_off for v in self.sheet.views)
             if off:
