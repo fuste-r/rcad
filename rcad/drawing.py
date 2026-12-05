@@ -358,7 +358,7 @@ def layout_views(names: list[str], third_angle: bool = True) -> dict[str, tuple[
 def make_sheet(shape, names=("front", "top", "right", "iso"), paper: str = "A3", scale: float | None = None,
                hidden: bool = True, dimensions: bool = True, third_angle: bool = True, title: str = "",
                units: str = "mm", section: str | None = None, section_at: float = 0.0, details=(),
-               dims=(), section_along=None) -> Sheet:
+               dims=(), section_along=None, parts=None) -> Sheet:
     """A drawing sheet of `shape` (None or empty: a blank sheet with its border and title block).
     `section` names one of the views (not the 3D one) to draw cut (through the part's middle, or
     `section_at` mm from it toward the eye) and hatched, with its cutting line on a neighbouring view.
@@ -366,8 +366,10 @@ def make_sheet(shape, names=("front", "top", "right", "iso"), paper: str = "A3",
     is looked at square onto the plane, first in a column to the right.
     `details` are {"view", "at" (model point), "r" (mm), "zoom"}: that part of the view enlarged, in the
     column to the right. `dims` are hand-placed dimensions {"view", "a", "b", "at" (model points),
-    "kind": "auto" | "h" | "v" | "aligned"}."""
+    "kind": "auto" | "h" | "v" | "aligned"}. `parts` (see parts_list) puts a parts list above the title
+    block and a numbered balloon on the 3D view (or the first view) for each item."""
     pw, ph = PAPERS[paper]
+    table_h = PART_ROW * (len(parts) + 1) if parts else 0.0
     views = []
     if shape is not None:
         for n in names:
@@ -406,7 +408,7 @@ def make_sheet(shape, names=("front", "top", "right", "iso"), paper: str = "A3",
     all_cells.update({f"detail:{DETAIL_LETTERS[k]}": det_cells[k] for k, _dt, _p in found})
     col_w = {c: max((sizes[n][0] for n, cell in all_cells.items() if cell[0] == c), default=0) for c in cols}
     row_h = {r: max((sizes[n][1] for n, cell in all_cells.items() if cell[1] == r), default=0) for r in rows}
-    area_w, area_h = pw - 2 * MARGIN - 2 * GAP, ph - 2 * MARGIN - TITLE_H - 2 * GAP
+    area_w, area_h = pw - 2 * MARGIN - 2 * GAP, ph - 2 * MARGIN - TITLE_H - table_h - 2 * GAP
     need_w = sum(col_w.values()) or 1.0
     need_h = sum(row_h.values()) or 1.0
     gaps_w, gaps_h = GAP * (len(cols) - 1), GAP * (len(rows) - 1)
@@ -421,7 +423,7 @@ def make_sheet(shape, names=("front", "top", "right", "iso"), paper: str = "A3",
     for c in cols:
         col_x[c] = x + col_w[c] * scale / 2
         x += col_w[c] * scale + GAP
-    y = MARGIN + TITLE_H + GAP + (area_h - total_h) / 2
+    y = MARGIN + TITLE_H + table_h + GAP + (area_h - total_h) / 2
     row_y = {}
     for r in rows:
         row_y[r] = y + row_h[r] * scale / 2
@@ -480,8 +482,139 @@ def make_sheet(shape, names=("front", "top", "right", "iso"), paper: str = "A3",
     cut = next((v for v in views if not v.parent and (v.cut_faces or v.label.startswith("Section"))), None)
     if cut is not None:
         _cut_line(sheet, cut, views, scale)
+    if parts:
+        _parts_table(sheet, parts)
+        on = next((v for v in views if v.name == "iso"), None) or next((v for v in views if not v.parent), None)
+        if on is not None:
+            _balloons(sheet, on, parts, scale)
     _border(sheet, title, units, third_angle)
     return sheet
+
+
+# -- parts lists
+PART_ROW = 6.0  # mm: a row of the parts list
+PART_COLS = [("ITEM", 12.0), ("NAME", 46.0), ("QTY", 12.0), ("MATERIAL", 28.0), ("MASS", 22.0)]  # (= TITLE_W)
+BALLOON_R = 4.0
+
+
+def parts_list(bodies: list[dict]) -> list[dict]:
+    """Items for a parts list from the bodies drawn, each {"name", "material", "mass" (text), "solid"}:
+    bodies of the same shape and size (by volume and area) and material are one item with a quantity.
+    Returns [{"item", "name", "qty", "material", "mass" (each), "centres": [3D middle of each body],
+    "solids": [each body]}]."""
+    groups: dict[tuple, dict] = {}
+    for b in bodies:
+        s = b["solid"]
+        key = (round(float(s.volume), 3), round(float(s.area), 2), b["material"])
+        bb = s.bounding_box()
+        centre = [(bb.min.X + bb.max.X) / 2, (bb.min.Y + bb.max.Y) / 2, (bb.min.Z + bb.max.Z) / 2]
+        if key in groups:
+            groups[key]["qty"] += 1
+            groups[key]["names"].append(b["name"])
+            groups[key]["centres"].append(centre)
+            groups[key]["solids"].append(s)
+        else:
+            groups[key] = {"name": b["name"], "names": [b["name"]], "qty": 1, "material": b["material"],
+                           "mass": b["mass"], "centres": [centre], "solids": [s]}
+    out = []
+    for k, g in enumerate(groups.values(), start=1):
+        base = {n.rsplit(" ", 1)[0] if n.rsplit(" ", 1)[-1].isdigit() else n for n in g["names"]}
+        name = base.pop() if g["qty"] > 1 and len(base) == 1 else g["name"]
+        out.append({"item": k, "name": name, "qty": g["qty"], "material": g["material"], "mass": g["mass"],
+                    "centres": g["centres"], "solids": g["solids"]})
+    return out
+
+
+def balloon_point(v: View, item: dict) -> np.ndarray:
+    """Where an item's leader ends (3D): the middle of its first body's face that looks most toward
+    the view (weighted by size), which is usually in sight; its middle when that can't be found."""
+    try:
+        eye = _eye(v)
+        best = max(item["solids"][0].faces(),
+                   key=lambda f: float(np.dot(np.asarray(tuple(f.normal_at(f.center())), float), eye))
+                   * float(f.area) ** 0.25)
+        return np.asarray(tuple(best.center()), float)
+    except Exception:  # (a face without a normal there, no solids given)
+        return np.asarray(item["centres"][0], float)
+
+
+def _fit_text(text: str, width: float, size: float) -> str:
+    """Shortened with … to about fit width mm at this text height."""
+    most = max(int(width / (size * 0.6)), 1)
+    return text if len(text) <= most else text[:max(most - 1, 1)] + "…"
+
+
+def _parts_table(sheet: Sheet, parts: list[dict]):
+    """The parts list: a header and a row an item, from the title block up, as wide as it."""
+    pw, _ph = sheet.paper
+    x0, y0 = pw - MARGIN - TITLE_W, MARGIN + TITLE_H
+    rows = len(parts) + 1
+    top = y0 + PART_ROW * rows
+    sheet.lines.append((np.array([(x0, y0), (x0, top), (pw - MARGIN, top), (pw - MARGIN, y0)]), "border"))
+    for r in range(1, rows):
+        sheet.lines.append((np.array([(x0, y0 + PART_ROW * r), (pw - MARGIN, y0 + PART_ROW * r)]), "thin"))
+    x = x0
+    for _head, w in PART_COLS[:-1]:
+        x += w
+        sheet.lines.append((np.array([(x, y0), (x, top)]), "thin"))
+    size = 2.8
+    lines = [[h for h, _w in PART_COLS]] + [[str(p["item"]), p["name"], str(p["qty"]), p["material"], p["mass"]]
+                                             for p in parts]
+    for r, cells in enumerate(lines):  # (the header at the top, items below it in order)
+        y = top - PART_ROW * (r + 1) + (PART_ROW - size) / 2 + 0.3
+        x = x0
+        for (head, w), text in zip(PART_COLS, cells):
+            sheet.texts.append((x + 1.5, y, _fit_text(text, w - 3.0, size), size if r else 2.5, "start", 0.0))
+            x += w
+
+
+def _balloons(sheet: Sheet, v: View, parts: list[dict], scale: float):
+    """A numbered circle for each item round view v, on a leader to the item's (first) body."""
+    x0, y0 = v.paper(np.array([[v.box[0], v.box[1]]]), scale)[0]
+    x1, y1 = v.paper(np.array([[v.box[2], v.box[3]]]), scale)[0]
+    mid = np.array([(x0 + x1) / 2, (y0 + y1) / 2])
+    rx, ry = (x1 - x0) / 2 + 10.0, (y1 - y0) / 2 + 10.0
+    tips, angles = [], []
+    for j, p in enumerate(parts):
+        tip = v.paper([v.to_view(balloon_point(v, p))], scale)[0]
+        d = tip - mid
+        angles.append(math.atan2(d[1] / max(ry, 1e-9), d[0] / max(rx, 1e-9)) if np.linalg.norm(d) > 1e-6
+                      else 2 * math.pi * j / len(parts))
+        tips.append(tip)
+    # not straight below (the view's name is there), then spread so neighbours don't overlap
+    low, high = -5 * math.pi / 6, -math.pi / 6
+    for j, a in enumerate(angles):
+        a = math.atan2(math.sin(a), math.cos(a))
+        if low < a < high:
+            a = low if a < -math.pi / 2 else high
+        angles[j] = a
+    need = (2 * BALLOON_R + 2.0) / max(min(rx, ry), 1e-6)
+    order = sorted(range(len(parts)), key=lambda j: angles[j])
+    if len(order) * need < 2 * math.pi:
+        for _ in range(50):
+            moved = False
+            for a, b in zip(order, order[1:] + order[:1]):
+                gap = (angles[b] - angles[a]) % (2 * math.pi) if len(order) > 1 else 2 * math.pi
+                if gap < need:
+                    push = (need - gap) / 2
+                    angles[a] -= push
+                    angles[b] += push
+                    moved = True
+            if not moved:
+                break
+    t = np.linspace(0, 2 * math.pi, 37)
+    for j, p in enumerate(parts):
+        c = mid + np.array([rx * math.cos(angles[j]), ry * math.sin(angles[j])])
+        sheet.lines.append((c + BALLOON_R * np.c_[np.cos(t), np.sin(t)], "thin"))
+        tip = tips[j]
+        d = tip - c
+        n = float(np.linalg.norm(d))
+        if n > BALLOON_R + 1e-6:
+            u = d / n
+            sheet.lines.append((np.array([c + u * BALLOON_R, tip]), "thin"))
+            ring = tip + 0.7 * np.c_[np.cos(t[::4]), np.sin(t[::4])]  # a dot on the part: a fan of triangles
+            sheet.arrows += [np.array([tip, ring[i], ring[i + 1]]) for i in range(len(ring) - 1)]
+        sheet.texts.append((float(c[0]), float(c[1] - 1.2), str(p["item"]), 3.5, "middle", 0.0))
 
 
 def _point_of(ref: dict | None, topology):
