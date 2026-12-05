@@ -31,7 +31,7 @@
 Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of them describe how to do the P1 interaction items above.
 
 - [x] Type while dragging: every drag or draw shows a value box by the pointer that stays after release. Typing a number goes into it, Tab moves to the next size, Enter confirms, and dragging the box left or right scrubs the value. Every number field accepts units (`2in`, `5cm`), arithmetic (`40/3 + 2`), and variables (`wall * 2`).
-- [ ] Replace feature dialogs with a tool bar that becomes the active tool's settings: values you can tap and type or drag, option words to toggle, a tick to finish and a cross to cancel.
+- [x] Replace feature dialogs with a tool bar that becomes the active tool's settings: values you can tap and type or drag, option words to toggle, a tick to finish and a cross to cancel (sweep, loft and sketch expressions were the last dialogs; long lists open as a menu).
 - [x] Quick buttons beside the current selection: its two likeliest next tools (flat face → Sketch, Push/Pull; edge → Fillet, Chamfer; body → Move, Mirror), then Delete and More. Show only the tools that apply to the selection.
 - [x] Hover previews: with the pointer over a tool button, draw a dashed preview of what it would do to the current selection before the tool starts (fillet, chamfer, push/pull, offset, thicken, shell, extrude and revolve).
 - [x] Sketch regions: overlapping closed shapes split into separately selectable regions. Clicking a region shows the extrude arrow right away, the region itself can be dragged, more regions can be added while the distance is still 0, and construction geometry never makes regions (`Sketch._curves` leaves construction geometry out).
@@ -67,7 +67,8 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 - [x] Delete a face, fillet, or chamfer so the neighbouring faces extend until they meet.
 - [x] Move/rotate gimbals for bodies (with a Copy option) and for faces (Tilt face: a ring turns a flat face about one of its edges).
 - [x] Turn a face about any axis on its plane (a straight edge of it or a construction axis); line a flat face up with another flat face or a construction plane (Flush), a gap off it if wanted.
-- [ ] Move a face sideways; turn it about an axis off its plane; replace a face with a curved surface.
+- [x] Turn a face about any construction axis, off its plane too.
+- [ ] Move a face sideways (with what it bounds); replace a face with a curved surface.
 - [x] Sketch polygon (any number of sides, stays regular) and sketch fillet (a corner rounded by a tangent arc with a radius dimension).
 - [x] Sketch move/rotate/scale (M) and linear and circular sketch patterns (Shift+P) whose copies stay tied to the original.
 - [x] Sketch splines through points (closed loops, tangent to a line at an end, DXF/SVG in and out).
@@ -95,18 +96,19 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 - [x] Import DXF/SVG drawings into a sketch.
 - [x] Import IGES and BREP solids and STL meshes (made solid).
 - [x] Add atomic project saves, autosave, and crash recovery.
-- [ ] Update the README controls and workflow documentation to cover undo/redo, variables, expressions, and the implemented direct-manipulation tools.
+- [x] Update the README controls and workflow documentation to cover undo/redo, variables, expressions, and the implemented direct-manipulation tools ("A part from start to finish").
 - [x] Improve recovery from failed history features: identify the failing feature in the tree, preserve the last valid model, and make it straightforward to edit or suppress the failure.
-- [ ] Add end-to-end smoke coverage for opening, editing, saving, and exporting a representative project, alongside the existing focused unit and GUI tests.
+- [x] Add end-to-end smoke coverage for opening, editing, saving, and exporting a representative project, alongside the existing focused unit and GUI tests (tests/test_end_to_end.py; it found undo snapshots sharing a step's references, now copied).
 
 ## P3: Larger projects
 
 - [x] Add 2D drawings with generated views and dimensions (front, top, side and 3D views, hidden lines, overall sizes and hole Ø, title block; PDF, SVG, DXF).
-- [ ] Drawings: section and detail views, dimensions picked by hand, several sheets kept in the project.
+- [x] Drawings: section views and several sheets kept in the project.
+- [ ] Drawings: detail views, dimensions picked by hand, sections through other planes.
 - [ ] Add assemblies with components and joints.
 - [x] Add rendering with materials and lighting (body materials, a Rendered display style with three lights and a ground shadow, Save image).
 - [x] Add sketch text and reference images.
-- [ ] Evaluate pen and touch input.
+- [x] Pen and touch input: pinch zoom, two-finger pan and roll, touchpad gestures, long press for right-click.
 
 ## Foundations and release readiness
 

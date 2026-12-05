@@ -78,6 +78,8 @@ class DrawingDialog(QDialog):
         remove = QPushButton("🗑")
         remove.setToolTip("Remove this sheet from the project")
         remove.clicked.connect(self.remove_sheet)
+        for b in (add, remove):
+            b.setFixedWidth(34)
         row = QHBoxLayout()
         row.addWidget(self.sheet_pick, 1)
         row.addWidget(add)

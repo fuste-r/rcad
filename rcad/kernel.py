@@ -1,6 +1,7 @@
 """Feature history, rebuild, tessellation with face/edge reference data, and project files."""
 from __future__ import annotations
 
+import copy
 import json
 import math
 import os
@@ -188,6 +189,9 @@ class Feature:
             d["exprs"] = {k: list(v) for k, v in self.exprs.items()}
         if self.hidden:
             d["hidden"] = True
+        # a copy, not the feature's own lists and dicts: a rebuild updates those in place as the step
+        # follows what it was picked on, and an undo snapshot must keep them as they were
+        d = copy.deepcopy(d)
         if self.sketch:
             d["sketch"] = self.sketch.to_dict()
         return d

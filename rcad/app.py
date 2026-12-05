@@ -635,11 +635,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
         self._restoring = True
         self._redo.append(self.doc.to_dict())
         d = self._undo.pop()
-        self.doc = Document([Feature.from_dict(f) for f in d["features"]], units=d.get("units", "mm"))
-        self.doc.variables = d.get("variables", {})
-        self.doc.looks = [dict(lk) for lk in d.get("looks", [])]
-        self.doc.set_rollback(d.get("rollback"))
-        self.doc.set_folders(d.get("folders"))
+        self._restore_doc(d)
         self._clear_sketch_history()
         self.sketch_index = -1
         self.set_mode("model")
@@ -648,6 +644,17 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
         self._apply_units()
         self.refresh()
         self._restoring = False
+
+    def _restore_doc(self, d: dict):
+        """The document as undo or redo left it. Saved views and drawing sheets aren't steps to undo:
+        they stay as they are."""
+        views, drawings = self.doc.views, self.doc.drawings
+        self.doc = Document([Feature.from_dict(f) for f in d["features"]], units=d.get("units", "mm"))
+        self.doc.variables = d.get("variables", {})
+        self.doc.looks = [dict(lk) for lk in d.get("looks", [])]
+        self.doc.set_rollback(d.get("rollback"))
+        self.doc.set_folders(d.get("folders"))
+        self.doc.views, self.doc.drawings = views, drawings
 
     def redo(self):
         self._settle_session()
@@ -658,11 +665,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
         self._restoring = True
         self._undo.append(self.doc.to_dict())
         d = self._redo.pop()
-        self.doc = Document([Feature.from_dict(f) for f in d["features"]], units=d.get("units", "mm"))
-        self.doc.variables = d.get("variables", {})
-        self.doc.looks = [dict(lk) for lk in d.get("looks", [])]
-        self.doc.set_rollback(d.get("rollback"))
-        self.doc.set_folders(d.get("folders"))
+        self._restore_doc(d)
         self._clear_sketch_history()
         self.sketch_index = -1
         self.set_mode("model")

@@ -72,6 +72,9 @@ def w(monkeypatch):
     monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: None)
     monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: None)
     from rcad.app import MainWindow
+    from rcad.sketch_text import SketchTextMixin
+    monkeypatch.setattr(SketchTextMixin, "last_text", {"text": "Text", "size": 10.0, "angle": 0.0, "font": "sans",
+                                                       "style": "regular"})  # (other tests' text is remembered)
     win = MainWindow()
     win.view.resize(1000, 700)
     win.new_sketch()
