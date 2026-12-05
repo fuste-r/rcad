@@ -25,7 +25,8 @@ class OnboardingMixin:
         self.mark_dirty(False)
         self.statusBar().showMessage(
             "Draw your first shape: click to place points (Line), or R rectangle, C circle. "
-            "E extrudes it once it's closed; ✓ Exit sketch leaves.", 15000)
+            "E extrudes it once it's closed; ✓ Exit sketch leaves. New here? 🎓 Tutorial on the tool line "
+            "walks through a first part.", 15000)
         return True
 
     def _leaving_sketch(self) -> tuple[bool, bool]:

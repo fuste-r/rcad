@@ -48,7 +48,7 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 - [x] History panel: group steps into folders that fold.
 - [x] Run rebuilds off the UI thread, with a "Working…" indicator and a Stop button that cancels the rebuild and reverts the change that started it.
 - [x] A keyboard shortcut set for the model and the sketch, with a cheat sheet (? or F1).
-- [ ] A short built-in tutorial that walks through a first part.
+- [x] A short built-in tutorial that walks through a first part (🎓 Tutorial: eight steps that tick off as they are done).
 
 ## P1: Modeling
 

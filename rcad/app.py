@@ -48,6 +48,7 @@ from .navigation import NavigationMixin
 from .display import DisplayMixin
 from .hover_preview import HoverPreviewMixin
 from .variable_tags import VariableTagsMixin
+from .tutorial import TutorialMixin
 from .history_panel import HistoryPanelMixin
 from .section_view import SectionMixin
 from .sketch_transform_tools import SketchTransformMixin
@@ -60,7 +61,7 @@ __all__ = ['MainWindow', 'main', 'Document', 'SweepDialog', 'LoftDialog', 'Expre
 
 class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin, ModelToolsMixin, SessionsMixin,
                  ConstructionMixin, ShortcutsMixin, LooksMixin, RebuildMixin, HistoryPanelMixin, SplineToolMixin, ChamferToolMixin, SplitToolMixin, SavedViewsMixin, OnboardingMixin, NavigationMixin, DisplayMixin,
-                 HoverPreviewMixin, VariableTagsMixin, QMainWindow):
+                 HoverPreviewMixin, VariableTagsMixin, TutorialMixin, QMainWindow):
     def __init__(self):
         super().__init__()
         self.doc = Document()
@@ -342,6 +343,8 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
                                      "plane (the selected plane or flat face, or XY, XZ, YZ); display only"))
         line.add_action("model", act("⌨ Keys", lambda: self.cheat_sheet.show_for(self.mode),
                                      "The keyboard shortcuts (? or F1)"))
+        line.add_action("model", act("🎓 Tutorial", self.start_tutorial, "A short walk through a first part, "
+                                     "step by step (starts a new project)"))
 
         # sketch page
         line.add_page("sketch")
@@ -413,6 +416,8 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
         line.add_action("sketch", act("✓ Exit sketch", self.finish_sketch, "Finish the sketch"))
         line.add_action("sketch", act("⌨ Keys", lambda: self.cheat_sheet.show_for(self.mode),
                                       "The keyboard shortcuts (? or F1)"))
+        line.add_action("sketch", act("🎓 Tutorial", self.start_tutorial, "A short walk through a first part, "
+                                      "step by step (starts a new project)"))
 
         # a tool's settings bar takes the line's place while it is open
         self.tool_bar.active_changed.connect(line.set_suppressed)
@@ -421,6 +426,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
         self.quick = QuickButtons(self.view)
         self._init_hover_preview()
         self._init_variable_tags()
+        self._init_tutorial()
         self.quick.hovered.connect(self.hover_tool)
         for (page, _), b in line.groups.items():  # tools in the model's lists preview too
             if page == "model":
