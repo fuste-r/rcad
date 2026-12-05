@@ -1,7 +1,8 @@
 """Tool settings bar: the active tool's values and options along the bottom of the view.
 
-Numbers can be typed (units, maths, variables) or dragged sideways; option words
-cycle when clicked; ✓ (or Enter) finishes and ✕ (or Esc) cancels. The owner gets
+Numbers can be typed (units, maths, variables) or dragged sideways (or moved with a slider
+beside them, for a few); option words cycle when clicked; buttons do something there and then;
+✓ (or Enter) finishes and ✕ (or Esc) cancels. The owner gets
 ``on_change(values)`` whenever every number is valid, so it can preview live.
 """
 from __future__ import annotations
@@ -10,7 +11,8 @@ from dataclasses import dataclass
 from typing import Callable
 
 from PySide6.QtCore import QEvent, QObject, Qt, Signal
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QToolButton, QWidget
+from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QSlider, QToolButton,
+                               QWidget)
 
 from .units import Unit
 from .value_box import ANGLE_STEP, SCRUB_START_PX, NumberField
@@ -25,6 +27,7 @@ class Number:
     lo: float | None = None
     hi: float | None = None
     text: str | None = None  # shown instead of the value (a dimension's formula)
+    slider: bool = False  # a slider beside it too, from lo to hi (both must be given)
 
 
 @dataclass
@@ -34,6 +37,14 @@ class Choice:
     options: list[tuple[str, str]]  # (value, word shown)
     current: str
     menu: bool = False  # a list to pick from (for many options) instead of cycling on each click
+
+
+@dataclass
+class Button:
+    key: str
+    label: str  # the button's text
+    run: Callable[[], None]
+    tip: str = ""
 
 
 @dataclass
@@ -125,6 +136,9 @@ class ToolSettingsBar(QFrame):
         self.fields: dict[str, ScrubField] = {}
         self.choices: dict[str, tuple[QPushButton, Choice]] = {}
         self.words: dict[str, QLineEdit] = {}
+        self.buttons: dict[str, QPushButton] = {}
+        self.sliders: dict[str, QSlider] = {}
+        self._ranges: dict[str, tuple[float, float]] = {}
         self._labels: dict[str, QLabel] = {}
         self._on_change = self._on_finish = self._on_cancel = None
         self._error = None
@@ -143,6 +157,13 @@ class ToolSettingsBar(QFrame):
         self._layout.addWidget(lbl)
         first = None
         for item in items:
+            if isinstance(item, Button):
+                b = QPushButton(item.label, self)
+                b.setToolTip(item.tip or item.label)
+                b.clicked.connect(lambda _=False, run=item.run: run())
+                self.buttons[item.key] = b
+                self._layout.addWidget(b)
+                continue
             label = QLabel(item.label, self)
             self._labels[item.key] = label
             if isinstance(item, Number):
@@ -158,6 +179,8 @@ class ToolSettingsBar(QFrame):
                 self.fields[item.key] = f
                 self._layout.addWidget(f)
                 first = first or f
+                if item.slider and item.lo is not None and item.hi is not None and item.hi > item.lo:
+                    self._add_slider(item, f)
             elif isinstance(item, Words):
                 self._layout.addWidget(label)
                 e = QLineEdit(item.text, self)
@@ -207,6 +230,37 @@ class ToolSettingsBar(QFrame):
             first.setFocus()
             first.selectAll()
 
+    SLIDER_STEPS = 1000
+
+    def _add_slider(self, item: Number, f: ScrubField):
+        """A slider from item.lo to item.hi that moves with the number (and the number with it)."""
+        s = QSlider(Qt.Horizontal, self)
+        s.setRange(0, self.SLIDER_STEPS)
+        s.setFixedWidth(150)
+        s.setToolTip(f"Drag through {item.lo:g} to {item.hi:g}")
+        lo, hi = item.lo, item.hi
+
+        def to_slider(*_):
+            v = f.value()
+            if v is not None:
+                s.blockSignals(True)
+                s.setValue(round((min(max(v, lo), hi) - lo) / (hi - lo) * self.SLIDER_STEPS))
+                s.blockSignals(False)
+
+        def from_slider(k: int):
+            f.blockSignals(True)
+            f.set_value(lo + (hi - lo) * k / self.SLIDER_STEPS)
+            f.blockSignals(False)
+            self._update_tick()
+            self._changed()
+
+        s.valueChanged.connect(from_slider)
+        f.textChanged.connect(to_slider)
+        to_slider()
+        self.sliders[item.key] = s
+        self._ranges[item.key] = (lo, hi)
+        self._layout.addWidget(s)
+
     def end(self):
         self._clear()
         was = self.active
@@ -241,6 +295,12 @@ class ToolSettingsBar(QFrame):
                 f.blockSignals(True)
                 f.set_value(v)
                 f.blockSignals(False)
+                if key in self.sliders:  # (it follows the number's text, whose signal was held)
+                    s = self.sliders[key]
+                    s.blockSignals(True)
+                    lo, hi = self._ranges[key]
+                    s.setValue(round((min(max(v, lo), hi) - lo) / (hi - lo) * self.SLIDER_STEPS))
+                    s.blockSignals(False)
             elif key in self.choices and v in dict(self.choices[key][1].options):
                 self._set_choice(key, v)
             elif key in self.words:
@@ -253,11 +313,15 @@ class ToolSettingsBar(QFrame):
 
     def show_item(self, key: str, visible: bool):
         """Show or hide one setting (and its label), e.g. one that doesn't apply to the choice made."""
-        widget = self.fields.get(key) or self.words.get(key) or (self.choices[key][0] if key in self.choices else None)
+        widget = (self.fields.get(key) or self.words.get(key) or self.buttons.get(key)
+                  or (self.choices[key][0] if key in self.choices else None))
         if widget is None or widget.isVisibleTo(self) == visible:
             return
         widget.setVisible(visible)
-        self._labels[key].setVisible(visible)
+        if key in self._labels:
+            self._labels[key].setVisible(visible)
+        if key in self.sliders:
+            self.sliders[key].setVisible(visible)
         self._place()
 
     def set_error(self, message: str | None):
@@ -307,6 +371,7 @@ class ToolSettingsBar(QFrame):
                 w.hide()
                 w.deleteLater()
         self.fields, self.choices, self.words, self._labels = {}, {}, {}, {}
+        self.buttons, self.sliders, self._ranges = {}, {}, {}
 
     def _place(self):
         p = self.parentWidget()

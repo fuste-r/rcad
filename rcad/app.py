@@ -43,6 +43,7 @@ from .spline_tool import SplineTool
 from .chamfer_tool import ChamferTool
 from .split_tool import SplitTool
 from .mass_dialog import MassTool
+from .drive_tool import DriveTool
 from .saved_views import SavedViewsMixin
 from .onboarding import OnboardingMixin
 from .navigation import NavigationMixin
@@ -125,6 +126,9 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
     def mass_properties(self):
         return self.mass_tool.show()
 
+    def drive_joint(self, i: int | None = None) -> bool:
+        return self.drive_tool.start(i)
+
     def __init__(self):
         super().__init__()
         self.sketcher = SketchEditor(self)  # drawing in a sketch (see sketch_editor)
@@ -133,6 +137,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
         self.chamfer_tool = ChamferTool(self)  # bevelling sketch corners (see chamfer_tool)
         self.split_tool = SplitTool(self)  # splitting sketch curves (see split_tool)
         self.mass_tool = MassTool(self)  # the ⚖ Mass window (see mass_dialog)
+        self.drive_tool = DriveTool(self)  # ▶ Drive: moving a joint through its range (see drive_tool)
         self.doc = Document()
         self._init_rebuilding()
         self.path: str | None = None
@@ -403,6 +408,8 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
             act("⧉ Mate", self.mate_faces, "Put the body of one selected flat face onto the other selected "
                 "flat face (face to face or flush, a gap apart), or line up two round faces or edges (a pin "
                 "in a hole)"),
+            act("▶ Drive", lambda: self.drive_joint(), "Move the selected body's hinge or slider (or the last "
+                "one) through its range with a slider, play it to and fro, and sweep it for overlaps"),
             act("⟳ Update components", lambda: self.update_components(), "Read the components' files again"),
             act("⚠ Interference", lambda: self.check_interference(), "Which bodies overlap, and by how much"),
             act("⚖ Mass", self.mass_properties, "Each body's mass from its material (or a density of its own), and "

@@ -113,6 +113,7 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 - [x] Assemblies: mates between edges or axes (a pin in a hole): round faces, round or straight edges; rims put their centres together.
 - [x] Add rendering with materials and lighting (body materials, a Rendered display style with three lights and a ground shadow, Save image).
 - [x] Add sketch text and reference images.
+- [x] Assemblies: drive a joint through its range with a slider, play it to and fro, and sweep it for overlaps (▶ Drive).
 - [x] Drawings: a parts list (item, name, quantity, material, mass; alike bodies counted together) with numbered balloons on the 3D view.
 - [x] Mass properties: densities from the materials (or a body's own), each body's mass, and the mass, centre of gravity and moments of inertia of all the bodies or the selected ones (⚖ Mass; the selection tag).
 - [x] Pen and touch input: pinch zoom, two-finger pan and roll, touchpad gestures, long press for right-click.
