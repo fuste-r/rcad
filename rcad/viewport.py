@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import os
 
 import numpy as np
 from build123d import Vector
@@ -17,6 +18,7 @@ from .sketch import Sketch
 from .theme import LIGHT, Theme
 from .units import MM, Unit
 from . import reference_images_gl, rendering, section_view
+from .gl_buffers import Buffers
 from .touch import TouchMixin
 from .value_box import ValueBox, format_angle
 
@@ -199,6 +201,9 @@ class Viewport(TouchMixin, QOpenGLWidget):
         self.pivot = None  # a world point orbits turn about instead of the target (set with O)
         self.style, self.smooth = display.load()  # how the model is drawn (see display.STYLES)
         self.capturing = False  # drawing for a saved image: no view cube, axes or pivot
+        self.gpu = Buffers()  # the model on the graphics card (see gl_buffers)
+        self.use_gpu = os.environ.get("RCAD_NO_GPU_BUFFERS", "") == ""  # (set it to draw the old way)
+        self.mesh_serial = 0  # counts meshes: the buffers are made again for each new one
         self._init_touch()
         self._flat_norms = self._smooth_norms = np.zeros((0, 3), np.float32)
         self._drag_pivot = None  # what the current orbit drag turns about
@@ -248,6 +253,7 @@ class Viewport(TouchMixin, QOpenGLWidget):
     # -- data
     def set_mesh(self, mesh: MeshData | None):
         self.mesh = mesh
+        self.mesh_serial += 1
         self._datum_half = datum.plane_half(None if mesh is None else mesh.verts)
         self.sel_faces.clear()
         self.sel_edges.clear()
@@ -580,6 +586,10 @@ class Viewport(TouchMixin, QOpenGLWidget):
 
     # -- GL
     def initializeGL(self):
+        self.gpu = Buffers()  # (a new context: nothing of ours is on the card yet)
+        ctx = self.context()
+        if ctx is not None:
+            ctx.aboutToBeDestroyed.connect(self._release_gpu)
         GL.glEnable(GL.GL_DEPTH_TEST)
         GL.glDepthFunc(GL.GL_LEQUAL)  # highlight pass redraws the same triangles at equal depth
         GL.glEnable(GL.GL_LIGHTING)
@@ -588,10 +598,16 @@ class Viewport(TouchMixin, QOpenGLWidget):
         GL.glEnable(GL.GL_NORMALIZE)
         GL.glLightModeli(GL.GL_LIGHT_MODEL_TWO_SIDE, 1)
 
+    def _release_gpu(self):
+        self.makeCurrent()
+        self.gpu.release()
+        self.doneCurrent()
+
     def _reset_gl_state(self):
         """Qt's own painting leaves texture/blend/array state behind, which tints fixed-function drawing."""
         GL.glUseProgram(0)
         GL.glBindBuffer(GL.GL_ARRAY_BUFFER, 0)
+        GL.glBindBuffer(GL.GL_ELEMENT_ARRAY_BUFFER, 0)
         GL.glBindTexture(GL.GL_TEXTURE_2D, 0)
         for cap in (GL.GL_TEXTURE_2D, GL.GL_BLEND, GL.GL_CULL_FACE, GL.GL_STENCIL_TEST, GL.GL_SCISSOR_TEST,
                     GL.GL_LINE_STIPPLE, GL.GL_ALPHA_TEST):
@@ -689,37 +705,78 @@ class Viewport(TouchMixin, QOpenGLWidget):
         if not len(self._verts):
             return
         style = self.style
+        gpu = self.gpu.sync(self) if self.use_gpu else False
+        colours, opaque, see = self._look_arrays()
+
+        def bind(with_colours: bool = False):
+            if gpu:
+                self.gpu.bind_mesh(colours if with_colours else None)
+                return
+            GL.glEnableClientState(GL.GL_VERTEX_ARRAY)
+            GL.glEnableClientState(GL.GL_NORMAL_ARRAY)
+            GL.glVertexPointer(3, GL.GL_FLOAT, 0, self._verts)
+            GL.glNormalPointer(GL.GL_FLOAT, 0, self._norms)
+            if with_colours:
+                GL.glEnableClientState(GL.GL_COLOR_ARRAY)
+                GL.glColorPointer(4, GL.GL_FLOAT, 0, colours)
+
+        def draw(ids):
+            if not len(ids):
+                return
+            if gpu:
+                self.gpu.draw_ids(ids)
+            else:
+                GL.glDrawElements(GL.GL_TRIANGLES, len(ids), GL.GL_UNSIGNED_INT, ids)
+
+        def unbind():
+            if gpu:
+                self.gpu.unbind()
+            else:
+                for c in (GL.GL_COLOR_ARRAY, GL.GL_NORMAL_ARRAY, GL.GL_VERTEX_ARRAY):
+                    GL.glDisableClientState(c)
+
+        def lit(on: bool, lights: int = 1):
+            if gpu:
+                self.gpu.lit(on, lights)
+
         section_view.clip_on(self)
         GL.glEnable(GL.GL_POLYGON_OFFSET_FILL)
         GL.glPolygonOffset(1.0, 1.0)
-        GL.glEnableClientState(GL.GL_VERTEX_ARRAY)
-        GL.glEnableClientState(GL.GL_NORMAL_ARRAY)
-        GL.glVertexPointer(3, GL.GL_FLOAT, 0, self._verts)
-        GL.glNormalPointer(GL.GL_FLOAT, 0, self._norms)
-        colours, opaque, see = self._look_arrays()
+        lights = len(rendering.LIGHTS) if style == "rendered" else 1
         if style == "hidden_lines":  # faces in the background colour: they only hide what is behind
             everything = np.concatenate([opaque, see]).astype(np.uint32) if len(see) else opaque
             see = np.zeros(0, np.uint32)
+            bind()
             GL.glDisable(GL.GL_LIGHTING)
             GL.glColor3f(*self.theme.background)
-            if len(everything):
-                GL.glDrawElements(GL.GL_TRIANGLES, len(everything), GL.GL_UNSIGNED_INT, everything)
+            draw(everything)
             GL.glEnable(GL.GL_LIGHTING)
         elif style == "wireframe":
             see = np.zeros(0, np.uint32)
+            bind()
         elif style == "rendered":  # three lights, each material's highlights, and a shadow on the ground
             rendering.lights_on()
-            rendering.draw_shadow(self, opaque)
-            GL.glEnableClientState(GL.GL_VERTEX_ARRAY)
-            GL.glEnableClientState(GL.GL_NORMAL_ARRAY)
-            rendering.draw_bodies(self, colours, self.material_groups(), see_through=False)
+            bind()
+            rendering.draw_shadow(self, opaque, draw if gpu else None)
+            bind(True)
+            lit(True, lights)
+            rendering.draw_bodies(self, colours, self.material_groups(), see_through=False, draw=draw)
+            lit(False)
+            if gpu:
+                self.gpu.colours_off()
+            else:
+                GL.glDisableClientState(GL.GL_COLOR_ARRAY)
         else:
-            GL.glEnableClientState(GL.GL_COLOR_ARRAY)
-            GL.glColorPointer(4, GL.GL_FLOAT, 0, colours)
-            if len(opaque):
-                GL.glDrawElements(GL.GL_TRIANGLES, len(opaque), GL.GL_UNSIGNED_INT, opaque)
-            GL.glDisableClientState(GL.GL_COLOR_ARRAY)
+            bind(True)
+            lit(True)
+            draw(opaque)
+            lit(False)
+            if gpu:
+                self.gpu.colours_off()
+            else:
+                GL.glDisableClientState(GL.GL_COLOR_ARRAY)
         hidden = np.isin(self.mesh.face_body, sorted(self.hidden_bodies)) if self.hidden_bodies else None
+        lit(style != "hidden_lines" and style != "wireframe", lights)
         for faces, col in ((self.step_faces | ({self.hover_face} - {None}), self.theme.face_hover),
                            (self.sel_faces, self.theme.face_select)):
             GL.glColor3f(*col)
@@ -728,14 +785,28 @@ class Viewport(TouchMixin, QOpenGLWidget):
                     continue
                 a, b = self._tri_range(f)
                 GL.glDrawArrays(GL.GL_TRIANGLES, a * 3, (b - a) * 3)
-        GL.glDisableClientState(GL.GL_NORMAL_ARRAY)
-        GL.glDisableClientState(GL.GL_VERTEX_ARRAY)
+        lit(False)
+        unbind()
         GL.glDisable(GL.GL_POLYGON_OFFSET_FILL)
 
         GL.glDisable(GL.GL_LIGHTING)
         t = self.theme
         hidden_edges = ({i for i, b in enumerate(self.mesh.edge_body) if b in self.hidden_bodies}
                         if self.hidden_bodies else set())
+
+        def lines(which=None):
+            """All the shown edges, or just edges `which`, in the current colour and width."""
+            if gpu:
+                self.gpu.draw_edges(self, which)
+                return
+            for i in (range(len(self.mesh.edges)) if which is None else which):
+                if i in hidden_edges:
+                    continue
+                GL.glBegin(GL.GL_LINE_STRIP)
+                for p in self.mesh.edges[i].polyline:
+                    GL.glVertex3f(*p)
+                GL.glEnd()
+
         if style == "hidden_lines":  # the edges behind faces, dashed and faint
             GL.glDepthFunc(GL.GL_GREATER)
             GL.glDepthMask(GL.GL_FALSE)
@@ -743,29 +814,27 @@ class Viewport(TouchMixin, QOpenGLWidget):
             GL.glLineStipple(2, 0x0F0F)
             GL.glLineWidth(1)
             GL.glColor3f(*(0.55 * np.asarray(t.edge) + 0.45 * np.asarray(t.background)))
-            for i, e in enumerate(self.mesh.edges):
-                if i not in hidden_edges:
-                    GL.glBegin(GL.GL_LINE_STRIP)
-                    for p in e.polyline:
-                        GL.glVertex3f(*p)
-                    GL.glEnd()
+            lines()
             GL.glDisable(GL.GL_LINE_STIPPLE)
             GL.glDepthMask(GL.GL_TRUE)
             GL.glDepthFunc(GL.GL_LEQUAL)
         if style == "wireframe":
             GL.glDisable(GL.GL_DEPTH_TEST)
-        for i, e in enumerate(self.mesh.edges):
-            if i in hidden_edges:
-                continue
-            sel, hov = i in self.sel_edges, i == self.hover_edge or i in self.step_edges
-            if style in ("shaded", "rendered") and not (sel or hov):
-                continue
-            GL.glLineWidth(3 if sel or hov else 1.5)
-            GL.glColor3f(*(t.edge_select if sel else t.edge_hover if hov else t.edge))
-            GL.glBegin(GL.GL_LINE_STRIP)
-            for p in e.polyline:
-                GL.glVertex3f(*p)
-            GL.glEnd()
+        n_edges = len(self.mesh.edges)
+        picked = {i for i in self.sel_edges if 0 <= i < n_edges and i not in hidden_edges}
+        hovered = ({i for i in self.step_edges | ({self.hover_edge} - {None}) if 0 <= i < n_edges}
+                   - hidden_edges - picked)
+        if style not in ("shaded", "rendered"):  # every edge, then the picked and hovered ones over them
+            GL.glLineWidth(1.5)
+            GL.glColor3f(*t.edge)
+            lines()
+        GL.glLineWidth(3)
+        if hovered:
+            GL.glColor3f(*t.edge_hover)
+            lines(sorted(hovered))
+        if picked:
+            GL.glColor3f(*t.edge_select)
+            lines(sorted(picked))
         GL.glLineWidth(1)
         GL.glEnable(GL.GL_DEPTH_TEST)
         GL.glEnable(GL.GL_LIGHTING)
@@ -773,18 +842,14 @@ class Viewport(TouchMixin, QOpenGLWidget):
             GL.glEnable(GL.GL_BLEND)
             GL.glBlendFuncSeparate(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA, GL.GL_ZERO, GL.GL_ONE)
             GL.glDepthMask(GL.GL_FALSE)
-            GL.glEnableClientState(GL.GL_VERTEX_ARRAY)
-            GL.glEnableClientState(GL.GL_NORMAL_ARRAY)
-            GL.glEnableClientState(GL.GL_COLOR_ARRAY)
-            GL.glVertexPointer(3, GL.GL_FLOAT, 0, self._verts)
-            GL.glNormalPointer(GL.GL_FLOAT, 0, self._norms)
+            bind(True)
+            lit(True, lights)
             if style == "rendered":
-                rendering.draw_bodies(self, colours, self.material_groups(), see_through=True)
+                rendering.draw_bodies(self, colours, self.material_groups(), see_through=True, draw=draw)
             else:
-                GL.glColorPointer(4, GL.GL_FLOAT, 0, colours)
-                GL.glDrawElements(GL.GL_TRIANGLES, len(see), GL.GL_UNSIGNED_INT, see)
-            for c in (GL.GL_COLOR_ARRAY, GL.GL_NORMAL_ARRAY, GL.GL_VERTEX_ARRAY):
-                GL.glDisableClientState(c)
+                draw(see)
+            lit(False)
+            unbind()
             GL.glDepthMask(GL.GL_TRUE)
             GL.glDisable(GL.GL_BLEND)
         if style == "rendered":

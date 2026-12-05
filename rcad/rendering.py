@@ -103,11 +103,13 @@ def lights_off():
     GL.glMaterialf(GL.GL_FRONT_AND_BACK, GL.GL_SHININESS, 0.0)
 
 
-def draw_bodies(view, colours, groups: dict, see_through: bool):
+def draw_bodies(view, colours, groups: dict, see_through: bool, draw=None):
     """The bodies' triangles, one draw per material with its highlights; `groups` is
-    {material: (opaque ids, see-through ids)}."""
-    GL.glEnableClientState(GL.GL_COLOR_ARRAY)
-    GL.glColorPointer(4, GL.GL_FLOAT, 0, colours)
+    {material: (opaque ids, see-through ids)}. With `draw` (the view's buffers) the arrays are
+    already bound and it draws each id list; else they are sent from memory."""
+    if draw is None:
+        GL.glEnableClientState(GL.GL_COLOR_ARRAY)
+        GL.glColorPointer(4, GL.GL_FLOAT, 0, colours)
     for key, (opaque, see) in groups.items():
         ids = see if see_through else opaque
         if not len(ids):
@@ -115,8 +117,12 @@ def draw_bodies(view, colours, groups: dict, see_through: bool):
         _name, _c, spec, shine, _a = material(key)
         GL.glMaterialfv(GL.GL_FRONT_AND_BACK, GL.GL_SPECULAR, (spec, spec, spec, 1.0))
         GL.glMaterialf(GL.GL_FRONT_AND_BACK, GL.GL_SHININESS, float(shine))
-        GL.glDrawElements(GL.GL_TRIANGLES, len(ids), GL.GL_UNSIGNED_INT, ids)
-    GL.glDisableClientState(GL.GL_COLOR_ARRAY)
+        if draw is not None:
+            draw(ids)
+        else:
+            GL.glDrawElements(GL.GL_TRIANGLES, len(ids), GL.GL_UNSIGNED_INT, ids)
+    if draw is None:
+        GL.glDisableClientState(GL.GL_COLOR_ARRAY)
     GL.glMaterialfv(GL.GL_FRONT_AND_BACK, GL.GL_SPECULAR, (0.0, 0.0, 0.0, 1.0))
 
 
@@ -134,12 +140,13 @@ def shadow_matrix(ground_z: float, light=(0.25, 0.35, 1.0)) -> np.ndarray:
     return m
 
 
-def draw_shadow(view, ids):
-    """The model's shadow on the ground under it, darkening each spot once (with the stencil)."""
+def draw_shadow(view, ids, draw=None):
+    """The model's shadow on the ground under it, darkening each spot once (with the stencil). With
+    `draw` (the view's buffers, already bound) it draws the ids; else the vertices go from memory."""
     if not len(ids) or not len(view._verts):
         return
     ground = float(view._verts[:, 2].min()) - 1e-3 * max(view.camera.dist, 1.0)
-    dark = 0.0 if sum(view.theme.background) >= 1.5 else 0.0
+    dark = 0.0
     GL.glDisable(GL.GL_LIGHTING)
     GL.glEnable(GL.GL_BLEND)
     GL.glBlendFuncSeparate(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA, GL.GL_ZERO, GL.GL_ONE)
@@ -151,10 +158,13 @@ def draw_shadow(view, ids):
     GL.glColor4f(dark, dark, dark, 0.28)
     GL.glPushMatrix()
     GL.glMultMatrixf(shadow_matrix(ground).T.astype(np.float32))
-    GL.glEnableClientState(GL.GL_VERTEX_ARRAY)
-    GL.glVertexPointer(3, GL.GL_FLOAT, 0, view._verts)
-    GL.glDrawElements(GL.GL_TRIANGLES, len(ids), GL.GL_UNSIGNED_INT, ids)
-    GL.glDisableClientState(GL.GL_VERTEX_ARRAY)
+    if draw is not None:
+        draw(ids)
+    else:
+        GL.glEnableClientState(GL.GL_VERTEX_ARRAY)
+        GL.glVertexPointer(3, GL.GL_FLOAT, 0, view._verts)
+        GL.glDrawElements(GL.GL_TRIANGLES, len(ids), GL.GL_UNSIGNED_INT, ids)
+        GL.glDisableClientState(GL.GL_VERTEX_ARRAY)
     GL.glPopMatrix()
     GL.glDepthMask(GL.GL_TRUE)
     GL.glDisable(GL.GL_STENCIL_TEST)

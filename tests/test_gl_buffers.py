@@ -1,0 +1,41 @@
+"""The model drawn from buffers on the graphics card (gl_buffers): it looks the same as drawing it
+the old way, the buffers aren't sent again while only the view turns, and without OpenGL the view
+falls back to the old way."""
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+import pytest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def test_without_a_gl_context_the_buffers_say_no():
+    from rcad.gl_buffers import Buffers
+    b = Buffers()
+    assert b.ready() is False and b.ok is False and b.why
+    b.release()  # (nothing to give back)
+    assert b.ok is None
+
+
+@pytest.mark.skipif(shutil.which("xvfb-run") is None, reason="needs xvfb-run for an OpenGL context")
+def test_buffers_draw_what_the_old_way_drew():
+    env = dict(os.environ, PYOPENGL_PLATFORM="glx", LIBGL_ALWAYS_SOFTWARE="1", QT_XCB_GL_INTEGRATION="xcb_glx",
+               QT_QPA_PLATFORM="xcb")
+    env.pop("RCAD_NO_GPU_BUFFERS", None)
+    run = subprocess.run(["xvfb-run", "-a", "-s", "-screen 0 1200x800x24", sys.executable,
+                          os.path.join(HERE, "gl_check.py")], env=env, capture_output=True, text=True, timeout=300,
+                         cwd=os.path.dirname(HERE))
+    line = next((x for x in run.stdout.splitlines() if x.startswith("RESULT ")), None)
+    if line is None and "GLX" in run.stderr + run.stdout and "error" in (run.stderr + run.stdout).lower():
+        pytest.skip("no working GLX here")
+    assert line is not None, run.stdout[-2000:] + run.stderr[-2000:]
+    got = json.loads(line[7:])
+    assert got["ok"], got["why"]
+    assert got["uploads_turning"] == 0  # turning the view sends nothing again
+    assert got["uploads_new_mesh"] >= 3  # a new model: vertices, normals, edges
+    for style, (off, total) in got["diffs"].items():
+        # (lit per pixel, not per corner: a few pixels of highlight shift on shaded faces)
+        assert off <= total * 0.001, (style, off)
