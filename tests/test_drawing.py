@@ -82,3 +82,61 @@ def test_drawing_window(monkeypatch, tmp_path):
     assert [v.name for v in dlg.sheet.views] == ["front", "top", "right"] and dlg.sheet.paper == (297, 210)
     assert dlg.save(str(tmp_path / "x.svg")) and (tmp_path / "x.svg").exists()
     dlg.close()
+
+
+def test_section_view_hatched_with_its_cutting_line():
+    sheet = drawing.make_sheet(bracket(), section="front", title="S")
+    section = next(v for v in sheet.views if v.name == "front")
+    assert section.label == "Section A–A" and section.cut_faces
+    assert "Section A–A" in [t[2] for t in sheet.texts] and [t[2] for t in sheet.texts].count("A") == 2
+    hatching = drawing.hatch(section, 1.0)
+    assert len(hatching) > 20
+    cut = [ln for ln, style in sheet.lines if style == "cut"]
+    assert len(cut) == 1
+    top = next(v for v in sheet.views if v.name == "top")
+    assert cut[0][0][1] == pytest.approx(cut[0][1][1]) and cut[0][0][1] == pytest.approx(top.at[1])  # across the top view's middle
+    full = drawing.project(bracket(), "front")
+    assert section.box == pytest.approx(full.box)  # lines up with the rest
+    assert not section.hidden  # (a section shows what is cut, not hidden lines)
+    svg = drawing.to_svg(sheet)
+    assert 'stroke-dasharray="8 1.5 1 1.5"' in svg
+    side = drawing.make_sheet(bracket(), section="right")
+    assert "Section C–C" in [t[2] for t in side.texts]
+
+
+def test_sheets_are_kept_in_the_project(monkeypatch, tmp_path):
+    QApplication.instance() or QApplication([])
+    from rcad.app import MainWindow
+    from rcad.kernel import Document, Feature
+    from rcad.sketch import Sketch, standard_plane
+    w = MainWindow()
+    sk = Sketch(standard_plane("XY"))
+    sk.add_rect(0, 0, 40, 30)
+    w.doc = Document([Feature("sketch", sketch=sk), Feature("extrude", sketch_ref=0, value=10)])
+    w.rebuild()
+    w.mark_dirty(False)
+    dlg = w.open_drawing()
+    assert w.doc.drawings == [] and not w.dirty  # looking changes nothing
+    dlg.section.setCurrentIndex(dlg.section.findData("front"))
+    assert w.dirty and w.doc.drawings[0]["section"] == "front"
+    assert any(v.label == "Section A–A" for v in dlg.sheet.views)
+    dlg.add_sheet()
+    dlg.paper.setCurrentText("A4")
+    dlg.title_edit.setText("Second")
+    assert [s["paper"] for s in w.doc.drawings] == ["A3", "A4"] and w.doc.drawings[1]["title"] == "Second"
+    path = str(tmp_path / "d.rcad")
+    w.doc.save(path)
+    dlg.close()
+    again = Document.load(path)
+    assert [s["title"] for s in again.drawings] == ["Untitled", "Second"]
+    w.doc = again
+    w.rebuild()
+    dlg = w.open_drawing()
+    assert dlg.sheet_pick.count() == 2 and dlg.section.currentData() == "front"
+    dlg.sheet_pick.setCurrentIndex(1)
+    assert dlg.paper.currentText() == "A4" and dlg.sheet.paper == drawing.PAPERS["A4"]
+    dlg.remove_sheet()
+    assert len(w.doc.drawings) == 1
+    dlg.remove_sheet()  # the last one stays
+    assert len(w.doc.drawings) == 1
+    dlg.close()

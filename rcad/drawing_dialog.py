@@ -1,5 +1,6 @@
 """The 2D drawing window (📐, Ctrl+D): the model's views on a sheet, with options down the side and
-Save as SVG, PDF or DXF. It is made from the model as it is now, so it is always up to date."""
+Save as SVG, PDF or DXF. A project keeps its sheets (their settings); the views are made from the
+model as it is now, so they are always up to date."""
 from __future__ import annotations
 
 import os
@@ -29,17 +30,61 @@ class SheetPreview(QWidget):
         p.end()
 
 
+SHEET = {"title": "", "paper": "A3", "scale": None, "views": ["front", "top", "right", "iso"], "hidden": True,
+         "dimensions": True, "third_angle": True, "section": None}
+SECTION_CHOICES = [(None, "None"), ("front", "Front cut (A–A)"), ("top", "Top cut (B–B)"),
+                   ("right", "Right cut (C–C)"), ("left", "Left cut (D–D)")]
+
+
+def sheet_settings(stored: dict | None, title: str) -> dict:
+    """A sheet's settings with anything missing (or not understood) at its default."""
+    out = {**SHEET, "title": title}
+    for k, v in (stored or {}).items():
+        if k in SHEET:
+            out[k] = v
+    if out["paper"] not in drawing.PAPERS:
+        out["paper"] = SHEET["paper"]
+    out["views"] = [v for v in out["views"] if v in drawing.VIEWS] if isinstance(out["views"], list) else SHEET["views"]
+    if out["section"] not in [k for k, _ in SECTION_CHOICES]:
+        out["section"] = None
+    return out
+
+
 class DrawingDialog(QDialog):
-    def __init__(self, shape, title: str, units: str, parent=None, folder: str = ""):
+    """The sheets kept in the project (doc.drawings): pick one, change it, add or remove sheets.
+    Changes go straight into the project (`changed()` is called so it is saved)."""
+
+    def __init__(self, shape, title: str, units: str, parent=None, folder: str = "", sheets: list | None = None,
+                 changed=None):
         super().__init__(parent)
         self.setWindowTitle("2D drawing")
         self.shape, self.units, self.folder = shape, units, folder
+        self.default_title = title
+        self.sheets = sheets if sheets is not None else []  # (the project's own list)
+        self.changed = changed or (lambda: None)
+        self.stored = bool(self.sheets)  # a first sheet joins the project only once it is changed or saved
+        if not self.sheets:
+            self.working = [sheet_settings(None, title)]
+        else:
+            self.working = self.sheets
+        self.current = 0
+        self._loading = False
         self.preview = SheetPreview(self)
         side = QFormLayout()
-        self.title_edit = QLineEdit(title)
+        self.sheet_pick = QComboBox()
+        add = QPushButton("＋")
+        add.setToolTip("A new sheet (kept in the project)")
+        add.clicked.connect(self.add_sheet)
+        remove = QPushButton("🗑")
+        remove.setToolTip("Remove this sheet from the project")
+        remove.clicked.connect(self.remove_sheet)
+        row = QHBoxLayout()
+        row.addWidget(self.sheet_pick, 1)
+        row.addWidget(add)
+        row.addWidget(remove)
+        self.title_edit = QLineEdit()
         self.paper = QComboBox()
         self.paper.addItems(list(drawing.PAPERS))
-        self.paper.setCurrentText("A3")
         self.scale = QComboBox()
         self.scale.addItem("Fit", None)
         for s in drawing.SCALES:
@@ -47,15 +92,13 @@ class DrawingDialog(QDialog):
         self.projection = QComboBox()
         self.projection.addItem("Third angle", True)
         self.projection.addItem("First angle", False)
-        self.view_boxes = {}
-        for key, label in VIEW_CHOICES:
-            box = QCheckBox(label)
-            box.setChecked(key in ("front", "top", "right", "iso"))
-            self.view_boxes[key] = box
+        self.section = QComboBox()
+        for key, label in SECTION_CHOICES:
+            self.section.addItem(label, key)
+        self.view_boxes = {key: QCheckBox(label) for key, label in VIEW_CHOICES}
         self.hidden = QCheckBox("Hidden lines (dashed)")
-        self.hidden.setChecked(True)
         self.dims = QCheckBox("Dimensions and hole sizes")
-        self.dims.setChecked(True)
+        side.addRow("Sheet", row)
         side.addRow("Title", self.title_edit)
         side.addRow("Paper", self.paper)
         side.addRow("Scale", self.scale)
@@ -64,6 +107,7 @@ class DrawingDialog(QDialog):
         for box in self.view_boxes.values():
             views.addWidget(box)
         side.addRow("Views", views)
+        side.addRow("Section", self.section)
         side.addRow(self.hidden)
         side.addRow(self.dims)
         self.status = QLabel("")
@@ -83,36 +127,111 @@ class DrawingDialog(QDialog):
         left.addLayout(buttons)
         holder = QWidget()
         holder.setLayout(left)
-        holder.setFixedWidth(240)
+        holder.setFixedWidth(270)
         layout = QHBoxLayout(self)
         layout.addWidget(holder)
         layout.addWidget(self.preview, 1)
-        for w in (self.paper, self.scale, self.projection):
-            w.currentIndexChanged.connect(self.update_sheet)
+        for w in (self.paper, self.scale, self.projection, self.section):
+            w.currentIndexChanged.connect(self._edited)
         for box in list(self.view_boxes.values()) + [self.hidden, self.dims]:
-            box.toggled.connect(self.update_sheet)
-        self.title_edit.textChanged.connect(self.update_sheet)
-        self.resize(1200, 760)
+            box.toggled.connect(self._edited)
+        self.title_edit.textChanged.connect(self._edited)
+        self.sheet_pick.currentIndexChanged.connect(self.show_sheet)
+        self.resize(1250, 780)
         self.sheet = None
+        self._fill_pick()
+        self.show_sheet(0)
+
+    # -- sheets
+    def _fill_pick(self):
+        self._loading = True
+        self.sheet_pick.clear()
+        for k, s in enumerate(self.working):
+            self.sheet_pick.addItem(f"{k + 1}: {s.get('title') or 'Untitled'}")
+        self.sheet_pick.setCurrentIndex(self.current)
+        self._loading = False
+
+    def _store(self):
+        """The sheets become the project's (the first change to a new project's sheet)."""
+        if not self.stored:
+            self.sheets[:] = self.working
+            self.working = self.sheets
+            self.stored = True
+
+    def add_sheet(self):
+        self._store()
+        self.working.append(sheet_settings({**self.working[self.current], "title": ""},
+                                           f"{self.default_title} ({len(self.working) + 1})"))
+        self.current = len(self.working) - 1
+        self.changed()
+        self._fill_pick()
+        self.show_sheet(self.current)
+
+    def remove_sheet(self):
+        if len(self.working) <= 1:
+            self.status.setText("A project's last sheet can't be removed (close the window instead).")
+            return
+        self._store()
+        del self.working[self.current]
+        self.current = min(self.current, len(self.working) - 1)
+        self.changed()
+        self._fill_pick()
+        self.show_sheet(self.current)
+
+    def show_sheet(self, k: int):
+        if self._loading or not 0 <= k < len(self.working):
+            return
+        self.current = k
+        s = self.working[k] = sheet_settings(self.working[k], self.default_title)
+        self._loading = True
+        try:
+            self.title_edit.setText(s["title"])
+            self.paper.setCurrentText(s["paper"])
+            self.scale.setCurrentIndex(max(self.scale.findData(s["scale"]), 0))
+            self.projection.setCurrentIndex(0 if s["third_angle"] else 1)
+            self.section.setCurrentIndex(max(self.section.findData(s["section"]), 0))
+            for key, box in self.view_boxes.items():
+                box.setChecked(key in s["views"])
+            self.hidden.setChecked(bool(s["hidden"]))
+            self.dims.setChecked(bool(s["dimensions"]))
+        finally:
+            self._loading = False
+        self.update_sheet()
+
+    def _edited(self, *_):
+        if self._loading:
+            return
+        self._store()
+        s = self.working[self.current]
+        s.update(title=self.title_edit.text(), paper=self.paper.currentText(), scale=self.scale.currentData(),
+                 third_angle=bool(self.projection.currentData()), section=self.section.currentData(),
+                 views=[k for k, b in self.view_boxes.items() if b.isChecked()], hidden=self.hidden.isChecked(),
+                 dimensions=self.dims.isChecked())
+        self.sheet_pick.setItemText(self.current, f"{self.current + 1}: {s['title'] or 'Untitled'}")
+        self.changed()
         self.update_sheet()
 
     def options(self) -> dict:
-        return {"names": [k for k, b in self.view_boxes.items() if b.isChecked()], "paper": self.paper.currentText(),
-                "scale": self.scale.currentData(), "hidden": self.hidden.isChecked(),
-                "dimensions": self.dims.isChecked(), "third_angle": self.projection.currentData(),
-                "title": self.title_edit.text(), "units": self.units}
+        s = self.working[self.current]
+        section = s["section"] if s["section"] in s["views"] else None
+        return {"names": list(s["views"]), "paper": s["paper"], "scale": s["scale"], "hidden": s["hidden"],
+                "dimensions": s["dimensions"], "third_angle": s["third_angle"], "title": s["title"],
+                "units": self.units, "section": section}
 
     def update_sheet(self, *_):
         o = self.options()
         try:
             self.sheet = drawing.make_sheet(self.shape, **o)
         except Exception as e:  # (a projection OpenCascade can't do)
-            self.sheet = drawing.make_sheet(None, **{**o, "names": []})
+            self.sheet = drawing.make_sheet(None, **{**o, "names": [], "section": None})
             self.status.setText(f"Can't draw the views: {e}")
         else:
             fit = o["scale"] is None
-            self.status.setText(f"Scale {drawing.scale_name(self.sheet.scale)}{' (fits the paper)' if fit else ''}."
-                                if self.shape is not None else "Nothing to draw yet: make a part first.")
+            note = ""
+            if self.working[self.current]["section"] and not o["section"]:
+                note = " Tick the view the section is of to see it."
+            self.status.setText((f"Scale {drawing.scale_name(self.sheet.scale)}{' (fits the paper)' if fit else ''}."
+                                 if self.shape is not None else "Nothing to draw yet: make a part first.") + note)
         self.preview.sheet = self.sheet
         self.preview.update()
 
@@ -154,7 +273,8 @@ class DrawingMixin:
             return None
         name = os.path.splitext(os.path.basename(self.path))[0] if self.path else "Untitled"
         units = "in" if getattr(self.unit, "name", "mm") == "in" else "mm"
-        dlg = DrawingDialog(self.drawing_shape(), name, units, self, os.path.dirname(self.path or ""))
+        dlg = DrawingDialog(self.drawing_shape(), name, units, self, os.path.dirname(self.path or ""),
+                            sheets=self.doc.drawings, changed=self.mark_dirty)
         self.drawing_dialog = dlg
         dlg.setWindowModality(Qt.NonModal)
         dlg.show()

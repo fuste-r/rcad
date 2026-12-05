@@ -686,6 +686,7 @@ class Document:
     # history folders: {id: {"name", "open"}}; a folder's steps (Feature.folder == id) are always in a row
     folders: dict = field(default_factory=dict)
     views: dict = field(default_factory=dict)  # saved views: name -> Camera.state()
+    drawings: list = field(default_factory=list)  # 2D drawing sheets: their settings (drawing_dialog.SHEET)
 
     def follow_variables(self, variables: dict[str, float]) -> list[int]:
         """Take new variable values: every sketch dimension and step size typed with them follows
@@ -1877,7 +1878,8 @@ class Document:
                 "variables": self.variables, "rollback": self.rollback,
                 **({"folders": {k: dict(v) for k, v in self.folders.items()}} if self.folders else {}),
                 **({"looks": [dict(lk) for lk in self.looks]} if self.looks else {}),
-                **({"views": {k: dict(v) for k, v in self.views.items()}} if self.views else {})}
+                **({"views": {k: dict(v) for k, v in self.views.items()}} if self.views else {}),
+                **({"drawings": [dict(s) for s in self.drawings]} if self.drawings else {})}
 
     def save(self, path: str, backup: bool = True) -> None:
         """Write the project so a crash or a full disk can never leave a half-written file: the
@@ -1903,6 +1905,8 @@ class Document:
         doc.views = {str(k): dict(v) for k, v in views.items()
                      if isinstance(v, dict) and {"target", "dist", "right", "up", "back"} <= set(v)} \
             if isinstance(views, dict) else {}
+        sheets = d.get("drawings", [])
+        doc.drawings = [dict(s) for s in sheets if isinstance(s, dict)] if isinstance(sheets, list) else []
         rollback = d.get("rollback")
         doc.set_rollback(rollback if isinstance(rollback, int) else None)
         doc.set_folders(d.get("folders"))
