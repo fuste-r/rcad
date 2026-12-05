@@ -75,7 +75,8 @@ def more(w):
 def test_colour_a_body_from_its_menu_and_undo_it(win):
     w = win
     _select_body(w, 50)
-    assert more(w) == ["⚙ Joint", "⫽ Split", "🎨 Colour…", "✨ Material…", "◐ See-through", "◎ Isolate"]  # (two bodies)
+    assert more(w) == ["⚙ Joint", "⫽ Split", "🎨 Colour…", "✨ Material…", "⚖ Mass…", "◐ See-through",
+                       "◎ Isolate"]  # (two bodies)
     w.colour_bodies()
     b = body(w.doc, 50)
     assert w.doc.body_looks() == {b: {"color": RED, "alpha": 1.0}} and w.dirty

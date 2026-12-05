@@ -6,7 +6,7 @@ import numpy as np
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import QMenu
 
-from . import datum, measure, refs, sketch_measure
+from . import datum, mass, measure, refs, sketch_measure
 from .camera import ray_plane
 
 
@@ -562,8 +562,10 @@ class SelectionMixin:
         bodies = self._selected_bodies()
         try:
             if bodies:
-                solids = self.doc.part.solids()
-                return measure.bodies([solids[b] for b in bodies if b < len(solids)], self.unit)
+                solids, looks = self.doc.part.solids(), self.doc.body_looks()
+                picked = [b for b in bodies if b < len(solids)]
+                return measure.bodies([solids[b] for b in picked], self.unit,
+                                      [mass.density(looks.get(b)) for b in picked])
             faces = [mesh._face_shapes[f] for f in sorted(v.sel_faces) if 0 <= f < len(mesh._face_shapes)]
             edges = [mesh._edge_shapes[e] for e in sorted(v.sel_edges) if 0 <= e < len(mesh._edge_shapes)]
             verts = [mesh._vertex_shapes[k] for k in sorted(v.sel_verts) if 0 <= k < len(mesh._vertex_shapes)]
@@ -579,6 +581,9 @@ class SelectionMixin:
         self.sel_tag.setText(text)
         self.sel_tag.adjustSize()
         self._place_tag()
+        tool = getattr(self, "mass_tool", None)  # (⚖ Mass follows the selection and the model)
+        if tool is not None and tool.dialog is not None and tool.dialog.isVisible():
+            tool.refresh()
 
     def _place_tag(self):
         t = self.sel_tag

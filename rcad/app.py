@@ -42,6 +42,7 @@ from .rebuilding import RebuildMixin
 from .spline_tool import SplineTool
 from .chamfer_tool import ChamferTool
 from .split_tool import SplitTool
+from .mass_dialog import MassTool
 from .saved_views import SavedViewsMixin
 from .onboarding import OnboardingMixin
 from .navigation import NavigationMixin
@@ -121,6 +122,9 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
     def sketch_split(self):
         return self.split_tool.start()
 
+    def mass_properties(self):
+        return self.mass_tool.show()
+
     def __init__(self):
         super().__init__()
         self.sketcher = SketchEditor(self)  # drawing in a sketch (see sketch_editor)
@@ -128,6 +132,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
         self.spline_tool = SplineTool(self)  # the spline being drawn (see spline_tool)
         self.chamfer_tool = ChamferTool(self)  # bevelling sketch corners (see chamfer_tool)
         self.split_tool = SplitTool(self)  # splitting sketch curves (see split_tool)
+        self.mass_tool = MassTool(self)  # the ⚖ Mass window (see mass_dialog)
         self.doc = Document()
         self._init_rebuilding()
         self.path: str | None = None
@@ -400,6 +405,8 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
                 "in a hole)"),
             act("⟳ Update components", lambda: self.update_components(), "Read the components' files again"),
             act("⚠ Interference", lambda: self.check_interference(), "Which bodies overlap, and by how much"),
+            act("⚖ Mass", self.mass_properties, "Each body's mass from its material (or a density of its own), and "
+                "the mass, centre of gravity and moments of inertia of them all or of the selected bodies"),
             act("💥 Explode", self.explode, "Spread the bodies out to see how they go together (display only)"),
         ])
         line.add_separator("model")

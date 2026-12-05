@@ -26,6 +26,8 @@ class LooksMixin:
         tools = [("🎨 Colour…", self.colour_bodies, "Give the selected bodies a colour (saved with the project)"),
                  ("✨ Material…", self.choose_material, "Plastic, rubber, metals, wood or glass: its colour, shine and "
                   "see-through (◩ Display → Rendered shows them best)"),
+                 ("⚖ Mass…", self.mass_properties, "Their mass, centre of gravity and moments of inertia, from "
+                  "their materials"),
                  ("● Opaque" if clear else "◐ See-through", self.toggle_see_through,
                   "Make the selected bodies solid again" if clear else
                   "Make the selected bodies see-through, to work on what is behind them")]

@@ -90,14 +90,18 @@ def pair(a, b, unit: Unit = MM) -> list[str]:
     return out
 
 
-def bodies(solids: list, unit: Unit = MM) -> list[str]:
-    """Volume, area and overall size of some bodies."""
+def bodies(solids: list, unit: Unit = MM, densities: list | None = None) -> list[str]:
+    """Volume, area and overall size of some bodies (and their mass, given their densities in g/cm³)."""
     vol = sum(float(s.volume) for s in solids)
     area = sum(float(s.area) for s in solids)
     lo = np.min([refs._vec(s.bounding_box().min) for s in solids], axis=0)
     hi = np.max([refs._vec(s.bounding_box().max) for s in solids], axis=0)
     size = " × ".join(f"{round(v / unit.mm, unit.decimals):g}" for v in hi - lo)
-    return [f"Volume {_cube(unit, vol)}", f"Area {_sq(unit, area)}", f"Size {size} {unit.name}"]
+    out = [f"Volume {_cube(unit, vol)}", f"Area {_sq(unit, area)}", f"Size {size} {unit.name}"]
+    if densities is not None:
+        from .mass import fmt_mass
+        out.insert(1, f"Mass {fmt_mass(sum(float(s.volume) * d / 1000 for s, d in zip(solids, densities)), unit)}")
+    return out
 
 
 def _num(unit: Unit, mm: float) -> str:
