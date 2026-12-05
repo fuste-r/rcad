@@ -53,9 +53,12 @@ def write(sk: Sketch, path: str) -> dict:
         (cu, cv), ra, rb, ang = sk.ellipse_geometry(i)
         if min(ra, rb) < 1e-9:
             continue
+        t0, t1 = sk.ellipse_sweep(i)  # (0 to 2π round a whole one)
         if rb > ra:
             ra, rb, ang = rb, ra, ang + math.pi / 2
-        msp.add_ellipse((cu, cv), (ra * math.cos(ang), ra * math.sin(ang)), rb / ra, dxfattribs=layer("e", i))
+            t0, t1 = t0 - math.pi / 2, t1 - math.pi / 2  # its angles from the other axis
+        msp.add_ellipse((cu, cv), (ra * math.cos(ang), ra * math.sin(ang)), rb / ra, start_param=t0, end_param=t1,
+                        dxfattribs=layer("e", i))
         counts["ellipses"] += 1
     tmp = path + ".tmp"
     doc.saveas(tmp)

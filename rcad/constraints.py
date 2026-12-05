@@ -25,11 +25,15 @@ class ConstraintsMixin:
         "radius": "Radius", "tangent": "Tangent", "concentric": "Concentric", "angle": "Angle",
         "equal_radius": "Equal radius", "equal_radius_ca": "Equal radius", "equal_radius_aa": "Equal radius",
         "radius_gap": "Offset", "touch_circle": "Tangent", "touch_arc": "Tangent",
-        "point_on_spline": "Point on spline",
+        "point_on_spline": "Point on spline", "point_on_ellipse": "Point on ellipse",
     }
 
-    def _sketch_quick_kinds(self, pts, lines, circles, arcs=(), splines=()) -> list[str]:
+    def _sketch_quick_kinds(self, pts, lines, circles, arcs=(), splines=(), ellipses=()) -> list[str]:
         """Constraints that fit a sketch selection, likeliest first (same rules as add_constraint)."""
+        if ellipses:
+            if len(ellipses) == 1 and len(pts) == 1 and not (lines or circles or arcs or splines):
+                return [] if pts[0] in self.sketch.ellipses[ellipses[0]][1:] else ["point_on_ellipse"]
+            return []
         if splines:
             if len(splines) == 1 and len(pts) == 1 and not (lines or circles or arcs):
                 return [] if pts[0] in self.sketch.splines[splines[0]] else ["point_on_spline"]
@@ -82,6 +86,19 @@ class ConstraintsMixin:
         ellipses = [i for k, i in sel if k == "e"]
         new: list[Constraint] = []
         value = None
+        if ellipses and kind != "symmetry":
+            if kind == "point_on_ellipse" and len(ellipses) == 1 and len(pts) == 1 and not (lines or circles or arcs
+                                                                                              or splines):
+                if pts[0] in sk.ellipses[ellipses[0]][1:]:
+                    self.statusBar().showMessage("That point is on the ellipse already.", 6000)
+                    return
+                sk.constraints.append(Constraint("point_on_ellipse", [pts[0], ellipses[0]]))
+                sk.version += 1
+                self._solve_sketch()
+                return
+            self.statusBar().showMessage("Ellipses take points held on them; their centre and axis ends take "
+                                         "the rest.", 6000)
+            return
         if splines and not (kind == "symmetry" and self._mirror_axis is not None):
             if kind == "tangent" and len(splines) == 1 and len(lines) == 1 and not (pts or circles or arcs):
                 sp = sk.splines[splines[0]]
@@ -258,8 +275,9 @@ class ConstraintsMixin:
                         c0, s0, e0 = sk.arcs[ai]
                         sk.add_arc(mirrored_point(c0), mirrored_point(e0), mirrored_point(s0))
 
-                    for ei in ellipses:
-                        sk.add_ellipse(*(mirrored_point(p) for p in sk.ellipses[ei]))
+                    for ei in ellipses:  # (an elliptical arc's mirror image runs the other way: swap its ends)
+                        e = [mirrored_point(p) for p in sk.ellipses[ei]]
+                        sk.add_ellipse(*(e if len(e) == 3 else e[:3] + [e[4], e[3]]))
 
                     copies = {}
                     for si in splines:  # a spline through the mirrored points is the mirror image

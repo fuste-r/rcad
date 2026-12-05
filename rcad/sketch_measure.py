@@ -99,7 +99,8 @@ def _measure(sk: Sketch, sel, unit: Unit) -> list[str]:
             return [f"R {unit.fmt(r)}", f"Length {unit.fmt(r * sweep)}", _deg(math.degrees(sweep))]
         if k == "e":
             _, ra, rb, _ = sk.ellipse_geometry(i)
-            return [f"Radii {unit.fmt(max(ra, rb))} × {unit.fmt(min(ra, rb))}", f"Round {unit.fmt(_length(sk, k, i))}"]
+            what = "Round" if sk.ellipse_span(i) is None else "Length"  # (an elliptical arc: along it)
+            return [f"Radii {unit.fmt(max(ra, rb))} × {unit.fmt(min(ra, rb))}", f"{what} {unit.fmt(_length(sk, k, i))}"]
         return [f"Length {unit.fmt(_length(sk, k, i))}"]
     if len(curves) == 2 and all(k == "l" for k, _ in curves):
         (a, b), (c, d) = _line(sk, curves[0][1]), _line(sk, curves[1][1])

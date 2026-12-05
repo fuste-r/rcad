@@ -1231,7 +1231,7 @@ class Viewport(QOpenGLWidget):
             GL.glLineStipple(2, 0x3333)
             GL.glColor3f(*(0.5 * np.asarray(base_color) + 0.5 * np.asarray(self.theme.background)))
             GL.glBegin(GL.GL_LINES)
-            for c, a, b in sk.ellipses:
+            for c, a, b, *_ in sk.ellipses:
                 for end in (a, b):
                     GL.glVertex3f(*world[c])
                     GL.glVertex3f(*world[end])
@@ -2101,6 +2101,7 @@ class Viewport(QOpenGLWidget):
         "coincident": ("●", (0.75, 0.5, 1.0)), "point_on_line": ("∈", (0.75, 0.5, 1.0)),
         "point_on_circle": ("∈", (0.75, 0.5, 1.0)), "point_on_arc": ("∈", (0.75, 0.5, 1.0)),
         "point_on_spline": ("∈", (0.75, 0.5, 1.0)),
+        "point_on_ellipse": ("∈", (0.75, 0.5, 1.0)),
         "midpoint": ("M", (0.75, 0.5, 1.0)),
         "tangent": ("T", (1.0, 0.65, 0.2)), "tangent_arcs": ("T", (1.0, 0.65, 0.2)),
         "tangent_spline": ("T", (1.0, 0.65, 0.2)),
@@ -2151,6 +2152,7 @@ class Viewport(QOpenGLWidget):
         elif k in ("parallel", "perpendicular", "equal"):
             spots = [beside_line(r[0]), beside_line(r[1])]
         elif k in ("coincident", "fixed", "point_on_line", "point_on_circle", "point_on_arc", "point_on_spline",
+                   "point_on_ellipse",
                    "midpoint"):
             spots = [beside_point(r[0])]
         elif k in ("phorizontal", "pvertical", "expression", "symmetry"):  # between the two points

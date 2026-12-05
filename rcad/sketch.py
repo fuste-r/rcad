@@ -43,6 +43,7 @@ CONSTRAINT_KINDS = {
     "tangent_arcs": ("aa", False),  # two arcs that share an end point
     "tangent_spline": ("ls", False),
     "point_on_spline": ("ps", False),  # a point held on a spline (one it doesn't run through)
+    "point_on_ellipse": ("pe", False),  # a point held on an ellipse (an elliptical arc's whole ellipse)
     "touch_circle": ("lc", False),  # a line tangent to a circle anywhere (they needn't share a point)
     "touch_arc": ("la", False),  # the same with an arc's circle  # a spline leaves (or meets) a line at their shared end along it
     "expression": ("pp", True),
@@ -145,8 +146,9 @@ class Sketch:
     arcs: list[tuple[int, int, int]] = field(default_factory=list)  # (center, start, end), counter-clockwise
     # smooth curves through their points, in order; closed when the first point is also the last
     splines: list[tuple[int, ...]] = field(default_factory=list)
-    # (centre, major-axis end, minor-axis end): the solver keeps the two axes square to each other
-    ellipses: list[tuple[int, int, int]] = field(default_factory=list)
+    # (centre, major-axis end, minor-axis end): the solver keeps the two axes square to each other;
+    # an elliptical arc has two more, its start and end, and runs counter-clockwise between them
+    ellipses: list[tuple[int, ...]] = field(default_factory=list)
     construction: set = field(default_factory=set)  # ("l" | "c" | "a" | "s", index): reference geometry, no regions
     constraints: list[Constraint] = field(default_factory=list)
     selection: list[tuple[float, float]] = field(default_factory=list)  # points inside the highlighted regions
@@ -177,32 +179,64 @@ class Sketch:
         self.arcs.append((center, start, end))
         return len(self.arcs) - 1
 
-    def add_ellipse(self, centre: int, major: int, minor: int) -> int:
+    def add_ellipse(self, centre: int, major: int, minor: int, start: int | None = None,
+                    end: int | None = None) -> int:
         """An ellipse round `centre`, one axis out to `major`, the other out to `minor` (square to it;
-        whichever is longer is the major axis)."""
-        self.ellipses.append((centre, major, minor))
+        whichever is longer is the major axis). With `start` and `end` (points on it): the elliptical
+        arc counter-clockwise from start to end."""
+        self.ellipses.append((centre, major, minor) if start is None else (centre, major, minor, start, end))
         return len(self.ellipses) - 1
+
+    def ellipse_span(self, i: int) -> tuple[int, int] | None:
+        """(start, end) points of elliptical arc i, or None for a whole ellipse."""
+        e = self.ellipses[i]
+        return (e[3], e[4]) if len(e) == 5 else None
 
     def ellipse_geometry(self, i: int):
         """((cu, cv), the radius toward the major point, the radius toward the minor point, the angle
         of the major point from the centre in radians)."""
-        c, a, b = self.ellipses[i]
+        c, a, b = self.ellipses[i][:3]
         (cu, cv), (au, av) = self.points[c], self.points[a]
         return (cu, cv), math.dist(self.points[c], self.points[a]), math.dist(self.points[c], self.points[b]), \
             math.atan2(av - cv, au - cu)
 
+    def ellipse_param(self, i: int, uv) -> float:
+        """The ellipse's own angle (radians, 0..2π, counter-clockwise from the major point) of the spot
+        on it nearest uv in direction (exact for a point on it)."""
+        (cu, cv), ra, rb, ang = self.ellipse_geometry(i)
+        du, dv = uv[0] - cu, uv[1] - cv
+        x = du * math.cos(ang) + dv * math.sin(ang)
+        y = -du * math.sin(ang) + dv * math.cos(ang)
+        return math.atan2(y / max(rb, 1e-12), x / max(ra, 1e-12)) % (2 * math.pi)
+
+    def ellipse_sweep(self, i: int) -> tuple[float, float]:
+        """(start angle, end angle) of ellipse i, end > start; 0 to 2π for a whole one."""
+        span = self.ellipse_span(i)
+        if span is None:
+            return 0.0, 2 * math.pi
+        t0, t1 = (self.ellipse_param(i, self.points[p]) for p in span)
+        return t0, t1 + 2 * math.pi if t1 <= t0 + 1e-12 else t1
+
     def ellipse_polyline(self, i: int, n: int = 96) -> list[tuple[float, float]]:
-        """Points round ellipse i, from its major point back to it, counter-clockwise."""
+        """Points along ellipse i counter-clockwise: round from its major point back to it, or along an
+        elliptical arc from its start to its end."""
         (cu, cv), ra, rb, ang = self.ellipse_geometry(i)
         ca, sa = math.cos(ang), math.sin(ang)
         return [(cu + ra * math.cos(t) * ca - rb * math.sin(t) * sa, cv + ra * math.cos(t) * sa + rb * math.sin(t) * ca)
-                for t in np.linspace(0, 2 * math.pi, n)]
+                for t in np.linspace(*self.ellipse_sweep(i), n)]
 
-    def ellipse_edge(self, i: int) -> Edge | None:
-        """Ellipse i as an edge on the local plane (z = 0), or None if it has no size."""
+    def ellipse_edge(self, i: int, whole: bool = False) -> Edge | None:
+        """Ellipse i as an edge on the local plane (z = 0), or None if it has no size. An elliptical
+        arc runs from its start to its end, unless `whole` (its whole ellipse)."""
         (cu, cv), ra, rb, ang = self.ellipse_geometry(i)
         if min(ra, rb) < 1e-9:
             return None
+        if self.ellipse_span(i) is not None and not whole:
+            t0, t1 = self.ellipse_sweep(i)
+            if t1 - t0 < 1e-9:
+                return None
+            return Edge.make_ellipse(ra, rb, Plane(origin=(cu, cv, 0), x_dir=(math.cos(ang), math.sin(ang), 0),
+                                                    z_dir=(0, 0, 1)), math.degrees(t0), math.degrees(t1))
         if rb > ra:  # the longer axis is the major one
             ra, rb, ang = rb, ra, ang + math.pi / 2
         return Edge.make_ellipse(ra, rb, Plane(origin=(cu, cv, 0), x_dir=(math.cos(ang), math.sin(ang), 0),
@@ -336,7 +370,7 @@ class Sketch:
         out |= {("a", i) for i, (c, a, _) in enumerate(self.arcs) if math.dist(self.points[c], self.points[a]) < tol}
         out |= {("s", i) for i, pts in enumerate(self.splines)
                 if max(math.dist(self.points[pts[0]], self.points[p]) for p in pts) < tol}
-        out |= {("e", i) for i, (c, a, b) in enumerate(self.ellipses)
+        out |= {("e", i) for i, (c, a, b, *_) in enumerate(self.ellipses)
                 if min(math.dist(self.points[c], self.points[a]), math.dist(self.points[c], self.points[b])) < tol}
         return out
 
@@ -452,32 +486,55 @@ class Sketch:
                 source[c.refs[t]] = c.refs[f]
                 if c.kind in ("translate", "rotate"):  # its step runs from a point to that point's first copy
                     source.setdefault(c.refs[-1], c.refs[-2])
-        owner = {p: k for k, e in enumerate(self.ellipses) for p in e}
+        owner = {p: k for k, e in enumerate(self.ellipses) for p in e[:3]}
         out = set()
         for k, e in enumerate(self.ellipses):
-            origins = {owner.get(source.get(p)) for p in e}
+            origins = {owner.get(source.get(p)) for p in e[:3]}
             if len(origins) == 1 and None not in origins and origins != {k}:
                 out.add(k)
         return out
 
-    def _spline_holds(self) -> dict:
-        """For each point held on a spline: (its constraint index ->) the spot of the spline nearest
-        the point and the spline's direction there, or None for direction where the nearest spot is an
-        open spline's end and the point lies beyond it (then it is held at that end)."""
-        out = {}
+    def _held_on_curves(self) -> list:
+        """Points the solver can only hold on a curve round by round (it knows lines and circles):
+        (key, point, edge, closed) for each point held on a spline or an ellipse (key: the
+        constraint's index) and each elliptical arc's ends (key: ("span", arc, 3 or 4))."""
+        out = []
         for ci, c in enumerate(self.constraints):
-            if c.kind != "point_on_spline":
-                continue
-            p, i = c.refs
-            if p in self.splines[i]:
-                raise ValueError("a point a spline runs through is on it already")
-            edge = self.spline_edge(i)
-            if edge is None:
-                raise ValueError("the spline has no shape")
+            if c.kind == "point_on_spline":
+                p, i = c.refs
+                if p in self.splines[i]:
+                    raise ValueError("a point a spline runs through is on it already")
+                edge = self.spline_edge(i)
+                if edge is None:
+                    raise ValueError("the spline has no shape")
+                out.append((ci, p, edge, self.spline_closed(i)))
+            elif c.kind == "point_on_ellipse":
+                p, i = c.refs
+                if p in self.ellipses[i][1:]:
+                    raise ValueError("a point the ellipse runs through is on it already")
+                edge = self.ellipse_edge(i, whole=True)
+                if edge is None:
+                    raise ValueError("the ellipse has no size")
+                out.append((ci, p, edge, True))
+        held = set()  # (a point that ends two arcs of one ellipse is held on it once)
+        for i, e in enumerate(self.ellipses):
+            if len(e) == 5 and (edge := self.ellipse_edge(i, whole=True)) is not None:
+                for which in (3, 4):
+                    if (e[:3], e[which]) not in held:
+                        held.add((e[:3], e[which]))
+                        out.append((("span", i, which), e[which], edge, True))
+        return out
+
+    def _spline_holds(self) -> dict:
+        """For each point held on a curve (see _held_on_curves): (its key ->) the spot of the curve
+        nearest the point and the curve's direction there, or None for direction where the nearest
+        spot is an open spline's end and the point lies beyond it (then it is held at that end)."""
+        out = {}
+        for key, p, edge, closed in self._held_on_curves():
             t, q, _ = nearest_on_edge(edge, self.points[p])
             d = edge.tangent_at(t)
-            off_end = not self.spline_closed(i) and (t < 1e-9 or t > 1 - 1e-9)
-            out[ci] = (q, None if off_end else (d.X, d.Y))
+            off_end = not closed and (t < 1e-9 or t > 1 - 1e-9)
+            out[key] = (q, None if off_end else (d.X, d.Y))
         return out
 
     def solve(self, _open: set | None = None) -> bool:
@@ -485,27 +542,25 @@ class Sketch:
         (_open: arcs to give an end point of their own, to count the free movements of a sketch
         with rings of arcs; then nothing is changed but dof.)
 
-        A point held on a spline is held on the spline's tangent at the spot nearest it, and that is
-        solved again from where things moved to until the point is on the spline itself (the
-        solver knows lines and circles, not splines)."""
-        if _open is not None or not any(c.kind == "point_on_spline" for c in self.constraints):
+        A point held on a spline or an ellipse (and an elliptical arc's ends) is held on the curve's
+        tangent at the spot nearest it, and that is solved again from where things moved to until the
+        point is on the curve itself (the solver knows lines and circles, not splines or ellipses)."""
+        if _open is not None or not (any(c.kind in ("point_on_spline", "point_on_ellipse") for c in self.constraints)
+                                     or any(len(e) == 5 for e in self.ellipses)):
             return self._solve(_open)
         before = [list(q) for q in self.points], list(self.circles)
         for _ in range(30):
-            holds = self._spline_holds()
+            holds = self._spline_holds()  # (raises ValueError for a hold that can't be)
             if not self._solve(None, holds):
                 self.points, self.circles = before
                 return False
-            far = 0.0
-            for ci, (q0, _) in holds.items():
-                c = self.constraints[ci]
-                t, q, dist = nearest_on_edge(self.spline_edge(c.refs[1]), self.points[c.refs[0]])
-                far = max(far, dist)
+            far = max((nearest_on_edge(edge, self.points[p])[2] for _, p, edge, _ in self._held_on_curves()),
+                      default=0.0)
             if far < 1e-7:
                 return True
         self.points, self.circles = before
-        self.status = "did not converge (a point held on a spline)"
-        self.failed = [ci for ci, c in enumerate(self.constraints) if c.kind == "point_on_spline"]
+        self.status = "did not converge (a point held on a spline or an ellipse)"
+        self.failed = [ci for ci, c in enumerate(self.constraints) if c.kind in ("point_on_spline", "point_on_ellipse")]
         return False
 
     def _solve(self, _open: set | None = None, holds: dict | None = None) -> bool:
@@ -522,9 +577,11 @@ class Sketch:
         arcs = [s.addArcOfCircle(wp, pts[c], pts[a], s.addPoint2dV(wp, *self.points[b], g)
                                  if _open and i in _open else pts[b], g) for i, (c, a, b) in enumerate(self.arcs)]
         copies = self._ellipse_copies()
-        for k, (c, a, b) in enumerate(self.ellipses):  # an ellipse's axes stay square to each other
-            if k in copies:
-                continue  # (a mirror image or pattern copy of another: square already through its holds)
+        squared = set()
+        for k, (c, a, b, *_) in enumerate(self.ellipses):  # an ellipse's axes stay square to each other
+            if k in copies or (c, a, b) in squared:
+                continue  # (a mirror image or pattern copy of another, or arcs of one ellipse: once)
+            squared.add((c, a, b))
             s.addPerpendicular(s.addLineSegment(pts[c], pts[a], g), s.addLineSegment(pts[c], pts[b], g), wp, g)
         handle_to_constraint = {}
         pinned_ends = 0  # points held on a spline, pinned at its end this round (one hold, not two)
@@ -624,7 +681,7 @@ class Sketch:
                 if not set(self.lines[r[0]]) & {self.splines[r[1]][0], self.splines[r[1]][-1]}:
                     raise ValueError("a spline must end on the line it is tangent to")
                 continue  # the spline's end direction follows the line: nothing for the solver
-            elif k == "point_on_spline":
+            elif k in ("point_on_spline", "point_on_ellipse"):
                 if holds is None:
                     holds = self._spline_holds()
                 q, d = holds[ci]
@@ -665,6 +722,15 @@ class Sketch:
                 raise ValueError(f"unknown constraint {k}")
             for handle in h if isinstance(h, tuple) else (h,):
                 handle_to_constraint[handle] = ci
+        if holds is None and any(len(e) == 5 for e in self.ellipses):
+            holds = self._spline_holds()
+        for key, hold in (holds or {}).items():  # an elliptical arc's ends stay on its ellipse
+            if isinstance(key, tuple):
+                _, i, which = key
+                (q, d), p = hold, self.ellipses[i][which]
+                spot = s.addPoint2dV(wp, *q, g0)
+                along = s.addPoint2dV(wp, q[0] + d[0], q[1] + d[1], g0)
+                s.addPointOnLine(pts[p], s.addLineSegment(spot, along, g0), wp, g)
 
         res = s.solve(g, True)
         if _open is not None:

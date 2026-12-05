@@ -2,8 +2,8 @@
 curves cross it (or out to its free end). What is left of a spline is a spline again, through a few
 new points that follow the old curve closely.
 
-An ellipse is cut like a closed spline, and what is left of it (or each piece of a split one) is a
-spline that follows it.
+An ellipse is cut like a closed spline (an elliptical arc like an open one), and what is left of it
+(or each piece of a split one) is an elliptical arc on the same centre and axis points.
 
 Split: break a curve into pieces at chosen places (where others cross it, or anywhere along it),
 keeping all of it; the pieces stay in line (on the same circle, along the old spline)."""
@@ -44,8 +44,8 @@ class Piece:
 def _shape(sk: Sketch, kind: str, i: int):
     if kind == "s":
         return ("spl", sk.spline_edge(i), sk.spline_closed(i))
-    if kind == "e":  # (an ellipse's edge runs round it like a closed spline's)
-        return ("spl", sk.ellipse_edge(i), True)
+    if kind == "e":  # (an ellipse's edge runs round it like a closed spline's; an arc's like an open one's)
+        return ("spl", sk.ellipse_edge(i), sk.ellipse_span(i) is None)
     if kind == "l":
         a, b = sk.lines[i]
         return ("seg", tuple(sk.points[a]), tuple(sk.points[b]))
@@ -281,8 +281,9 @@ def _cut_point(sk: Sketch, cut: Cut, keep: list) -> int:
     if cut.cutter is None:
         return p
     kind, j = cut.cutter
-    if kind not in ("s", "e"):  # (nothing holds a point on a spline or ellipse: it stays where it was cut)
-        keep.append(Constraint({"l": "point_on_line", "c": "point_on_circle", "a": "point_on_arc"}[kind], [p, j]))
+    if kind != "s":  # (nothing holds a point on a spline: it stays where it was cut)
+        keep.append(Constraint({"l": "point_on_line", "c": "point_on_circle", "a": "point_on_arc",
+                                "e": "point_on_ellipse"}[kind], [p, j]))
     return p
 
 
@@ -315,7 +316,8 @@ def _drop_broken(sk: Sketch, items: set) -> set:
         if c.kind in ("midpoint", "equal") and refs & items:
             continue
         if (c.kind == "point_on_line" and c.refs[0] in sk.lines[c.refs[1]]) or \
-                (c.kind == "point_on_arc" and c.refs[0] in sk.arcs[c.refs[1]][1:]):
+                (c.kind == "point_on_arc" and c.refs[0] in sk.arcs[c.refs[1]][1:]) or \
+                (c.kind == "point_on_ellipse" and c.refs[0] in sk.ellipses[c.refs[1]][3:]):
             absorbed.add(id(c))  # the point is now the curve's own end
             continue
         if c.kind == "tangent" and not set(sk.lines[c.refs[0]]) & set(sk.arcs[c.refs[1]][1:]):
@@ -387,7 +389,8 @@ def trim(sk: Sketch, piece: Piece) -> TrimResult:
     elif kind == "s":
         orphans |= _trim_spline(sk, i, lo, hi, keep, construction, converted)
     elif kind == "e":
-        orphans |= _reshape_ellipse(sk, i, [] if lo is None or hi is None else [(hi, lo)], keep, construction)
+        orphans |= _trim_ellipse(sk, i, lo, hi, keep, construction)
+        converted |= _drop_broken(sk, set())
     else:
         c, s, e = sk.arcs[i]
         if lo is None and hi is None:
@@ -460,18 +463,49 @@ def _fit_spans(sk: Sketch, edge, closed: bool, spans: list, keep: list, ends=(No
     return new
 
 
-def _reshape_ellipse(sk: Sketch, i: int, spans: list, keep: list, construction: bool) -> set:
-    """Replace ellipse i by splines that follow it along its spans (none: it just goes); returns its
-    points, which may now be unused. (There are no elliptical arcs: what is left of an ellipse is a
-    spline within SPLINE_TOL of it.)"""
-    pts = set(sk.ellipses[i])
-    new = _fit_spans(sk, sk.ellipse_edge(i), True, spans, keep)
-    sk.delete("e", i)
-    for idx in new:
-        j = sk.add_spline(idx)
+def _trim_ellipse(sk: Sketch, i: int, lo, hi, keep: list, construction: bool) -> set:
+    """Leave of ellipse i what isn't between lo and hi: an elliptical arc (two when the middle of an
+    arc goes) on the same centre and axis points; returns the points that may now be unused."""
+    e = sk.ellipses[i]
+    c, a, b = e[:3]
+    span = sk.ellipse_span(i)
+    if lo is None and hi is None or (span is None and (lo is None or hi is None)):
+        sk.delete("e", i)
+        return set(e)
+    if span is None:  # what is left runs from hi round to lo
+        sk.ellipses[i] = (c, a, b, _cut_point(sk, hi, keep), _cut_point(sk, lo, keep))
+        return set()
+    s_, e_ = span
+    if lo is None:
+        sk.ellipses[i] = (c, a, b, _cut_point(sk, hi, keep), e_)
+        return {s_}
+    if hi is None:
+        sk.ellipses[i] = (c, a, b, s_, _cut_point(sk, lo, keep))
+        return {e_}
+    p_lo, p_hi = _cut_point(sk, lo, keep), _cut_point(sk, hi, keep)
+    sk.ellipses[i] = (c, a, b, s_, p_lo)
+    j = sk.add_ellipse(c, a, b, p_hi, e_)
+    if construction:
+        sk.construction.add(("e", j))
+    return set()
+
+
+def _split_ellipse(sk: Sketch, i: int, at: list, keep: list, construction: bool):
+    """Ellipse i in elliptical arcs between the cuts `at` (in order along it); the first keeps its index."""
+    e = sk.ellipses[i]
+    c, a, b = e[:3]
+    span = sk.ellipse_span(i)
+    if span is None:
+        ring = [_cut_point(sk, x, keep) for x in at]
+        pairs = list(zip(ring, ring[1:] + ring[:1]))
+    else:
+        chain = [span[0]] + [_cut_point(sk, x, keep) for x in at] + [span[1]]
+        pairs = list(zip(chain, chain[1:]))
+    sk.ellipses[i] = (c, a, b, *pairs[0])
+    for p, q in pairs[1:]:
+        j = sk.add_ellipse(c, a, b, p, q)
         if construction:
-            sk.construction.add(("s", j))
-    return pts
+            sk.construction.add(("e", j))
 
 
 def _respline(sk: Sketch, i: int, spans: list, keep: list, construction: bool, converted: set | None = None):
@@ -504,7 +538,7 @@ def _respline(sk: Sketch, i: int, spans: list, keep: list, construction: bool, c
 # -- splitting
 
 def _closed(sk: Sketch, kind: str, i: int) -> bool:
-    return kind in ("c", "e") or (kind == "s" and sk.spline_closed(i))
+    return kind == "c" or (kind == "e" and sk.ellipse_span(i) is None) or (kind == "s" and sk.spline_closed(i))
 
 
 def _at(shape, uv, tol) -> Cut | None:
@@ -642,7 +676,8 @@ def split(sk: Sketch, kind: str, i: int, at: list[Cut]) -> TrimResult:
                 converted.add(id(con))
         sk.delete("c", i)
     elif kind == "e":
-        orphans |= _reshape_ellipse(sk, i, list(zip(at, at[1:] + at[:1])), keep, construction)
+        _split_ellipse(sk, i, at, keep, construction)
+        converted |= _drop_broken(sk, set())
     else:
         closed = sk.spline_closed(i)
         orphans |= set(sk.splines[i])

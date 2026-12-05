@@ -177,8 +177,9 @@ def offset(sk: Sketch, items, distance: float, flip: bool = False) -> OffsetResu
             sk.construction.add(("s", j))
         res.items.append(("s", j))
     for i, pts in zip(ellipses, ellipse_pts):
-        idx = [sk.add_point(*q) for q in pts[:-1]]
-        j = sk.add_spline(idx + [idx[0]])
+        whole = sk.ellipse_span(i) is None
+        idx = [sk.add_point(*q) for q in (pts[:-1] if whole else pts)]
+        j = sk.add_spline(idx + [idx[0]] if whole else idx)
         if ("e", i) in sk.construction:
             sk.construction.add(("s", j))
         res.items.append(("s", j))
@@ -200,10 +201,13 @@ def _spline_offset(sk: Sketch, i: int, distance: float, flip: bool) -> list:
 
 
 def _ellipse_offset(sk: Sketch, i: int, distance: float, flip: bool) -> list:
-    """Points for a closed spline through the offset of ellipse i, outward (inward when flip)."""
+    """Points for a spline through the offset of ellipse i, outward (inward when flip): a closed one
+    round a whole ellipse, an open one along an elliptical arc."""
     e = sk.ellipse_edge(i)
     if e is None:
         raise OffsetError("the ellipse has no size")
+    if sk.ellipse_span(i) is not None:  # counter-clockwise: outward is to the right of its direction
+        return _curve_offset(e, False, sk.ellipse_polyline(i, 9), distance, not flip, "ellipse")
     quarters = sk.ellipse_polyline(i, 9)[:-1]  # its axis ends and the places between
     return _curve_offset(e, True, quarters, distance, flip, "ellipse")
 

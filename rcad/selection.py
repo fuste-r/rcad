@@ -53,19 +53,21 @@ class SelectionMixin:
             circles = [i for k, i in sel if k == "c"]
             arcs = [i for k, i in sel if k == "a"]
             splines = [i for k, i in sel if k == "s"]
+            ellipses = [i for k, i in sel if k == "e"]
             try:
                 uvs = [sk.points[i] for i in pts]
                 uvs += [np.mean([sk.points[a], sk.points[b]], axis=0) for a, b in (sk.lines[i] for i in lines)]
                 uvs += [sk.points[sk.circles[i][0]] for i in circles]
                 uvs += [sk.arc_polyline(i, 3)[1] for i in arcs]
                 uvs += [sk.spline_polyline(i, 3)[1] for i in splines]
+                uvs += [sk.ellipse_polyline(i, 3)[1] for i in ellipses]
             except IndexError:
                 return None
             if not uvs:
                 return None
             anchor = np.asarray(sk.plane.to3d(*np.mean(uvs, axis=0)), float)
             tools = [(self.CONSTRAINT_LABELS[k], lambda k=k: self.add_constraint(k), f"Add a {k} constraint")
-                     for k in self._sketch_quick_kinds(pts, lines, circles, arcs, splines)]
+                     for k in self._sketch_quick_kinds(pts, lines, circles, arcs, splines, ellipses)]
             more = tools[2:]
             if lines or circles or arcs or splines:
                 curves = [(k, i) for k, i in sel if k != "p"]

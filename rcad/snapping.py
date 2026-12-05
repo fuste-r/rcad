@@ -18,6 +18,7 @@ class Snap:
     circle: int | None = None  # circle for on_circle
     arc: int | None = None  # arc for on_arc
     spline: int | None = None  # spline for on_spline (the new point is held on it)
+    ellipse: int | None = None  # ellipse (or elliptical arc) for on_ellipse (held on its ellipse)
     tangent: int | None = None  # kind "tangent": the arc a line drawn from its end leaves tangentially
     align: list[tuple[str, int]] = field(default_factory=list)  # ("h" same v | "v" same u, point or START)
 
@@ -35,6 +36,8 @@ class Snap:
             out.append(Constraint("point_on_arc", [p, self.arc]))
         elif self.spline is not None and self.kind == "on_spline":
             out.append(Constraint("point_on_spline", [p, self.spline]))
+        elif self.ellipse is not None and self.kind == "on_ellipse":
+            out.append(Constraint("point_on_ellipse", [p, self.ellipse]))
         for axis, ref in self.align:
             ref = start if ref == START else ref
             if ref is not None and ref != p:
@@ -45,7 +48,7 @@ class Snap:
         names = {"point": "point", "midpoint": "midpoint", "on_line": "on line", "on_circle": "on circle",
                  "on_arc": "on arc", "tangent": "tangent to the arc",
                  "touch": "tangent to the circle" if self.circle is not None else "tangent to the arc",
-                 "on_spline": "on spline"}
+                 "on_spline": "on spline", "on_ellipse": "on ellipse"}
         parts = [names[self.kind]] if self.kind in names else []
         for axis, ref in self.align:
             what = ("the start" if ref == START
@@ -218,6 +221,16 @@ def _nearest_curve(sk: Sketch, uv, tol):
         _, foot, d = nearest_on_edge(e, uv)  # onto the curve itself
         if d <= best_d:
             best, best_d = ("spline", i, foot), d
+    for i in range(len(sk.ellipses)):
+        (cu, cv), ra, rb, _ = sk.ellipse_geometry(i)
+        if math.dist((cu, cv), uv) > max(ra, rb) + best_d:
+            continue
+        e = sk.ellipse_edge(i)
+        if e is None:
+            continue
+        _, foot, d = nearest_on_edge(e, uv)
+        if d <= best_d:
+            best, best_d = ("ellipse", i, foot), d
     return best
 
 
