@@ -215,11 +215,17 @@ class GimbalMixin:
             axis = key[1:]
             start = base["angle"] if base.get("rot_axis") == axis else 0.0
             bar.set_values({"rot_axis": axis, "angle": _wrap(start + round(amount))})
-        elif key == "jturn":
-            bar.set_values({"angle": _wrap(base["angle"] + round(amount))})
-        elif key == "jslide":
-            step = self.unit.snap / 10 * self.unit.mm
-            bar.set_values({"slide": base["slide"] + round(amount / step) * step})
+        elif key in ("jturn", "jslide"):
+            j = (self._gimbal["feature"].joint or {}) if self._gimbal else {}
+            if key == "jturn":
+                what, field, v = "angle", "angle", _wrap(base["angle"] + round(amount))
+            else:
+                step = self.unit.snap / 10 * self.unit.mm
+                what, field, v = "value", "slide", base["slide"] + round(amount / step) * step
+            lo, hi = j.get(f"lo_{what}"), j.get(f"hi_{what}")
+            v = v if lo is None else max(lo, v)  # dragging stops at the joint's limits
+            v = v if hi is None else min(hi, v)
+            bar.set_values({field: v})
         elif key in ("su", "sv"):
             step = self.unit.snap / 10 * self.unit.mm
             bar.set_values({key[1]: base[key[1]] + round(amount / step) * step})

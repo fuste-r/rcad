@@ -214,6 +214,9 @@ class SelectionMixin:
                              "need be, onto the other's plane"),
                             ("▱ Plane", self.construct_plane, "A construction plane midway between these faces"),
                             ("⟋ Axis", self.construct_axis, "A construction axis where these faces meet")]
+                    if mesh.face_body[faces[0]] != mesh.face_body[faces[1]]:
+                        more.insert(1, ("⧉ Mate", self.mate_faces, "Put one body's face onto the other's: face "
+                                        "to face or flush, a gap apart; it then moves with the other body"))
                 more.append(remove)
                 return ("faces", tuple(faces)), np.asarray(mesh.faces[faces[0]].center, float), shell, more, None
         feats = self.doc.features

@@ -78,7 +78,7 @@ class HistoryPanelMixin:
             self.features.setCurrentRow(row)
         self.view.overlay_sketches = self._shown_sketches()
         self._sync_construction()
-        self.view.set_mesh(self.doc.mesh)
+        self.view.set_mesh(self.exploded_mesh(self.exploded) if getattr(self, "exploded", 0.0) else self.doc.mesh)
         self.refresh_looks()
         self.refresh_constraints()
         self.hover_region = None  # the geometry under the cursor may have changed

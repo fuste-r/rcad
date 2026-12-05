@@ -8,7 +8,13 @@
 - ⚙ Joint joins the selected body to another: Hinge turns it about a construction axis, Slider slides
   it along one, Cylindrical does both, Fixed only holds it on. A body that hangs on another moves
   with it when a later joint moves that one; joints can be added in any order.
+- A hinge or slider can have limits (Turns or Slides "-90 to 90"): it won't go past them, and
+  dragging stops there.
+- ⧉ Mate puts a flat face of one body onto a flat face of another, face to face or flush, a gap
+  apart and turned about the face's normal; the body then hangs on the other.
 - ⚠ Interference lists the bodies that overlap, and how much, and selects them.
+- 💥 Explode spreads the bodies out from the middle of the model to see how it goes together;
+  display only (the model and its exports don't change), and everything can still be picked.
 """
 from __future__ import annotations
 
@@ -18,8 +24,8 @@ import numpy as np
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 
 from . import imports, refs
-from .kernel import JOINTS, Document, Feature, interference
-from .tool_bar import Choice, Number
+from .kernel import JOINTS, Document, Feature, build_mesh, interference
+from .tool_bar import Choice, Number, Words
 
 FILTER = "Parts (*.rcad *.step *.stp *.iges *.igs *.brep *.brp *.stl);;rCad projects (*.rcad);;All files (*)"
 GAP = 10.0  # mm between the model and a new component beside it
@@ -44,6 +50,29 @@ def read_component(path: str) -> dict:
         data = imports.read(path)
     data["path"] = os.path.abspath(path)
     return data
+
+
+def limits_text(lo, hi) -> str:
+    return "" if lo is None and hi is None else f"{'' if lo is None else f'{lo:g}'} to {'' if hi is None else f'{hi:g}'}"
+
+
+def parse_limits(text: str) -> tuple:
+    """"-90 to 90" (or "-90..90", "0 to", "to 50") -> (lo, hi), either None for no limit; "" -> (None,
+    None). Raises ValueError for anything else."""
+    t = text.strip().replace("..", " to ")
+    if not t:
+        return None, None
+    if " to " not in f" {t} ":
+        raise ValueError("limits are two numbers: from to to (e.g. -90 to 90)")
+    a, _sep, b = f" {t} ".partition(" to ")
+    lo = float(a) if a.strip() else None
+    hi = float(b) if b.strip() else None
+    if lo is not None and hi is not None and lo > hi:
+        raise ValueError("the first limit must be the lower one")
+    return lo, hi
+
+
+EXPLODE_STEP = 0.1
 
 
 class AssemblyMixin:
@@ -192,7 +221,7 @@ class AssemblyMixin:
         names = dict(self.body_names())
         bodies = [(str(k), names.get(str(k), f"Body {k + 1}")) for k in range(len(solids)) if k != me]
         parent = self.doc._find_body(solids, f.joint["parent"], scale) if f.joint.get("parent") and solids else None
-        kinds = [(k, v) for k, v in JOINTS.items() if k == "fixed" or axes]
+        kinds = [(k, v) for k, v in JOINTS.items() if k != "mate" and (k == "fixed" or axes)]
         items = [Choice("type", "Joint", kinds, f.joint.get("type", "fixed"))]
         if axes:
             items.append(Choice("axis", "On", axes, f"ref:{f.datum_ref}" if f.datum_ref >= 0 else axes[-1][0],
@@ -200,7 +229,9 @@ class AssemblyMixin:
         items += [Number("angle", "Turn", f.angle, "angle", lo=-3600.0, hi=3600.0),
                   Number("slide", "Slide", f.value, lo=-1e5, hi=1e5),
                   Choice("parent", "Hangs on", [("", "Nothing")] + bodies,
-                         str(parent) if parent is not None else "", menu=len(bodies) > 2)]
+                         str(parent) if parent is not None else "", menu=len(bodies) > 2),
+                  Words("turns", "Turns", limits_text(f.joint.get("lo_angle"), f.joint.get("hi_angle")), 90),
+                  Words("slides", "Slides", limits_text(f.joint.get("lo_value"), f.joint.get("hi_value")), 90)]
 
         def apply(f, v):
             f.joint = {**(f.joint or {}), "type": v["type"]}
@@ -209,6 +240,11 @@ class AssemblyMixin:
                 f.datum_ref = int(v["axis"][4:])
             k = v["parent"]
             f.joint["parent"] = refs.body_signature(solids[int(k)]) if k and int(k) < len(solids) else None
+            for key, what in (("turns", "angle"), ("slides", "value")):
+                try:
+                    f.joint[f"lo_{what}"], f.joint[f"hi_{what}"] = parse_limits(v[key])
+                except ValueError:
+                    pass  # (validate says what is wrong)
             g = self._gimbal
             if g is not None and g["feature"] is f:
                 g["frame"] = self._joint_frame(f, solids, me)
@@ -216,6 +252,11 @@ class AssemblyMixin:
         def validate(v):
             if v["type"] != "fixed" and "axis" not in v:
                 return "Make a construction axis to turn or slide on"
+            for key in ("turns", "slides"):
+                try:
+                    parse_limits(v[key])
+                except ValueError as e:
+                    return f"{key.title()}: {e}"
             return None
 
         self._begin_session(title, items, f, new, apply, validate=validate)
@@ -231,6 +272,114 @@ class AssemblyMixin:
             return None
         c = np.asarray(tuple(solids[me].center()), float) if me is not None else p
         return p + a * float((c - p) @ a), a
+
+    # -- mates
+    def mate_faces(self):
+        """Put the body of one selected flat face onto the other selected flat face (of another body)."""
+        m = self.doc.mesh
+        faces = sorted(k for k in self.view.sel_faces if m is not None and 0 <= k < len(m._face_shapes))
+        flat = [k for k in faces if m._face_shapes[k].geom_type.name == "PLANE"]
+        if len(faces) != 2 or len(flat) != 2 or m.face_body[flat[0]] == m.face_body[flat[1]]:
+            QMessageBox.information(self, "Mate", "Select two flat faces on two bodies: the body of the first "
+                                                  "goes onto the second (Moves swaps them).")
+            return
+        solids = self.doc.part.solids()
+        topo = refs.Topology(self.doc.part)
+        a, b = flat
+        if solids[m.face_body[a]].volume > solids[m.face_body[b]].volume:  # the smaller one moves at first
+            a, b = b, a
+        f = Feature("joint", ref_sigs=[refs.body_signature(solids[m.face_body[a]]),
+                                       refs.face_signature(topo, m._face_shapes[a]),
+                                       refs.face_signature(topo, m._face_shapes[b])],
+                    joint={"type": "mate", "facing": "against"})
+        self._clear_model_selection()
+        self._mate_session(f, "Mate", new=True)
+
+    def _mate_session(self, f: Feature, title: str, new: bool):
+        """Which body moves, face to face or flush, the gap, and a turn about the faces' normal."""
+        first = list(f.ref_sigs)
+        pos = self._step_position(f, new)
+        before = self.doc.step_shapes(pos)[0] if not new else self.doc.part
+        topo = refs.Topology(before)
+        try:
+            faces = [refs.resolve_any_face(topo, sig) for sig in first[1:3]]
+            bodies = [Document._body_of(before, g)[1] for g in faces]
+            names = dict(self.body_names())
+            moves = [("0", names.get(str(bodies[0]), "Body")), ("1", names.get(str(bodies[1]), "Body"))]
+        except Exception:
+            faces, bodies, moves = None, None, [("0", "This body")]
+        items = [Choice("which", "Moves", moves, "0"),
+                 Choice("facing", "Faces", [("against", "Face to face"), ("flush", "Flush")],
+                        f.joint.get("facing", "against")),
+                 Number("gap", "Gap", f.value, lo=-1e5, hi=1e5),
+                 Number("angle", "Turn", f.angle, "angle", lo=-360.0, hi=360.0)]
+
+        def apply(f, v):
+            f.joint = {**f.joint, "facing": v["facing"]}
+            f.value, f.angle = v["gap"], v["angle"]
+            if v["which"] == "1" and faces is not None:
+                solids = before.solids()
+                f.ref_sigs = [refs.body_signature(solids[bodies[1]]), first[2], first[1]]
+            else:
+                f.ref_sigs = list(first)
+            f.joint["parent"] = None  # (the other face's body: found when it is built)
+
+        self._begin_session(title, items, f, new, apply)
+
+    # -- exploded view
+    def exploded_mesh(self, spread: float):
+        """The model's mesh with each body moved out from the middle of them all by `spread` times its
+        distance from it (the faces and edges keep their numbers, so picking works as usual)."""
+        part = self.doc.part
+        if part is None or spread <= 0:
+            return self.doc.mesh
+        solids = part.solids()
+        if len(solids) < 2:
+            return self.doc.mesh
+        middle = np.mean([np.asarray(tuple(s.center()), float) for s in solids], axis=0)
+        from build123d import Compound, Vector
+        moved = [s.translate(Vector(*map(float, (np.asarray(tuple(s.center()), float) - middle) * spread)))
+                 for s in solids]
+        return build_mesh(Compound(moved))
+
+    def explode(self):
+        """💥 Explode: spread the bodies out (display only); ✓ keeps it so, ✕ or Esc puts them back."""
+        if self.mode != "model" or self.doc.part is None or len(self.doc.part.solids()) < 2:
+            self.statusBar().showMessage("Exploding needs two or more bodies.", 4000)
+            return
+        self._settle_session()
+        start = self.exploded or 0.5
+        cache = {}
+
+        def preview(values):
+            k = round(values["spread"], 3)
+            if k < 0:
+                return "Spread can't be less than 0"
+            if k not in cache:
+                cache.clear()
+                cache[k] = self.exploded_mesh(k)
+            self.exploded = k
+            self.view.set_mesh(cache[k])
+            self.refresh_looks()
+            return None
+
+        def restore():
+            self.exploded = 0.0
+            self.view.set_mesh(self.doc.mesh)
+            self.refresh_looks()
+
+        self._open_session("Explode", [Number("spread", "Spread", start, "ratio", lo=0.0, hi=10.0)], preview,
+                           lambda: None, restore,
+                           lambda: self.statusBar().showMessage("Exploded: 💥 Explode again to change it, Esc "
+                                                                "with nothing selected to put it back.", 5000))
+
+    def unexplode(self) -> bool:
+        if not self.exploded:
+            return False
+        self.exploded = 0.0
+        self.view.set_mesh(self.doc.mesh)
+        self.refresh_looks()
+        return True
 
     # -- interference
     def check_interference(self) -> list[tuple[int, int, float]]:

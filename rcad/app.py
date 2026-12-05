@@ -92,6 +92,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
     def __init__(self):
         super().__init__()
         self.sketcher = SketchEditor(self)  # drawing in a sketch (see sketch_editor)
+        self.exploded = 0.0  # 💥 Explode's spread (0: the bodies where they are)
         self.doc = Document()
         self._init_rebuilding()
         self.path: str | None = None
@@ -362,8 +363,11 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
                 "or STL part in as bodies of its own, placed with arrows and rings"),
             act("⚙ Joint", self.add_joint, "Join the selected body to another: a hinge or slider on a "
                 "construction axis (or fixed); it moves with the body it hangs on"),
+            act("⧉ Mate", self.mate_faces, "Put the body of one selected flat face onto the other selected "
+                "flat face: face to face or flush, a gap apart"),
             act("⟳ Update components", lambda: self.update_components(), "Read the components' files again"),
             act("⚠ Interference", lambda: self.check_interference(), "Which bodies overlap, and by how much"),
+            act("💥 Explode", self.explode, "Spread the bodies out to see how they go together (display only)"),
         ])
         line.add_separator("model")
         line.add_action("model", act("⛶ Fit", self.view.frame_all, "Fit the model in view (Home)"))
@@ -843,6 +847,10 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
         if self.isolated is not None and self.mode == "model" and self._session is None and nothing_picked:
             self.show_all_bodies()  # with nothing selected, Esc ends isolating
             return
+        if self.exploded and self.mode == "model" and self._session is None and nothing_picked:
+            self.unexplode()  # then exploding
+            self.statusBar().showMessage("Put back together.", 3000)
+            return
         if self.view.section is not None and self.mode == "model" and self._session is None and nothing_picked:
             self.section_off()  # then the section view
             self.statusBar().showMessage("Section off.", 3000)
@@ -951,6 +959,9 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
             return
         if f.kind == "component":
             self._component_session(f, "Edit component", new=False)
+            return
+        if f.kind == "joint" and (f.joint or {}).get("type") == "mate":
+            self._mate_session(f, "Edit mate", new=False)
             return
         if f.kind == "joint":
             self._joint_session(f, "Edit joint", new=False)

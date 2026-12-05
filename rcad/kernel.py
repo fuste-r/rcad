@@ -30,7 +30,7 @@ FORMAT_VERSION = 1
 KINDS = ("sketch", "extrude", "revolve", "sweep", "loft", "pushpull", "fillet", "chamfer", "move", "mirror", "split", "combine",
          "hole", "shell", "thicken", "offset_face", "thread", "delete_face", "pattern", "plane", "axis", "import",
          "tilt_face", "flush_face", "slide_face", "curve_face", "component", "joint")
-JOINTS = {"fixed": "Fixed", "hinge": "Hinge", "slider": "Slider", "cylindrical": "Cylindrical"}
+JOINTS = {"fixed": "Fixed", "hinge": "Hinge", "slider": "Slider", "cylindrical": "Cylindrical", "mate": "Mate"}
 
 
 @dataclass
@@ -76,8 +76,10 @@ class Feature:
     # sizes typed with variables, kept so they follow them: {attribute: [text, "length" | "angle"]}
     exprs: dict = field(default_factory=dict)
     hidden: bool = False  # plane/axis: not shown in the view (it still applies; `visible` switches it off)
-    # joint: {"type": a JOINTS key, "parent": body signature or None}; its
-    # body is ref_sigs[0], its axis construction axis datum_ref; it turns `angle` and slides `value`
+    # joint: {"type": a JOINTS key, "parent": body signature or None, limits "lo_angle", "hi_angle",
+    # "lo_value", "hi_value" (each None: free), mate: "facing": "against" | "flush"}; its body is
+    # ref_sigs[0] (a mate: then its face and the face it goes on), its axis construction axis
+    # datum_ref; it turns `angle` and slides `value` (a mate: spins `angle` and stands `value` off)
     joint: dict | None = None
 
     def label(self, unit: Unit = MM) -> str:
@@ -123,6 +125,12 @@ class Feature:
                 parts.append(f"{self.angle:g} deg")
             if kind in ("slider", "cylindrical"):
                 parts.append(unit.fmt(self.value))
+            if kind == "mate":
+                parts.append("flush" if self.joint.get("facing") == "flush" else "face to face")
+                if self.value:
+                    parts.append(f"{unit.fmt(self.value)} apart")
+                if self.angle:
+                    parts.append(f"turned {self.angle:g} deg")
             on = " on a body" if self.joint.get("parent") else ""
             return f"Joint: {' '.join(parts)}{on}"
         if self.kind == "import" and self.imported:
@@ -2133,18 +2141,30 @@ class Document:
             parent = refs.resolve_body(solids, j["parent"], scale, "the body it hangs on")
             if parent == child:
                 raise ValueError("a body can't hang on itself")
+        mate_faces = None
+        if kind == "mate":  # it hangs on the body of the face it goes on
+            mate_faces = self._mate_faces(part, f, child)
+            parent = Document._body_of(part, mate_faces[1])[1]
         pairs, moved = self._hang_state(solids, scale)
         subtree = self.hanging(pairs, child)
         if parent is not None and parent in subtree:
             raise ValueError("the body it would hang on already hangs on it")
         turn = f.angle if kind in ("hinge", "cylindrical") else 0.0
         slide = f.value if kind in ("slider", "cylindrical") else 0.0
+        for what, v in (("angle", turn), ("value", slide)):
+            lo, hi = j.get(f"lo_{what}"), j.get(f"hi_{what}")
+            if (lo is not None and v < lo - 1e-9) or (hi is not None and v > hi + 1e-9):
+                unit = "°" if what == "angle" else " mm"
+                raise ValueError(f"{'turned' if what == 'angle' else 'slid'} {v:g}{unit}, past its limits "
+                                 f"({'…' if lo is None else f'{lo:g}'} to {'…' if hi is None else f'{hi:g}'})")
         eye = np.eye(4)
         catch_up = eye  # follow the parent as far as it has moved since it was made
         if parent is not None and (child, parent) not in pairs:
             catch_up = moved.get(parent, eye) @ np.linalg.inv(moved.get(child, eye))
         motion = eye
-        if kind != "fixed":
+        if kind == "mate":
+            motion = self._mate(f, mate_faces, catch_up)
+        elif kind != "fixed":
             p, a = self.joint_axis(f)
             motion = self._turn_matrix(p, a, turn, slide)
         m = motion @ catch_up
@@ -2158,6 +2178,50 @@ class Document:
         pairs = [(c, q) for c, q in pairs if c != child] + ([(child, parent)] if parent is not None else [])
         self._keep_hangs(out, pairs, moved)
         return self._bodies(out)
+
+    def _mate_faces(self, part, f: Feature, child: int) -> list:
+        """A mate's two flat faces: its body's (ref_sigs[1]) and the one it goes on (ref_sigs[2])."""
+        if len(f.ref_sigs) < 3:
+            raise ValueError("pick a flat face on each of two bodies")
+        topo = refs.Topology(part)
+        faces = []
+        for k, what in ((1, "its face"), (2, "the face it goes on")):
+            face = refs.resolve_any_face(topo, f.ref_sigs[k], what)
+            if face.geom_type != GeomType.PLANE:
+                raise ValueError(f"{what} must be flat")
+            faces.append(face)
+        f.ref_sigs[1:3] = [refs.face_signature(topo, g) for g in faces]  # follow them
+        if Document._body_of(part, faces[0])[1] != child:
+            raise ValueError("its face isn't on the body that moves")
+        if Document._body_of(part, faces[1])[1] == child:
+            raise ValueError("the two faces are on the same body")
+        return faces
+
+    def _mate(self, f: Feature, faces: list, catch_up: np.ndarray) -> np.ndarray:
+        """A mate's motion: the body's face turned onto the other face's plane, face to face (normals
+        opposed) or flush (the same way), `value` off it and spun `angle` about its normal; it slides
+        only along that normal, so it stays where it was across the face."""
+        c1 = np.asarray(_vec(faces[0].center()), float)
+        n1 = _unit(np.asarray(_vec(faces[0].normal_at(faces[0].center())), float))
+        c1 = (catch_up @ np.append(c1, 1.0))[:3]
+        n1 = _unit(catch_up[:3, :3] @ n1)
+        c2 = np.asarray(_vec(faces[1].center()), float)
+        n2 = _unit(np.asarray(_vec(faces[1].normal_at(faces[1].center())), float))
+        want = n2 if (f.joint or {}).get("facing") == "flush" else -n2
+        axis = np.cross(n1, want)
+        if np.linalg.norm(axis) < 1e-9:  # already that way, or the opposite way round
+            if n1 @ want > 0:
+                align = np.eye(4)
+            else:
+                helper = np.array([1.0, 0, 0]) if abs(n1[0]) < 0.9 else np.array([0, 1.0, 0])
+                align = self._turn_matrix(c1, _unit(np.cross(n1, helper)), 180.0, 0.0)
+        else:
+            degrees = math.degrees(math.atan2(np.linalg.norm(axis), float(n1 @ want)))
+            align = self._turn_matrix(c1, _unit(axis), degrees, 0.0)
+        spin = self._turn_matrix(c1, _unit(want), f.angle, 0.0)
+        move = np.eye(4)
+        move[:3, 3] = n2 * (float(f.value) - float((c1 - c2) @ n2))
+        return move @ spin @ align
 
     def hangs(self) -> list[tuple[int, int]]:
         """What hangs on what in the model as it is: (body, body it hangs on) indices."""

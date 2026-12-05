@@ -247,3 +247,130 @@ def test_joint_tool_and_interference_check(w):
     f.angle, f.version = -f.angle, f.version + 1
     w.rebuild()
     assert bool(w.check_interference()) != bool(found)
+
+
+def test_limits_text():
+    from rcad.assembly import limits_text, parse_limits
+    assert parse_limits("") == (None, None) and parse_limits("-90 to 90") == (-90, 90)
+    assert parse_limits("0..45") == (0, 45) and parse_limits("to 50") == (None, 50) and parse_limits("10 to") == (10, None)
+    with pytest.raises(ValueError):
+        parse_limits("90 to -90")
+    with pytest.raises(ValueError):
+        parse_limits("wide")
+    assert limits_text(-90.0, 90.0) == "-90 to 90" and limits_text(None, None) == ""
+
+
+def test_a_hinge_stops_at_its_limits():
+    doc = arm_doc()
+    add(doc, Feature("axis", "Shoulder", datum=new_axis("edge"), ref_sigs=[edge_at(doc, 0, -5, 10)]))
+    f = hinge(doc, 5000, 16000, 3, 20)
+    f.joint.update(lo_angle=-30.0, hi_angle=30.0)
+    f.angle, f.version = 45.0, f.version + 1
+    doc.rebuild()
+    assert "past its limits (-30 to 30)" in doc.errors[4]
+    f.angle, f.version = 30.0, f.version + 1
+    doc.rebuild()
+    assert not doc.errors
+
+
+def mated(doc, facing="against", gap=0.0):
+    """The forearm's bottom face put onto the base's top face."""
+    t = Topology(doc.part)
+    fore = body(doc, 3000)
+    bottom = min(fore.faces(), key=lambda g: g.center().Z)
+    top = max(body(doc, 16000).faces(), key=lambda g: g.center().Z)
+    return add(doc, Feature("joint", ref_sigs=[refs.body_signature(fore), refs.face_signature(t, bottom),
+                                               refs.face_signature(t, top)],
+                            joint={"type": "mate", "facing": facing}, value=gap))
+
+
+def test_mates_face_to_face_and_flush():
+    doc = Document([comp("base", BASE), comp("fore", Pos(50, 0, 30) * Box(10, 10, 30, align=A))])
+    doc.rebuild()
+    f = mated(doc, gap=2.0)
+    fore = body(doc, 3000).bounding_box()
+    assert (fore.min.Z, fore.max.Z) == pytest.approx((12, 42))  # on the base's top, 2 mm up
+    assert (fore.min.X, fore.max.X) == pytest.approx((45, 55))  # where it was across the face
+    assert f.label() == "Joint: Mate face to face 2 mm apart on a body" and doc.hangs() == [(1, 0)]
+    f.joint["facing"], f.value, f.version = "flush", 0.0, f.version + 1  # its face up, level with the top
+    doc.rebuild()
+    fore = body(doc, 3000).bounding_box()
+    assert (fore.min.Z, fore.max.Z) == pytest.approx((-20, 10))
+    f.joint["facing"], f.angle, f.version = "against", 90.0, f.version + 1
+    doc.rebuild()
+    assert not doc.errors and body(doc, 3000).bounding_box().min.Z == pytest.approx(10)
+    bad = Feature("joint", ref_sigs=[sig(doc, 3000), f.ref_sigs[2], f.ref_sigs[1]], joint={"type": "mate"})
+    doc.features.append(bad)  # its "own" face is on the other body
+    doc.rebuild()
+    assert "isn't on the body that moves" in doc.errors[3]
+
+
+@pytest.mark.parametrize("parent_first", [True, False])
+def test_a_mated_body_moves_with_what_it_is_on(parent_first):
+    doc = Document([comp("base", BASE), comp("fore", Pos(50, 0, 30) * Box(10, 10, 30, align=A))])
+    doc.rebuild()
+    add(doc, Feature("axis", "Turntable", datum=new_axis("edge"), ref_sigs=[edge_at(doc, 20, 20, 5)]))  # upright
+    if parent_first:
+        add(doc, Feature("joint", ref_sigs=[sig(doc, 16000)], joint={"type": "hinge"}, datum_ref=2, angle=90.0))
+        mated(doc)
+    else:
+        mated(doc)
+        add(doc, Feature("joint", ref_sigs=[sig(doc, 16000)], joint={"type": "hinge"}, datum_ref=2, angle=90.0))
+    base, fore = body(doc, 16000), body(doc, 3000)
+    assert fore.bounding_box().min.Z == pytest.approx(10)
+    # the forearm turned with the base about the upright at (20, 20): from x 50 to the other side
+    assert np.linalg.norm(np.subtract(tuple(fore.center())[:2], (20, 20))) == pytest.approx(np.hypot(30, 20))
+    assert not np.allclose(tuple(fore.center())[:2], (50, 0))
+
+
+def test_mate_tool_limits_and_exploding(w):
+    w.doc = Document([comp("base", BASE), comp("fore", Pos(50, 0, 30) * Box(10, 10, 30, align=A))])
+    w.rebuild()
+    m = w.doc.mesh
+    shapes = m._face_shapes
+    bottom = min((k for k in range(len(shapes)) if m.face_body[k] == 1), key=lambda k: shapes[k].center().Z)
+    top = max((k for k in range(len(shapes)) if m.face_body[k] == 0), key=lambda k: shapes[k].center().Z)
+    w.view.sel_faces = {bottom, top}
+    w.mate_faces()
+    bar = w.tool_bar
+    assert bar.active and bar.values()["facing"] == "against"
+    bar.set_values({"gap": 1.0})
+    bar.finish()
+    f = w.doc.features[-1]
+    assert f.joint["type"] == "mate" and not w.doc.errors
+    assert body(w.doc, 3000).bounding_box().min.Z == pytest.approx(11)
+    w.edit_feature(w.features.item(len(w.doc.features) - 1))
+    w.tool_bar.set_values({"which": "1"})  # the base moves instead: up to the forearm, 1 mm under it
+    w.tool_bar.finish()
+    assert not w.doc.errors and body(w.doc, 3000).bounding_box().min.Z == pytest.approx(30)
+    assert body(w.doc, 16000).bounding_box().max.Z == pytest.approx(29)
+    # exploding: display only, the same faces to pick
+    faces = len(w.doc.mesh.faces)
+    w.explode()
+    w.tool_bar.set_values({"spread": 1.0})
+    assert w.exploded == 1.0 and len(w.view.mesh.faces) == faces and w.view.mesh is not w.doc.mesh
+    w.tool_bar.finish()
+    lo = w.view.mesh.verts.min(axis=0)
+    assert lo[2] < w.doc.mesh.verts.min(axis=0)[2] - 1  # spread out
+    w.view.sel_faces.clear()
+    w.cancel()  # Esc with nothing selected puts it back together
+    assert w.exploded == 0.0 and w.view.mesh is w.doc.mesh
+
+
+def test_dragging_a_joint_stops_at_its_limits(w):
+    w.doc = arm_doc()
+    w.doc.features.append(Feature("axis", "Shoulder", datum=new_axis("edge"), ref_sigs=[edge_at(w.doc, 0, -5, 10)]))
+    w.rebuild()
+    select_body(w, 5000)
+    w.add_joint()
+    bar = w.tool_bar
+    bar.set_values({"turns": "-15 to 15"})
+    w.on_gimbal_drag("jturn", 0.0, "start")
+    w.on_gimbal_drag("jturn", 40.0, "move")
+    assert bar.values()["angle"] == pytest.approx(15)
+    bar.set_values({"turns": "nonsense"})
+    assert "Turns" in (bar.error_text() if hasattr(bar, "error_text") else w._session["error"])
+    bar.set_values({"turns": "-15 to 15"})
+    bar.finish()
+    f = w.doc.features[-1]
+    assert (f.joint["lo_angle"], f.joint["hi_angle"]) == (-15, 15) and f.angle == 15 and not w.doc.errors
