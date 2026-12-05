@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QF
                                QLabel, QLineEdit, QListWidget, QMessageBox, QPushButton, QVBoxLayout, QWidget)
 
 from . import construction, drawing
+from .kernel import exploded_solids
 
 VIEW_CHOICES = [("front", "Front"), ("top", "Top"), ("right", "Right"), ("left", "Left"), ("iso", "3D view")]
 
@@ -45,7 +46,7 @@ class SheetPreview(QWidget):
 
 SHEET = {"title": "", "paper": "A3", "scale": None, "views": ["front", "top", "right", "iso"], "hidden": True,
          "dimensions": True, "third_angle": True, "section": None, "section_at": 0.0, "section_plane": None,
-         "details": [], "dims": []}
+         "details": [], "dims": [], "exploded": False}
 DIM_KINDS = [("auto", "Auto"), ("h", "Across"), ("v", "Up"), ("aligned", "Along"), ("radius", "Radius"),
              ("diameter", "Diameter"), ("angle", "Angle")]
 ZOOMS = [2, 3, 4, 5, 10]
@@ -71,6 +72,7 @@ def sheet_settings(stored: dict | None, title: str) -> dict:
         out["section_at"] = 0.0
     if not isinstance(out["section_plane"], int):
         out["section_plane"] = None
+    out["exploded"] = out["exploded"] is True
 
     def points(d, keys):
         return all(isinstance(d.get(k), (list, tuple)) and len(d[k]) == 3 for k in keys)
@@ -96,10 +98,11 @@ class DrawingDialog(QDialog):
     Changes go straight into the project (`changed()` is called so it is saved)."""
 
     def __init__(self, shape, title: str, units: str, parent=None, folder: str = "", sheets: list | None = None,
-                 changed=None, planes: dict | None = None):
+                 changed=None, planes: dict | None = None, exploded=None):
         super().__init__(parent)
         self.setWindowTitle("2D drawing")
-        self.shape, self.units, self.folder = shape, units, folder
+        self.units, self.folder = units, folder
+        self.shapes = {False: shape, True: exploded}  # the model as it is, and exploded (None: it isn't)
         self.default_title = title
         self.sheets = sheets if sheets is not None else []  # (the project's own list)
         self.changed = changed or (lambda: None)
@@ -178,6 +181,8 @@ class DrawingDialog(QDialog):
         self.view_boxes = {key: QCheckBox(label) for key, label in VIEW_CHOICES}
         self.hidden = QCheckBox("Hidden lines (dashed)")
         self.dims = QCheckBox("Dimensions and hole sizes")
+        self.exploded = QCheckBox("Exploded (as 💥 Explode left it)")
+        self.exploded.setToolTip("Draw the bodies spread apart the way the model's exploded view has them")
         side.addRow("Sheet", row)
         side.addRow("Title", self.title_edit)
         side.addRow("Paper", self.paper)
@@ -206,6 +211,7 @@ class DrawingDialog(QDialog):
         side.addRow(list_row)
         side.addRow(self.hidden)
         side.addRow(self.dims)
+        side.addRow(self.exploded)
         self.status = QLabel("")
         self.status.setWordWrap(True)
         side.addRow(self.status)
@@ -230,7 +236,7 @@ class DrawingDialog(QDialog):
         for w in (self.paper, self.scale, self.projection, self.section, self.through):
             w.currentIndexChanged.connect(self._edited)
         self.section_at.valueChanged.connect(self._edited)
-        for box in list(self.view_boxes.values()) + [self.hidden, self.dims]:
+        for box in list(self.view_boxes.values()) + [self.hidden, self.dims, self.exploded]:
             box.toggled.connect(self._edited)
         self.title_edit.textChanged.connect(self._edited)
         self.sheet_pick.currentIndexChanged.connect(self.show_sheet)
@@ -238,6 +244,13 @@ class DrawingDialog(QDialog):
         self.sheet = None
         self._fill_pick()
         self.show_sheet(0)
+
+    @property
+    def shape(self):
+        """What the current sheet draws: the model, or the model exploded when the sheet asks for that
+        (and the model is exploded)."""
+        s = self.working[self.current] if self.working else {}
+        return self.shapes[True] if s.get("exploded") and self.shapes[True] is not None else self.shapes[False]
 
     # -- sheets
     def _fill_pick(self):
@@ -294,6 +307,7 @@ class DrawingDialog(QDialog):
                 box.setChecked(key in s["views"])
             self.hidden.setChecked(bool(s["hidden"]))
             self.dims.setChecked(bool(s["dimensions"]))
+            self.exploded.setChecked(s["exploded"])
         finally:
             self._loading = False
         self.update_sheet()
@@ -306,7 +320,7 @@ class DrawingDialog(QDialog):
         s.update(title=self.title_edit.text(), paper=self.paper.currentText(), scale=self.scale.currentData(),
                  third_angle=bool(self.projection.currentData()), section=self.section.currentData(),
                  views=[k for k, b in self.view_boxes.items() if b.isChecked()], hidden=self.hidden.isChecked(),
-                 dimensions=self.dims.isChecked(), section_at=self.section_at.value(),
+                 dimensions=self.dims.isChecked(), exploded=self.exploded.isChecked(), section_at=self.section_at.value(),
                  section_plane=self.through.currentData())
         self._loading = True
         try:
@@ -526,7 +540,9 @@ class DrawingDialog(QDialog):
         else:
             fit = o["scale"] is None
             note = ""
-            if self.working[self.current]["section"] == "plane" and not o["section"]:
+            if self.working[self.current]["exploded"] and self.shapes[True] is None:
+                note = " The model isn't exploded (💥 Explode), so it is drawn together."
+            elif self.working[self.current]["section"] == "plane" and not o["section"]:
                 note = " Pick the construction plane to cut along (Through)."
             elif self.working[self.current]["section"] and not o["section"]:
                 note = " Tick the view the section is of to see it."
@@ -560,12 +576,15 @@ class DrawingDialog(QDialog):
 class DrawingMixin:
     """Mixed into MainWindow."""
 
-    def drawing_shape(self):
-        """What a drawing shows: the bodies shown in the view (hidden ones left out)."""
+    def drawing_shape(self, exploded: bool = False):
+        """What a drawing shows: the bodies shown in the view (hidden ones left out), spread apart as
+        the exploded view has them when asked for (None when the model isn't exploded)."""
         part = self.doc.part
         if part is None:
             return None
-        solids = part.solids()
+        if exploded and not (self.doc.exploded and len(part.solids()) > 1):
+            return None
+        solids = exploded_solids(part, self.doc.exploded, self.doc.explode_along) if exploded else part.solids()
         hidden = getattr(self.view, "hidden_bodies", set()) or set()
         shown = [s for k, s in enumerate(solids) if k not in hidden] or solids
         return shown[0] if len(shown) == 1 else Compound(shown)
@@ -586,7 +605,8 @@ class DrawingMixin:
                     continue
                 planes[j] = (g.name or f"Plane #{j}", o, n)
         dlg = DrawingDialog(self.drawing_shape(), name, units, self, os.path.dirname(self.path or ""),
-                            sheets=self.doc.drawings, changed=self.mark_dirty, planes=planes)
+                            sheets=self.doc.drawings, changed=self.mark_dirty, planes=planes,
+                            exploded=self.drawing_shape(exploded=True))
         self.drawing_dialog = dlg
         dlg.setWindowModality(Qt.NonModal)
         dlg.show()

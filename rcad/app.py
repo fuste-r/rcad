@@ -115,7 +115,6 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
         super().__init__()
         self.sketcher = SketchEditor(self)  # drawing in a sketch (see sketch_editor)
         self.constraint_editor = ConstraintEditor(self)  # its constraints and dimensions (see constraints)
-        self.exploded = 0.0  # 💥 Explode's spread (0: the bodies where they are)
         self.doc = Document()
         self._init_rebuilding()
         self.path: str | None = None
@@ -673,15 +672,17 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
         self._restoring = False
 
     def _restore_doc(self, d: dict):
-        """The document as undo or redo left it. Saved views and drawing sheets aren't steps to undo:
-        they stay as they are."""
+        """The document as undo or redo left it. Saved views, drawing sheets and the exploded view aren't
+        steps to undo: they stay as they are."""
         views, drawings = self.doc.views, self.doc.drawings
+        exploded = self.doc.exploded, self.doc.explode_along
         self.doc = Document([Feature.from_dict(f) for f in d["features"]], units=d.get("units", "mm"))
         self.doc.variables = d.get("variables", {})
         self.doc.looks = [dict(lk) for lk in d.get("looks", [])]
         self.doc.set_rollback(d.get("rollback"))
         self.doc.set_folders(d.get("folders"))
         self.doc.views, self.doc.drawings = views, drawings
+        self.doc.exploded, self.doc.explode_along = exploded
 
     def redo(self):
         self._settle_session()

@@ -699,6 +699,33 @@ def _find_edge(part: Shape, mid, tol=1e-3):
     return best
 
 
+EXPLODE_ALONG = {"out": "Out from the middle", "x": "Along X", "y": "Along Y", "z": "Along Z"}
+
+
+def exploded_solids(part, spread: float, along: str = "out") -> list:
+    """The bodies of `part` moved apart for an exploded view: each goes `spread` times its distance from the
+    middle of them all, out from it (or only along X, Y or Z). The order of the bodies is kept."""
+    solids = part.solids() if part is not None else []
+    if spread <= 0 or len(solids) < 2:
+        return list(solids)
+    centres = np.array([tuple(s.center()) for s in solids], float)
+    away = (centres - centres.mean(axis=0)) * spread
+    if along in ("x", "y", "z"):
+        keep = np.zeros(3)
+        keep["xyz".index(along)] = 1.0
+        away = away * keep
+    from build123d import Vector
+    return [s.translate(Vector(*map(float, d))) if np.any(d) else s for s, d in zip(solids, away)]
+
+
+def exploded_shape(part, spread: float, along: str = "out"):
+    """`exploded_solids` as one shape (the part itself when it isn't exploded)."""
+    if part is None or spread <= 0 or len(part.solids()) < 2:
+        return part
+    from build123d import Compound
+    return Compound(exploded_solids(part, spread, along))
+
+
 def _is_seam(topo: refs.Topology, e) -> bool:
     """True when the edge has no corner to round: a seam (the same surface on both sides,
     e.g. down the side of an extruded cylinder) or a smooth join (the faces meet
@@ -734,6 +761,8 @@ class Document:
     folders: dict = field(default_factory=dict)
     views: dict = field(default_factory=dict)  # saved views: name -> Camera.state()
     drawings: list = field(default_factory=list)  # 2D drawing sheets: their settings (drawing_dialog.SHEET)
+    exploded: float = 0.0  # 💥 Explode's spread, kept with the project (0: the bodies where they are)
+    explode_along: str = "out"  # which way they spread (EXPLODE_ALONG)
 
     def follow_variables(self, variables: dict[str, float]) -> list[int]:
         """Take new variable values: every sketch dimension and step size typed with them follows
@@ -2252,7 +2281,8 @@ class Document:
                 **({"folders": {k: dict(v) for k, v in self.folders.items()}} if self.folders else {}),
                 **({"looks": [dict(lk) for lk in self.looks]} if self.looks else {}),
                 **({"views": {k: dict(v) for k, v in self.views.items()}} if self.views else {}),
-                **({"drawings": [dict(s) for s in self.drawings]} if self.drawings else {})}
+                **({"drawings": [dict(s) for s in self.drawings]} if self.drawings else {}),
+                **({"exploded": {"spread": self.exploded, "along": self.explode_along}} if self.exploded else {})}
 
     def save(self, path: str, backup: bool = True) -> None:
         """Write the project so a crash or a full disk can never leave a half-written file: the
@@ -2280,6 +2310,13 @@ class Document:
             if isinstance(views, dict) else {}
         sheets = d.get("drawings", [])
         doc.drawings = [dict(s) for s in sheets if isinstance(s, dict)] if isinstance(sheets, list) else []
+        ex = d.get("exploded")
+        if isinstance(ex, dict):
+            try:
+                doc.exploded = max(0.0, float(ex.get("spread", 0.0)))
+            except (TypeError, ValueError):
+                doc.exploded = 0.0
+            doc.explode_along = ex.get("along") if ex.get("along") in EXPLODE_ALONG else "out"
         rollback = d.get("rollback")
         doc.set_rollback(rollback if isinstance(rollback, int) else None)
         doc.set_folders(d.get("folders"))

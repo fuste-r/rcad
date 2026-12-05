@@ -13,8 +13,9 @@
 - ⧉ Mate puts a flat face of one body onto a flat face of another, face to face or flush, a gap
   apart and turned about the face's normal; the body then hangs on the other.
 - ⚠ Interference lists the bodies that overlap, and how much, and selects them.
-- 💥 Explode spreads the bodies out from the middle of the model to see how it goes together;
-  display only (the model and its exports don't change), and everything can still be picked.
+- 💥 Explode spreads the bodies out from the middle of the model (or only along X, Y or Z) to see how
+  it goes together; display only (the model and its exports don't change), and everything can still
+  be picked. It is kept with the project, and a drawing sheet can show it.
 """
 from __future__ import annotations
 
@@ -24,7 +25,7 @@ import numpy as np
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 
 from . import imports, refs
-from .kernel import JOINTS, Document, Feature, build_mesh, interference
+from .kernel import EXPLODE_ALONG, JOINTS, Document, Feature, build_mesh, exploded_shape, interference
 from .tool_bar import Choice, Number, Words
 
 FILTER = "Parts (*.rcad *.step *.stp *.iges *.igs *.brep *.brp *.stl);;rCad projects (*.rcad);;All files (*)"
@@ -326,59 +327,72 @@ class AssemblyMixin:
 
         self._begin_session(title, items, f, new, apply)
 
-    # -- exploded view
-    def exploded_mesh(self, spread: float):
+    # -- exploded view (kept with the project: doc.exploded, doc.explode_along)
+    @property
+    def exploded(self) -> float:
+        doc = getattr(self, "doc", None)
+        return doc.exploded if doc is not None else 0.0
+
+    @exploded.setter
+    def exploded(self, spread: float):
+        self.doc.exploded = float(spread)
+
+    def exploded_mesh(self, spread: float, along: str | None = None):
         """The model's mesh with each body moved out from the middle of them all by `spread` times its
-        distance from it (the faces and edges keep their numbers, so picking works as usual)."""
+        distance from it, or only along X, Y or Z (the faces and edges keep their numbers, so picking
+        works as usual)."""
         part = self.doc.part
-        if part is None or spread <= 0:
+        if part is None or spread <= 0 or len(part.solids()) < 2:
             return self.doc.mesh
-        solids = part.solids()
-        if len(solids) < 2:
-            return self.doc.mesh
-        middle = np.mean([np.asarray(tuple(s.center()), float) for s in solids], axis=0)
-        from build123d import Compound, Vector
-        moved = [s.translate(Vector(*map(float, (np.asarray(tuple(s.center()), float) - middle) * spread)))
-                 for s in solids]
-        return build_mesh(Compound(moved))
+        return build_mesh(exploded_shape(part, spread, along or self.doc.explode_along))
+
+    def _show_exploded(self):
+        self.view.set_mesh(self.exploded_mesh(self.exploded) if self.exploded else self.doc.mesh)
+        self.refresh_looks()
 
     def explode(self):
-        """💥 Explode: spread the bodies out (display only); ✓ keeps it so, ✕ or Esc puts them back."""
+        """💥 Explode: spread the bodies out (display only; kept with the project and shown on drawing
+        sheets that ask for it); ✓ keeps it so, ✕ or Esc puts back how it was."""
         if self.mode != "model" or self.doc.part is None or len(self.doc.part.solids()) < 2:
             self.statusBar().showMessage("Exploding needs two or more bodies.", 4000)
             return
         self._settle_session()
-        start = self.exploded or 0.5
+        was = (self.doc.exploded, self.doc.explode_along)
         cache = {}
 
         def preview(values):
             k = round(values["spread"], 3)
             if k < 0:
                 return "Spread can't be less than 0"
-            if k not in cache:
+            key = (k, values["along"])
+            if key not in cache:
                 cache.clear()
-                cache[k] = self.exploded_mesh(k)
-            self.exploded = k
-            self.view.set_mesh(cache[k])
+                cache[key] = self.exploded_mesh(*key)
+            self.doc.exploded, self.doc.explode_along = key
+            self.view.set_mesh(cache[key])
             self.refresh_looks()
             return None
 
         def restore():
-            self.exploded = 0.0
-            self.view.set_mesh(self.doc.mesh)
-            self.refresh_looks()
+            self.doc.exploded, self.doc.explode_along = was
+            self._show_exploded()
 
-        self._open_session("Explode", [Number("spread", "Spread", start, "ratio", lo=0.0, hi=10.0)], preview,
-                           lambda: None, restore,
-                           lambda: self.statusBar().showMessage("Exploded: 💥 Explode again to change it, Esc "
-                                                                "with nothing selected to put it back.", 5000))
+        def done():
+            if (self.doc.exploded, self.doc.explode_along) != was:
+                self.mark_dirty()
+            self.statusBar().showMessage("Exploded (kept with the project): 💥 Explode again to change it, Esc "
+                                         "with nothing selected to put it back together.", 5000)
+
+        self._open_session("Explode", [Number("spread", "Spread", self.exploded or 0.5, "ratio", lo=0.0, hi=10.0),
+                                       Choice("along", "Along", list(EXPLODE_ALONG.items()), self.doc.explode_along)],
+                           preview, lambda: None, restore, done)
 
     def unexplode(self) -> bool:
         if not self.exploded:
             return False
         self.exploded = 0.0
-        self.view.set_mesh(self.doc.mesh)
-        self.refresh_looks()
+        self._show_exploded()
+        self.mark_dirty()
         return True
 
     # -- interference

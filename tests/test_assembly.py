@@ -374,3 +374,62 @@ def test_dragging_a_joint_stops_at_its_limits(w):
     bar.finish()
     f = w.doc.features[-1]
     assert (f.joint["lo_angle"], f.joint["hi_angle"]) == (-15, 15) and f.angle == 15 and not w.doc.errors
+
+
+def test_an_exploded_view_along_one_way_is_kept_with_the_project(tmp_path):
+    from rcad.kernel import exploded_shape, exploded_solids
+    doc = arm_doc()
+    before = centres(doc)
+    moved = {round(s.volume): np.round(tuple(s.center()), 6) for s in exploded_solids(doc.part, 1.0, "z")}
+    for vol, c in before.items():  # only up and down, away from the middle of them all
+        assert moved[vol][:2] == pytest.approx(c[:2]) and moved[vol][2] != pytest.approx(c[2])
+    assert exploded_shape(doc.part, 0.0) is doc.part
+    doc.exploded, doc.explode_along = 0.5, "z"
+    path = str(tmp_path / "arm.rcad")
+    doc.save(path)
+    again = Document.load(path)
+    assert (again.exploded, again.explode_along) == (0.5, "z")
+    assert "exploded" not in Document().to_dict()  # (not written when it isn't exploded)
+    bad = {**doc.to_dict(), "exploded": {"spread": "lots", "along": "sideways"}}
+    odd = Document.from_dict(bad, rebuild=False)
+    assert (odd.exploded, odd.explode_along) == (0.0, "out")
+
+
+def test_exploding_is_saved_opened_kept_by_undo_and_drawn_on_a_sheet(w, tmp_path):
+    w.doc = arm_doc()
+    w.rebuild()
+    w.explode()
+    w.tool_bar.set_values({"spread": 1.0, "along": "z"})
+    w.tool_bar.finish()
+    assert (w.doc.exploded, w.doc.explode_along) == (1.0, "z") and w.dirty
+    tall = np.ptp(w.view.mesh.verts[:, 2])
+    assert tall > np.ptp(w.doc.mesh.verts[:, 2]) + 10
+    assert np.ptp(w.view.mesh.verts[:, 0]) == pytest.approx(np.ptp(w.doc.mesh.verts[:, 0]))
+    # a step and its undo leave the exploded view as it is
+    w._push_undo()
+    w.doc.features[2].offset = (5.0, 0.0, 0.0)
+    w.doc.features[2].version += 1
+    w.rebuild()
+    w.undo()
+    assert w.doc.exploded == 1.0 and np.ptp(w.view.mesh.verts[:, 2]) == pytest.approx(tall)
+    # saved and opened again: still exploded
+    path = str(tmp_path / "arm.rcad")
+    w.doc.save(path)
+    w._load(Document.load(path), path)
+    assert w.exploded == 1.0 and np.ptp(w.view.mesh.verts[:, 2]) == pytest.approx(tall)
+    # a drawing sheet can show it
+    dlg = w.open_drawing()
+    plain = dlg.shape.bounding_box().size.Z
+    dlg.exploded.setChecked(True)
+    assert w.doc.drawings and w.doc.drawings[0]["exploded"] is True
+    assert dlg.shape.bounding_box().size.Z == pytest.approx(tall, abs=0.5) and tall > plain + 10
+    assert "isn't exploded" not in dlg.status.text()
+    dlg.close()
+    # put back together: the sheet says so and draws it together
+    w.view.sel_faces.clear()
+    w.cancel()
+    assert w.doc.exploded == 0.0
+    dlg = w.open_drawing()
+    assert dlg.exploded.isChecked() and "isn't exploded" in dlg.status.text()
+    assert dlg.shape.bounding_box().size.Z == pytest.approx(plain)
+    dlg.close()
