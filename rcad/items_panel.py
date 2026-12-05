@@ -51,7 +51,8 @@ class ItemsPanelMixin:
             bb = s.bounding_box()
             size = " × ".join(f"{round(v, 2):g}" for v in (bb.size.X, bb.size.Y, bb.size.Z))
             shown = not looks.get(b, {}).get("hidden") and (isolated is None or b in isolated)
-            out["bodies"].append((f"Body {b + 1}  ({size} mm)", ("body", b), shown, False, []))
+            name = looks.get(b, {}).get("name") or f"Body {b + 1}"
+            out["bodies"].append((f"{name}  ({size} mm)", ("body", b), shown, False, []))
         applied = doc.applied
         for i, f in enumerate(doc.features):
             label = f.name or f.kind.title()

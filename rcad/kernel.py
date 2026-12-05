@@ -29,7 +29,8 @@ from .units import MM, UNITS, Unit
 FORMAT_VERSION = 1
 KINDS = ("sketch", "extrude", "revolve", "sweep", "loft", "pushpull", "fillet", "chamfer", "move", "mirror", "split", "combine",
          "hole", "shell", "thicken", "offset_face", "thread", "delete_face", "pattern", "plane", "axis", "import",
-         "tilt_face", "flush_face", "slide_face", "curve_face")
+         "tilt_face", "flush_face", "slide_face", "curve_face", "component", "joint")
+JOINTS = {"fixed": "Fixed", "hinge": "Hinge", "slider": "Slider", "cylindrical": "Cylindrical"}
 
 
 @dataclass
@@ -75,6 +76,9 @@ class Feature:
     # sizes typed with variables, kept so they follow them: {attribute: [text, "length" | "angle"]}
     exprs: dict = field(default_factory=dict)
     hidden: bool = False  # plane/axis: not shown in the view (it still applies; `visible` switches it off)
+    # joint: {"type": a JOINTS key, "parent": body signature or None}; its
+    # body is ref_sigs[0], its axis construction axis datum_ref; it turns `angle` and slides `value`
+    joint: dict | None = None
 
     def label(self, unit: Unit = MM) -> str:
         if self.kind == "sketch":
@@ -109,6 +113,18 @@ class Feature:
             return threads.describe(self.thread, self.value, unit)
         if self.kind == "hole" and self.hole:
             return holes.describe(self.hole)
+        if self.kind == "component" and self.imported:
+            turn = f", {self.angle:g} deg about {self.rot_axis.upper()}" if self.angle else ""
+            return f"Component {self.imported.get('name', '')} at {', '.join(unit.fmt(v) for v in self.offset)}{turn}"
+        if self.kind == "joint" and self.joint:
+            kind = self.joint.get("type", "fixed")
+            parts = [JOINTS.get(kind, kind.title())]
+            if kind in ("hinge", "cylindrical"):
+                parts.append(f"{self.angle:g} deg")
+            if kind in ("slider", "cylindrical"):
+                parts.append(unit.fmt(self.value))
+            on = " on a body" if self.joint.get("parent") else ""
+            return f"Joint: {' '.join(parts)}{on}"
         if self.kind == "import" and self.imported:
             return imports.describe(self.imported)
         if self.kind in ("plane", "axis") and self.datum:
@@ -177,6 +193,8 @@ class Feature:
             d["datum"] = self.datum
         if self.imported is not None:
             d["imported"] = self.imported
+        if self.joint is not None:
+            d["joint"] = self.joint
         if self.datum_ref >= 0:
             d["datum_ref"] = self.datum_ref
         if self.taper:
@@ -225,7 +243,7 @@ class Feature:
                        keep=d.get("keep", "both"), op=d.get("op", "union"), thread=d.get("thread"),
                        new_body=bool(d.get("new_body", False)), folder=str(d.get("folder") or ""),
                        exprs={k: list(v) for k, v in (d.get("exprs") or {}).items()},
-                       hidden=bool(d.get("hidden", False)))
+                       hidden=bool(d.get("hidden", False)), joint=d.get("joint"))
 
 
 def pivot_edge(face, near=None):
@@ -697,6 +715,8 @@ class Document:
     rollback: int | None = None  # the rollback marker: only this many steps are applied (None: all)
     shape_source: object = field(default=None, repr=False, compare=False)  # see step_shapes
     _shape_errors: dict = field(default_factory=dict, repr=False)  # why a cached feature failed, by index
+    _step_hangs: list = field(default_factory=list, repr=False)  # what hangs on what after each step (joints)
+    _hangs: dict = field(default_factory=dict, repr=False)  # the same, while rebuilding
     _outlines: dict = field(default_factory=dict, repr=False)  # step_outline results for the latest mesh
     _dirty_from: int = 0  # index from which to recompute; 0 = full rebuild
     _last_versions: list[int] = field(default_factory=list, repr=False)  # feature version at last rebuild
@@ -1014,19 +1034,25 @@ class Document:
             self._dirty_from = dirty_from
         start = self._dirty_from
         part, self.errors = None, {}
+        self._hangs = {}  # what hangs on what (joints), as it is after the step before (see _hang_state)
         for i, f in enumerate(self.features[:self.applied]):  # the steps after the marker are rolled back
             if i < start and i < len(self._shapes) and (self._shapes[i] is not None or i in self._shape_errors):
                 part = self._shapes[i]
+                self._hangs = self._step_hangs[i] if i < len(self._step_hangs) else {}
                 if i in self._shape_errors:  # it failed then, and nothing before it has changed since
                     self.errors[i] = self._shape_errors[i]
                 continue
             self._shape_errors = {j: m for j, m in self._shape_errors.items() if j < i}
+            before = part
             try:
                 part = self._apply(part, f)
             except Exception as e:  # kernel errors are reported per feature, which is then skipped
                 self.errors[i] = self._shape_errors[i] = str(e) or type(e).__name__
+            if part is not before and self._hangs and not (f.kind == "joint" and i not in self.errors):
+                self._hangs = self._follow_hangs(part)
             # cache this shape (even for sketches, hidden and failed features, part is unchanged)
             self._shapes = self._shapes[:i] + [part]
+            self._step_hangs = self._step_hangs[:i] + [self._hangs]
         self._last_versions = [self._feature_version(f) for f in self.features[:self.applied]]
         self.part = part
         self.mesh = build_mesh(part) if part is not None else None
@@ -1097,7 +1123,8 @@ class Document:
                 look["sig"] = refs.body_signature(solids[b])  # follow it
                 out[b] = {"color": look.get("color"), "alpha": float(look.get("alpha", 1.0)),
                           **({"hidden": True} if look.get("hidden") else {}),
-                          **({"material": look["material"]} if look.get("material") else {})}
+                          **({"material": look["material"]} if look.get("material") else {}),
+                          **({"name": look["name"]} if look.get("name") else {})}
         self._looks_for = (part, out)
         return out
 
@@ -1111,19 +1138,20 @@ class Document:
 
     def set_look(self, body: int, **change) -> None:
         """Change body's look (color=[r, g, b] or None for the default, alpha=1 opaque .. 0.1,
-        hidden: not shown, material: a rendering.MATERIALS key or None); a look back to the default
-        is dropped."""
+        hidden: not shown, material: a rendering.MATERIALS key or None, name: what it is called or
+        None); a look back to the default is dropped."""
         solids = self.part.solids()
         current = self.body_looks()
         scale = max(float(self.part.bounding_box().diagonal), 1e-6)
         self.looks = [lk for lk in self.looks if self._find_body(solids, lk["sig"], scale) != body]
-        look = {"color": None, "alpha": 1.0, "hidden": False, "material": None}
+        look = {"color": None, "alpha": 1.0, "hidden": False, "material": None, "name": None}
         look.update(current.get(body, {}))
         look.update(change)
-        if look["color"] is not None or look["alpha"] < 1.0 or look["hidden"] or look["material"]:
+        if look["color"] is not None or look["alpha"] < 1.0 or look["hidden"] or look["material"] or look["name"]:
             self.looks.append({"sig": refs.body_signature(solids[body]), "color": look["color"],
                                "alpha": float(look["alpha"]), **({"hidden": True} if look["hidden"] else {}),
-                               **({"material": look["material"]} if look["material"] else {})})
+                               **({"material": look["material"]} if look["material"] else {}),
+                               **({"name": look["name"]} if look["name"] else {})})
         self._looks_for = (None, None)
 
     def step_inputs(self, i: int) -> dict:
@@ -1301,6 +1329,10 @@ class Document:
             return self._delete_faces(part, f)
         if f.kind == "pattern":
             return self._pattern(part, f)
+        if f.kind == "component":
+            return self._component(part, f)
+        if f.kind == "joint":
+            return self._joint(part, f)
         if f.kind == "import":
             if not f.imported or not f.imported.get("brep"):
                 raise ValueError("the imported part is missing from the project")
@@ -1997,6 +2029,149 @@ class Document:
             raise ValueError("the hole doesn't cut into anything")
         return result
 
+    # -- assemblies: components and joints
+    def _component(self, part, f: Feature):
+        """Another project's (or a STEP file's) bodies, kept in the project, turned `angle` about
+        their own middle (about X, Y or Z) and moved by `offset`, each a body of its own."""
+        if not f.imported or not f.imported.get("brep"):
+            raise ValueError("the component's bodies are missing from the project")
+        shape = imports.unpack(f.imported["brep"])
+        if f.rot_axis not in self.AXES:
+            raise ValueError("a component turns about X, Y or Z")
+        if abs(f.angle) > 1e-12:
+            shape = shape.rotate(Axis(shape.center(), self.AXES[f.rot_axis]), f.angle)
+        shape = shape.translate(Vector(*map(float, f.offset)))
+        return self._apart(part, shape)
+
+    # self._hangs while rebuilding (and _step_hangs per step): {"pairs": [(body sig, sig of the body it
+    # hangs on)], "moved": [(body sig, 4x4 matrix as lists)]}: what hangs on what, and how far joints
+    # have moved each body from where it was made (bodies not listed haven't moved)
+    def _hang_state(self, solids, scale) -> tuple[list[tuple[int, int]], dict[int, np.ndarray]]:
+        """self._hangs as body indices into `solids`: (pairs, {body: matrix}); gone bodies are left out."""
+        st = self._hangs or {}
+        pairs, moved = [], {}
+        for child, parent in st.get("pairs", []):
+            c, p = self._find_body(solids, child, scale), self._find_body(solids, parent, scale)
+            if c is not None and p is not None and c != p:
+                pairs.append((c, p))
+        for sig, m in st.get("moved", []):
+            b = self._find_body(solids, sig, scale)
+            if b is not None:
+                moved[b] = np.asarray(m, float)
+        return pairs, moved
+
+    def _keep_hangs(self, solids, pairs, moved) -> None:
+        self._hangs = {"pairs": [(refs.body_signature(solids[c]), refs.body_signature(solids[p])) for c, p in pairs],
+                       "moved": [(refs.body_signature(solids[b]), m.tolist()) for b, m in moved.items()]}
+
+    def _follow_hangs(self, part) -> dict:
+        """self._hangs after a step that isn't a joint: each entry follows its body (by signature, or
+        the one body of the same volume); those whose bodies are gone are dropped."""
+        if part is None:
+            return {}
+        solids = part.solids()
+        pairs, moved = self._hang_state(solids, max(float(part.bounding_box().diagonal), 1e-6))
+        self._keep_hangs(solids, pairs, moved)
+        return self._hangs
+
+    @staticmethod
+    def hanging(pairs, body: int) -> list[int]:
+        """`body` and every body that hangs on it, directly or through others (pairs: (child, parent))."""
+        out, todo = [body], [body]
+        while todo:
+            b = todo.pop()
+            for c, p in pairs:
+                if p == b and c not in out:
+                    out.append(c)
+                    todo.append(c)
+        return out
+
+    def joint_axis(self, f: Feature) -> tuple[np.ndarray, np.ndarray]:
+        at = self._datum_at(f.datum_ref, "axis", "its axis")
+        return np.asarray(at["point"], float), _unit(np.asarray(at["dir"], float))
+
+    @staticmethod
+    def _turn_matrix(p, a, degrees: float, slide: float) -> np.ndarray:
+        """Turning `degrees` about the line through p along unit a, then sliding `slide` along it."""
+        t = math.radians(degrees)
+        K = np.array([[0, -a[2], a[1]], [a[2], 0, -a[0]], [-a[1], a[0], 0]])
+        R = np.eye(3) + math.sin(t) * K + (1 - math.cos(t)) * K @ K
+        m = np.eye(4)
+        m[:3, :3] = R
+        m[:3, 3] = p - R @ p + a * slide
+        return m
+
+    @staticmethod
+    def _moved_by(solid, m: np.ndarray):
+        if np.allclose(m, np.eye(4), atol=1e-12):
+            return solid
+        from OCP.TopLoc import TopLoc_Location
+        from OCP.gp import gp_Trsf
+        t = gp_Trsf()
+        t.SetValues(*(float(m[r, c]) for r in range(3) for c in range(4)))
+        return solid.moved(Location(TopLoc_Location(t)))
+
+    def _joint(self, part, f: Feature):
+        """Joint: its body (ref_sigs[0]) and everything that hangs on it turn `angle` about the joint's
+        axis (hinge, cylindrical) and slide `value` along it (slider, cylindrical); a fixed joint
+        turns and slides nothing. From here on the body hangs on joint["parent"] (if given), so a joint
+        that moves the parent moves it too; and it first follows the parent as far as joints have
+        moved the parent already, keeping where it was put beside it. Bodies are kept apart."""
+        if part is None:
+            raise ValueError("nothing to join")
+        j = f.joint or {}
+        kind = j.get("type", "fixed")
+        if kind not in JOINTS:
+            raise ValueError(f"unknown joint {kind!r}")
+        solids = part.solids()
+        scale = max(float(part.bounding_box().diagonal), 1e-6)
+        if not f.ref_sigs:
+            raise ValueError("no body picked")
+        child = refs.resolve_body(solids, f.ref_sigs[0], scale, "its body")
+        parent = None
+        if j.get("parent"):
+            parent = refs.resolve_body(solids, j["parent"], scale, "the body it hangs on")
+            if parent == child:
+                raise ValueError("a body can't hang on itself")
+        pairs, moved = self._hang_state(solids, scale)
+        subtree = self.hanging(pairs, child)
+        if parent is not None and parent in subtree:
+            raise ValueError("the body it would hang on already hangs on it")
+        turn = f.angle if kind in ("hinge", "cylindrical") else 0.0
+        slide = f.value if kind in ("slider", "cylindrical") else 0.0
+        eye = np.eye(4)
+        catch_up = eye  # follow the parent as far as it has moved since it was made
+        if parent is not None and (child, parent) not in pairs:
+            catch_up = moved.get(parent, eye) @ np.linalg.inv(moved.get(child, eye))
+        motion = eye
+        if kind != "fixed":
+            p, a = self.joint_axis(f)
+            motion = self._turn_matrix(p, a, turn, slide)
+        m = motion @ catch_up
+        out = list(solids)
+        for b in subtree:
+            out[b] = self._moved_by(solids[b], m)
+            moved[b] = m @ moved.get(b, eye)
+        f.ref_sigs = [refs.body_signature(solids[child])] + f.ref_sigs[1:]  # follow (where it was picked up)
+        if parent is not None:
+            j["parent"] = refs.body_signature(solids[parent])
+        pairs = [(c, q) for c, q in pairs if c != child] + ([(child, parent)] if parent is not None else [])
+        self._keep_hangs(out, pairs, moved)
+        return self._bodies(out)
+
+    def hangs(self) -> list[tuple[int, int]]:
+        """What hangs on what in the model as it is: (body, body it hangs on) indices."""
+        if self.part is None or not self._step_hangs:
+            return []
+        keep = self._hangs
+        try:
+            self._hangs = self._step_hangs[min(self.applied, len(self._step_hangs)) - 1]
+            solids = self.part.solids()
+            return self._hang_state(solids, max(float(self.part.bounding_box().diagonal), 1e-6))[0]
+        finally:
+            self._hangs = keep
+
+
     @staticmethod
     def _combine(part, solid, cut):
         if cut:
@@ -2085,3 +2260,26 @@ class Document:
         tmp = path + ".tmp.3mf"
         mesher.write(tmp)
         os.replace(tmp, path)  # never a half-written file
+
+
+def interference(part, tol: float = 1e-6) -> list[tuple[int, int, float]]:
+    """(body, body, volume) for each two bodies of `part` that overlap (touching isn't overlapping)."""
+    if part is None:
+        return []
+    solids = part.solids()
+    boxes = [s.bounding_box() for s in solids]
+    out = []
+    for i in range(len(solids)):
+        for k in range(i + 1, len(solids)):
+            a, b = boxes[i], boxes[k]
+            if (a.min.X > b.max.X or b.min.X > a.max.X or a.min.Y > b.max.Y or b.min.Y > a.max.Y
+                    or a.min.Z > b.max.Z or b.min.Z > a.max.Z):
+                continue
+            try:
+                common = solids[i].intersect(solids[k])
+                v = sum(float(s.volume) for s in common.solids()) if common is not None else 0.0
+            except Exception:
+                continue
+            if v > tol * max(1.0, min(float(solids[i].volume), float(solids[k].volume))):
+                out.append((i, k, v))
+    return out

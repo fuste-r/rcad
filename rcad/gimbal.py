@@ -152,7 +152,8 @@ class GimbalMixin:
         self.view.gimbal_dragged.connect(self.on_gimbal_drag)
 
     def gimbal_for(self, f, kind: str, **extra):
-        """Show the gimbal for the session just opened on step f ("move" or "tilt")."""
+        """Show the gimbal for the session just opened on step f ("move", "tilt", "slide", "component" or
+        "joint")."""
         self._gimbal = {"feature": f, "kind": kind, "session": self._session, **extra}
         self.view.update()
 
@@ -168,6 +169,21 @@ class GimbalMixin:
                 return None
             mid = np.mean([(np.asarray(s["min"], float) + np.asarray(s["max"], float)) / 2 for s in boxes], axis=0)
             return {"center": mid + np.asarray(f.offset, float), "handles": body_handles()}
+        if g["kind"] == "component":
+            return {"center": np.asarray(g["middle"], float) + np.asarray(f.offset, float), "handles": body_handles()}
+        if g["kind"] == "joint":
+            if g.get("frame") is None:
+                return None
+            p, a = g["frame"]
+            kind = (f.joint or {}).get("type", "fixed")
+            centre = np.asarray(p, float) + np.asarray(a, float) * (f.value if kind in ("slider", "cylindrical") else 0.0)
+            handles = []
+            if kind in ("hinge", "cylindrical"):
+                handles.append({"key": "jturn", "kind": "ring", "axis": tuple(a), "color": (1.0, 0.6, 0.15),
+                                "scale": 0.6})
+            if kind in ("slider", "cylindrical"):
+                handles.append({"key": "jslide", "kind": "arrow", "dir": tuple(a), "color": (0.25, 0.6, 0.9)})
+            return {"center": centre, "handles": handles} if handles else None
         if g["kind"] == "slide":
             u, v = g["frame"]
             return {"center": np.asarray(g["centre"], float) + u * f.offset[0] + v * f.offset[1],
@@ -199,6 +215,11 @@ class GimbalMixin:
             axis = key[1:]
             start = base["angle"] if base.get("rot_axis") == axis else 0.0
             bar.set_values({"rot_axis": axis, "angle": _wrap(start + round(amount))})
+        elif key == "jturn":
+            bar.set_values({"angle": _wrap(base["angle"] + round(amount))})
+        elif key == "jslide":
+            step = self.unit.snap / 10 * self.unit.mm
+            bar.set_values({"slide": base["slide"] + round(amount / step) * step})
         elif key in ("su", "sv"):
             step = self.unit.snap / 10 * self.unit.mm
             bar.set_values({key[1]: base[key[1]] + round(amount / step) * step})

@@ -10,7 +10,7 @@ from .tool_bar import Choice, Number
 from .typed_values import evaluate_kept, keepable, names_variable
 
 # step sizes that can keep typed text naming variables, and follow them (see Feature.exprs)
-EXPR_KEYS = {"value": "value", "distance": "value", "taper": "taper", "pitch": "pitch"}
+EXPR_KEYS = {"value": "value", "distance": "value", "taper": "taper", "pitch": "pitch", "slide": "value"}
 
 
 class SessionsMixin:
@@ -160,7 +160,7 @@ class SessionsMixin:
                                                               "rot_axis", "plane", "copy", "hole", "face", "pattern",
                                                               "datum", "datum_ref", "taper", "keep",
                                                               "new_body", "op", "ref_sigs", "thread", "exprs",
-                                                              "path_ref", "section_refs")}
+                                                              "path_ref", "section_refs", "joint", "imported")}
         for item in items:  # a size typed with variables shows its formula again
             attr = self._expr_attr(f, item)
             if attr is not None and attr in f.exprs:
@@ -208,7 +208,7 @@ class SessionsMixin:
         if not isinstance(item, Number) or item.quantity not in ("length", "angle"):
             return None
         if item.key == "angle":
-            attr = {"revolve": "value", "move": "angle"}.get(f.kind)
+            attr = {"revolve": "value", "move": "angle", "joint": "angle", "component": "angle"}.get(f.kind)
         else:
             attr = EXPR_KEYS.get(item.key)
         if attr is None or abs(getattr(f, attr) - item.value) > 1e-9:

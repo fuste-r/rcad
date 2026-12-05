@@ -140,6 +140,9 @@ class SelectionMixin:
             tools = [("✥ Move", self.move_bodies, "Move or rotate the selected bodies (or a copy)"),
                      ("⇋ Mirror", self.mirror_bodies, "Mirror the selected bodies across a plane")]
             more = [("⫽ Split", self.split_bodies, "Cut the selected bodies in two along a plane")]
+            if len(bodies) == 1 and len(mesh.face_body) and max(mesh.face_body) > 0:
+                more.insert(0, ("⚙ Joint", self.add_joint, "Join this body to another: a hinge or slider on a "
+                                "construction axis, or fixed; it moves with the body it hangs on"))
             if len(bodies) > 1:
                 tools += [("∪ Union", lambda: self.combine_bodies("union"), "Union: join the selected bodies into one"),
                           ("− Subtract", lambda: self.combine_bodies("subtract"),

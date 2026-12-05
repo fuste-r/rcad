@@ -54,6 +54,7 @@ from .items_panel import ItemsPanelMixin
 from .sketch_text import SketchTextMixin
 from .reference_images import ReferenceImagesMixin
 from .drawing_dialog import DrawingMixin
+from .assembly import AssemblyMixin
 from .history_panel import HistoryPanelMixin
 from .section_view import SectionMixin
 from .sketch_transform_tools import SketchTransformMixin
@@ -67,7 +68,7 @@ __all__ = ['MainWindow', 'main', 'Document', 'VariablesDialog']
 class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin, ModelToolsMixin, SessionsMixin,
                  ConstructionMixin, ShortcutsMixin, LooksMixin, RebuildMixin, HistoryPanelMixin, SplineToolMixin, ChamferToolMixin, SplitToolMixin, SavedViewsMixin, OnboardingMixin, NavigationMixin, DisplayMixin,
                  HoverPreviewMixin, VariableTagsMixin, TutorialMixin, GimbalMixin, ItemsPanelMixin, SketchTextMixin,
-                 ReferenceImagesMixin, DrawingMixin, QMainWindow):
+                 ReferenceImagesMixin, DrawingMixin, AssemblyMixin, QMainWindow):
     def __init__(self):
         super().__init__()
         self.doc = Document()
@@ -359,6 +360,14 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
                 "edge, where two flat faces meet, or through the centres of two round edges"),
             act("✏️ Sketch on plane", lambda: self.sketch_on_step(), "Start a sketch on the selected "
                 "construction plane"),
+        ])
+        line.add_group("model", "Assemble", [
+            act("⊕ Component…", lambda: self.insert_component(), "Put another rCad project or a STEP, IGES, BREP "
+                "or STL part in as bodies of its own, placed with arrows and rings"),
+            act("⚙ Joint", self.add_joint, "Join the selected body to another: a hinge or slider on a "
+                "construction axis (or fixed); it moves with the body it hangs on"),
+            act("⟳ Update components", lambda: self.update_components(), "Read the components' files again"),
+            act("⚠ Interference", lambda: self.check_interference(), "Which bodies overlap, and by how much"),
         ])
         line.add_separator("model")
         line.add_action("model", act("⛶ Fit", self.view.frame_all, "Fit the model in view (Home)"))
@@ -955,6 +964,12 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
             return
         if f.kind == "flush_face":
             self._flush_session(f, "Edit flush face", new=False)
+            return
+        if f.kind == "component":
+            self._component_session(f, "Edit component", new=False)
+            return
+        if f.kind == "joint":
+            self._joint_session(f, "Edit joint", new=False)
             return
         if f.kind == "slide_face":
             self._slide_session(f, "Edit slide face", new=False)

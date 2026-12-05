@@ -34,6 +34,8 @@ class ToolLine(QFrame):
         self.groups: dict[tuple[str, str], QToolButton] = {}  # (page, group name) -> button
         self.page = None
         self._suppressed = False  # a settings bar is showing in our place
+        self._shrinkable: list[tuple[QToolButton, QAction]] = []  # single buttons that can show just their symbol
+        self.compact = False  # too narrow for the view: those buttons show just their symbol
         parent.installEventFilter(self)
 
     # -- building
@@ -68,6 +70,8 @@ class ToolLine(QFrame):
         b = QToolButton(self.pages[page])
         b.setDefaultAction(action)
         self.pages[page].layout().addWidget(b)
+        if " " in action.text():
+            self._shrinkable.append((b, action))
         return b
 
     def add_widget(self, page: str, widget: QWidget):
@@ -100,9 +104,24 @@ class ToolLine(QFrame):
         self.raise_()
         self._place()
 
+    def _set_compact(self, on: bool):
+        self.compact = on
+        for b, a in self._shrinkable:
+            b.setText(a.text().split(" ", 1)[0] if on else a.text())
+            b.setToolTip(a.text().split(" ", 1)[1] + (f" — {a.toolTip()}" if a.toolTip() else "") if on else a.toolTip())
+        for page in self.pages.values():
+            page.layout().activate()
+            page.adjustSize()
+        self._layout.activate()
+        self.adjustSize()
+
     def _place(self):
         p = self.parentWidget()
+        if self.compact:
+            self._set_compact(False)  # (the whole names, if they fit now)
         self.adjustSize()
+        if self.width() > p.width() - 8 and self._shrinkable:
+            self._set_compact(True)  # too wide: the single buttons show just their symbol
         self.move(max((p.width() - self.width()) // 2, 0), max(p.height() - self.height() - 14, 0))
 
     def event(self, e: QEvent) -> bool:
