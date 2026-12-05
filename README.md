@@ -163,3 +163,7 @@ A joint's axis is a construction axis where it is in the history: make it from t
 ```sh
 pytest
 ```
+
+## Licensing
+
+rCad hasn't chosen its own licence yet. Its sketch solver, SolveSpace's libslvs (`py-slvs`), is GPL-3.0, and that decides what a distributed build can be. [LICENSES.md](LICENSES.md) reviews every dependency and the options. `python -m rcad.licenses` lists what is installed, with each licence, and names anything that hasn't been reviewed; the tests fail when there is such a package.

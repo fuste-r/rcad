@@ -126,4 +126,5 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 - [x] Constraints are an object of their own too (`constraints.ConstraintEditor`, `MainWindow.constraint_editor`), with the mirror (symmetry) state; the window keeps its commands as one-line calls.
 - [x] The spline, chamfer and split sketch tools are objects too (`window.spline_tool`, `window.chamfer_tool`, `window.split_tool`); the chamfer tool remembers its last settings per window.
 - [ ] Turn the model-side mixins (`model_tools`, `selection`, `sessions`, `assembly`) into objects the same way.
-- [ ] Review dependency licensing, including the SolveSpace/libslvs integration, and choose and document rCad's license before distributing builds.
+- [x] Review dependency licensing, including the SolveSpace/libslvs integration (LICENSES.md; `python -m rcad.licenses` and tests/test_licenses.py catch unreviewed dependencies).
+- [ ] Choose rCad's licence (LICENSES.md recommends GPL-3.0-or-later, as libslvs is GPL-3.0), add the LICENSE file and `license` in pyproject.toml, and find bd-materials' licence before distributing builds.
