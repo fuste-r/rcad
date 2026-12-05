@@ -46,7 +46,8 @@ class SheetPreview(QWidget):
 SHEET = {"title": "", "paper": "A3", "scale": None, "views": ["front", "top", "right", "iso"], "hidden": True,
          "dimensions": True, "third_angle": True, "section": None, "section_at": 0.0, "section_plane": None,
          "details": [], "dims": []}
-DIM_KINDS = [("auto", "Auto"), ("h", "Across"), ("v", "Up"), ("aligned", "Along")]
+DIM_KINDS = [("auto", "Auto"), ("h", "Across"), ("v", "Up"), ("aligned", "Along"), ("radius", "Radius"),
+             ("diameter", "Diameter"), ("angle", "Angle")]
 ZOOMS = [2, 3, 4, 5, 10]
 SECTION_CHOICES = [(None, "None"), ("front", "Front cut (A–A)"), ("top", "Top cut (B–B)"),
                    ("right", "Right cut (C–C)"), ("left", "Left cut (D–D)")]
@@ -75,8 +76,17 @@ def sheet_settings(stored: dict | None, title: str) -> dict:
 
     out["details"] = [dict(d) for d in (out["details"] if isinstance(out["details"], list) else [])
                       if isinstance(d, dict) and d.get("view") in drawing.VIEWS and points(d, ("at",))]
-    out["dims"] = [dict(d) for d in (out["dims"] if isinstance(out["dims"], list) else [])
-                   if isinstance(d, dict) and isinstance(d.get("view"), str) and points(d, ("a", "b", "at"))]
+    def dim_ok(d) -> bool:
+        if not isinstance(d, dict) or not isinstance(d.get("view"), str):
+            return False
+        kind = d.get("kind", "auto")
+        if kind in ("radius", "diameter"):
+            return points(d, ("a", "at")) and isinstance(d.get("r"), (int, float))
+        if kind == "angle":
+            return points(d, ("at",)) and all(isinstance(d.get(k), list) and len(d[k]) == 2 for k in ("la", "lb"))
+        return points(d, ("a", "b", "at"))
+
+    out["dims"] = [dict(d) for d in (out["dims"] if isinstance(out["dims"], list) else []) if dim_ok(d)]
     return out
 
 
@@ -139,13 +149,15 @@ class DrawingDialog(QDialog):
         self.section_at.setSuffix(" mm")
         self.section_at.setToolTip("How far from there to cut (+ toward you)")
         self.add_dim = QPushButton("📏 Dimension")
-        self.add_dim.setToolTip("Click two corners on a view, then where the dimension line goes")
+        self.add_dim.setToolTip("Click what to measure on a view (two corners, a circle, or two edges), then "
+                                "where the dimension goes")
         self.add_dim.clicked.connect(lambda: self.start_picking("dim"))
         self.dim_kind = QComboBox()
         for key, label in DIM_KINDS:
             self.dim_kind.addItem(label, key)
-        self.dim_kind.setToolTip("Measure across, up, along the line between the corners, or whichever of "
-                                 "across and up is longer")
+        self.dim_kind.setToolTip("Between two corners: across, up, along the line between them, or whichever "
+                                 "of across and up is longer (Auto); or a circle's radius or diameter, or the "
+                                 "angle between two edges")
         self.add_detail = QPushButton("🔍 Detail")
         self.add_detail.setToolTip("Click the middle of what to enlarge on a view, then how far round it")
         self.add_detail.clicked.connect(lambda: self.start_picking("detail"))
@@ -343,15 +355,25 @@ class DrawingDialog(QDialog):
             where = d["view"].replace("detail:", "detail ") if d["view"].startswith("detail:") else drawing.NAMES.get(d["view"], d["view"])
             self.added.addItem(f"Dimension {k + 1} ({where}, {kind.lower()})")
 
+    PROMPTS = {"dim": ["Click the first corner on a view.", "Click the second corner.",
+                       "Click where the dimension line goes."],
+               "radius": ["Click a circle or arc on a view.", "Click where the size goes."],
+               "angle": ["Click a straight edge on a view.", "Click the other edge.",
+                         "Click where the arc goes (in the corner to measure)."],
+               "detail": ["Click the middle of what to enlarge on a view.", "Click how far round it to take in."]}
+
     def start_picking(self, what: str):
+        if what == "dim":  # (the kind picked beside the button says what to click)
+            kind = self.dim_kind.currentData()
+            what = "radius" if kind in ("radius", "diameter") else "angle" if kind == "angle" else "dim"
         self.picking, self.picks = what, []
         self.preview.marks = []
         self.preview.update()
-        self.status.setText("Click the first corner on a view." if what == "dim"
-                            else "Click the middle of what to enlarge on a view.")
+        self.status.setText(self.PROMPTS[what][0])
 
     def on_paper_click(self, x: float, y: float):
-        if self.picking is None or self.sheet is None:
+        what = self.picking
+        if what is None or self.sheet is None:
             return
         if self.picks:
             v = next((v for v in self.sheet.views if v.name == self.picks[0][0]), None)
@@ -361,38 +383,70 @@ class DrawingDialog(QDialog):
             self.status.setText("Click on a view (not the 3D one).")
             return
         p = v.from_paper([(x, y)], self.sheet.scale)[0]
-        if self.picking == "dim" and len(self.picks) < 2:
-            near = drawing.snap(self.sheet, v, x, y)
-            if near is None:
-                self.status.setText("Click on a corner (the end of a line or the middle of a circle).")
+        reach = 3.0 / (self.sheet.scale * v.zoom)  # 3 mm on the paper
+        n = len(self.picks)
+        extra = None
+        if what == "dim" and n < 2:  # a corner of the model (followed as it changes), else of the view
+            found = drawing.pick_corner(self.shape, v, p, reach) if self.shape is not None else None
+            if found is not None:
+                extra, p = found[0], v.to_view(found[1])
+            else:
+                near = drawing.snap(self.sheet, v, x, y)
+                if near is None:
+                    self.status.setText("Click on a corner (the end of a line or the middle of a circle).")
+                    return
+                p = near
+        elif what in ("radius", "angle") and (n < 1 or (what == "angle" and n < 2)):
+            kind = "circle" if what == "radius" else "line"
+            found = drawing.pick_edge(self.shape, v, p, reach, kind) if self.shape is not None else None
+            if found is None:
+                self.status.setText("Click on a circle or arc seen face on." if kind == "circle"
+                                    else "Click on a straight edge.")
                 return
-            p = near
-        self.picks.append((v.name, p))
+            extra = found
+        self.picks.append((v.name, p, extra))
         self.preview.marks.append(tuple(v.paper([p], self.sheet.scale)[0]))
         self.preview.update()
-        if self.picking == "dim":
-            if len(self.picks) == 1:
-                self.status.setText("Click the second corner.")
-            elif len(self.picks) == 2:
-                self.status.setText("Click where the dimension line goes.")
-            else:
-                (_n, a), (_n2, b), (_n3, at) = self.picks
-                self.add(v, {"view": v.name, "a": a, "b": b, "at": at, "kind": self.dim_kind.currentData()}, "dims")
+        if len(self.picks) < len(self.PROMPTS[what]):
+            self.status.setText(self.PROMPTS[what][len(self.picks)])
+            return
+        model = lambda q: [round(float(c), 6) for c in v.to_model(q)]
+        kind = self.dim_kind.currentData()
+        if what == "dim":
+            (_n, a, ra), (_n2, b, rb), (_n3, at, _x) = self.picks
+            item = {"view": v.name, "a": model(a), "b": model(b), "at": model(at), "kind": kind}
+            for key, ref, q in (("ra", ra, a), ("rb", rb, b)):
+                if ref is not None:
+                    item[key] = ref
+            for key, ref in (("a", ra), ("b", rb)):  # the model point itself, not its shadow on the middle
+                if ref is not None and "vertex" in ref:
+                    item[key] = [round(float(c), 6) for c in ref["vertex"]["at"]]
+            self.add(v, item, "dims")
+        elif what == "radius":
+            (_n, _p, (sig, edge)), (_n2, at, _x) = self.picks
+            from . import refs
+            centre, _axis, r = refs._circle(edge)
+            self.add(v, {"view": v.name, "kind": kind, "edge": sig, "a": [round(float(c), 6) for c in centre],
+                         "r": round(float(r), 6), "at": model(at)}, "dims")
+        elif what == "angle":
+            (_n, _p, (sa, ea)), (_n2, _p2, (sb, eb)), (_n3, at, _x) = self.picks
+            line = lambda e: [[round(float(c), 6) for c in tuple(e @ t)] for t in (0, 1)]
+            item = {"view": v.name, "kind": "angle", "ea": sa, "eb": sb, "la": line(ea), "lb": line(eb),
+                    "at": model(at)}
+            corner = drawing.line_crossing(v, ea, eb)
+            if corner is not None:
+                item["x"] = model(corner)
+            self.add(v, item, "dims")
         else:
-            if len(self.picks) == 1:
-                self.status.setText("Click how far round it to take in.")
-            else:
-                (_n, c), (_n2, rim) = self.picks
-                r = float(np.linalg.norm(rim - c))
-                if r < 1e-6:
-                    return
-                self.add(v, {"view": v.name, "at": c, "r": round(r, 3), "zoom": self.zoom.currentData()}, "details")
+            (_n, c, _e), (_n2, rim, _x) = self.picks
+            r = float(np.linalg.norm(rim - c))
+            if r < 1e-6:
+                return
+            self.add(v, {"view": v.name, "at": model(c), "r": round(r, 3), "zoom": self.zoom.currentData()},
+                     "details")
 
     def add(self, v, item: dict, key: str):
-        """Keep a placed dimension or detail on the sheet (its points as model points, so they stay put)."""
-        for k in ("a", "b", "at"):
-            if k in item:
-                item[k] = [round(float(q), 6) for q in v.to_model(item[k])]
+        """Keep a placed dimension or detail on the sheet (its points as model points)."""
         if key == "details" and v.parent:
             self.status.setText("A detail is taken from a view, not from another detail.")
             self.picking, self.picks, self.preview.marks = None, [], []

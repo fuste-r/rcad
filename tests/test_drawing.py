@@ -236,3 +236,81 @@ def test_placing_dimensions_and_details_in_the_window(monkeypatch):
     dlg.remove_added()
     assert w.doc.drawings[0]["dims"] == [] and dlg.added.count() == 1
     dlg.close()
+
+
+def _picked(part, view_name, sheet, p3, kind=None):
+    v = next(v for v in sheet.views if v.name == view_name)
+    reach = 3 / sheet.scale
+    if kind is None:
+        return v, drawing.pick_corner(part, v, v.to_view(p3), reach)
+    return v, drawing.pick_edge(part, v, v.to_view(p3), reach, kind)
+
+
+def test_dimensions_follow_the_model_and_radius_diameter_angle():
+    from build123d import Align, Pos
+    from rcad import refs
+    low = (Align.MIN,) * 3
+    part = Box(60, 40, 20, align=low) - Pos(20, 20, 0) * Cylinder(5, 50)
+    s = drawing.make_sheet(part)
+    _v, (ra, a) = _picked(part, "top", s, (0, 0, 20))
+    _v, (rb, b) = _picked(part, "top", s, (60, 40, 20))
+    assert rb["vertex"]["at"] == pytest.approx([60, 40, 20])  # the top corner, not the one under it
+    _v, (sig, circle) = _picked(part, "top", s, (25, 20, 20), "circle")
+    _v, (sa, ea) = _picked(part, "top", s, (30, 0, 20), "line")
+    _v, (sb, eb) = _picked(part, "top", s, (60, 20, 20), "line")
+    centre, _axis, r = refs._circle(circle)
+    line = lambda e: [list(tuple(e @ 0)), list(tuple(e @ 1))]
+    dims = [{"view": "top", "kind": "auto", "a": list(a), "b": list(b), "at": [30, 50, 20], "ra": ra, "rb": rb},
+            {"view": "top", "kind": "radius", "edge": sig, "a": list(centre), "r": r, "at": [35, 35, 20]},
+            {"view": "top", "kind": "diameter", "edge": sig, "a": list(centre), "r": r, "at": [5, 35, 20]},
+            {"view": "top", "kind": "angle", "ea": sa, "eb": sb, "la": line(ea), "lb": line(eb), "at": [50, 8, 20]}]
+    texts = lambda sheet: [t[2] for t in sheet.texts]
+    s = drawing.make_sheet(part, dims=dims, dimensions=False)
+    assert {"60", "R5", "Ø10", "90°"} <= set(texts(s))
+    longer = Box(80, 40, 20, align=low) - Pos(20, 20, 0) * Cylinder(7, 50)  # the model changed
+    s = drawing.make_sheet(longer, dims=dims, dimensions=False)
+    assert {"80", "R7", "Ø14", "90°"} <= set(texts(s)) and not any(v.dims_off for v in s.views)
+    gone = Box(80, 40, 20, align=low)  # the hole is gone: its sizes stay where they were, marked
+    s = drawing.make_sheet(gone, dims=dims, dimensions=False)
+    assert {"R5 ?", "Ø10 ?"} <= set(texts(s)) and sum(v.dims_off for v in s.views) == 2
+
+
+def test_picking_radius_and_angle_dimensions_in_the_window():
+    QApplication.instance() or QApplication([])
+    from rcad.app import MainWindow
+    from rcad.kernel import Document, Feature
+    from rcad.sketch import Sketch, standard_plane
+    w = MainWindow()
+    sk = Sketch(standard_plane("XY"))
+    sk.add_rect(0, 0, 40, 30)
+    sk.add_circle(sk.add_point(20, 15), 5)
+    w.doc = Document([Feature("sketch", sketch=sk), Feature("extrude", sketch_ref=0, value=10)])
+    w.rebuild()
+    dlg = w.open_drawing()
+    dlg.dims.setChecked(False)
+    top = next(v for v in dlg.sheet.views if v.name == "top")
+    on = lambda p3: tuple(top.paper([top.to_view(p3)], dlg.sheet.scale)[0])
+    dlg.dim_kind.setCurrentIndex(dlg.dim_kind.findData("diameter"))
+    dlg.start_picking("dim")
+    dlg.on_paper_click(*on((20, 13, 10)))  # inside, off the rim: not a circle
+    assert dlg.picks == [] and "circle" in dlg.status.text()
+    dlg.on_paper_click(*on((25, 15, 10)))
+    dlg.on_paper_click(*on((35, 25, 10)))
+    (dm,) = w.doc.drawings[0]["dims"]
+    assert dm["kind"] == "diameter" and dm["r"] == pytest.approx(5) and "Ø10" in [t[2] for t in dlg.sheet.texts]
+    dlg.dim_kind.setCurrentIndex(dlg.dim_kind.findData("angle"))
+    dlg.start_picking("dim")
+    dlg.on_paper_click(*on((10, 0, 10)))
+    dlg.on_paper_click(*on((0, 10, 10)))
+    dlg.on_paper_click(*on((6, 6, 10)))
+    dm = w.doc.drawings[0]["dims"][1]
+    assert dm["kind"] == "angle" and dm["x"][:2] == pytest.approx([0, 0], abs=1e-6)
+    assert "90°" in [t[2] for t in dlg.sheet.texts]
+    dlg.dim_kind.setCurrentIndex(0)
+    dlg.start_picking("dim")
+    dlg.on_paper_click(*on((0, 0, 10)))
+    dlg.on_paper_click(*on((40, 30, 10)))
+    dlg.on_paper_click(*on((20, 40, 10)))
+    dm = w.doc.drawings[0]["dims"][2]
+    assert dm["ra"]["vertex"]["at"][2] == pytest.approx(10) and "40" in [t[2] for t in dlg.sheet.texts]
+    dlg.close()

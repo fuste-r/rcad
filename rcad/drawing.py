@@ -428,10 +428,18 @@ def make_sheet(shape, names=("front", "top", "right", "iso"), paper: str = "A3",
         elif dimensions and v.parent:
             _holes(sheet, v, place, k, units)
     sheet.views = views
+    topo = []  # (made once, if a dimension refers to the model's corners or edges)
+
+    def topology():
+        if not topo:
+            from . import refs
+            topo.append(refs.Topology(shape) if shape is not None else None)
+        return topo[0]
+
     for dm in dims or ():
         v = next((v for v in views if v.name == dm.get("view")), None)
         if v is not None and v.name != "iso":
-            _hand_dimension(sheet, v, dm, scale, units)
+            _hand_dimension(sheet, v, dm, scale, units, topology)
     cut = next((v for v in views if not v.parent and (v.cut_faces or v.label.startswith("Section"))), None)
     if cut is not None:
         _cut_line(sheet, cut, views, scale)
@@ -439,12 +447,60 @@ def make_sheet(shape, names=("front", "top", "right", "iso"), paper: str = "A3",
     return sheet
 
 
-def _hand_dimension(sheet: Sheet, v: View, dm: dict, scale: float, units: str):
-    """A dimension placed by hand on view v between model points a and b, its line through `at`:
-    across ("h"), up ("v"), along a to b ("aligned"), or whichever of across or up is longer ("auto").
-    Ends that no longer land on a corner of the view are counted in v.dims_off and the text gets a "?"."""
-    a2, b2, p2 = (v.to_view(dm[k]) for k in ("a", "b", "at"))
+def _point_of(ref: dict | None, topology):
+    """Where a dimension's end is on the model now: a corner ({"vertex": sig}) or a circle's centre
+    ({"circle": edge sig}); None when it can't be found (or there is no reference)."""
+    if not ref or topology() is None:
+        return None
+    from . import refs
+    try:
+        if "vertex" in ref:
+            return np.asarray(tuple(refs.resolve_vertex(topology(), ref["vertex"])), float)
+        if "circle" in ref:
+            found = refs._circle(refs.resolve_edge(topology(), ref["circle"]))
+            return None if found is None else np.asarray(found[0], float)
+    except (refs.RefError, ValueError):
+        return None
+    return None
+
+
+def _edge_of(sig: dict | None, topology):
+    if not sig or topology() is None:
+        return None
+    from . import refs
+    try:
+        return refs.resolve_edge(topology(), sig)
+    except (refs.RefError, ValueError):
+        return None
+
+
+def _hand_dimension(sheet: Sheet, v: View, dm: dict, scale: float, units: str, topology=lambda: None):
+    """A dimension placed by hand on view v. A distance ("auto", "h", "v", "aligned") between two
+    ends that follow the model's corners or circle centres they were put on (refs "ra", "rb"; model
+    points "a", "b" as they were), its line through `at` (which moves with them): across, up, along
+    a to b, or whichever of across or up is longer ("auto"). "radius" and "diameter" follow a circle
+    (edge sig "edge"); "angle" is between two straight edges ("ea", "eb") as the view shows them.
+    One whose model reference can't be found any more is drawn where it was, with a "?" (counted in
+    v.dims_off); so is a reference-less one whose ends are no longer on corners of the view."""
     kind = dm.get("kind", "auto")
+    if kind in ("radius", "diameter"):
+        return _radius_dimension(sheet, v, dm, scale, units, topology, kind == "diameter")
+    if kind == "angle":
+        return _angle_dimension(sheet, v, dm, scale, topology)
+    a3, b3, at3 = (np.asarray(dm[k], float) for k in ("a", "b", "at"))
+    lost = False
+    if dm.get("ra") or dm.get("rb"):
+        pa, pb = _point_of(dm.get("ra"), topology), _point_of(dm.get("rb"), topology)
+        lost = (dm.get("ra") and pa is None) or (dm.get("rb") and pb is None)
+        shift = np.zeros(3)
+        if pa is not None:
+            shift += (pa - a3) / 2
+            a3 = pa
+        if pb is not None:
+            shift += (pb - b3) / 2
+            b3 = pb
+        at3 = at3 + shift  # the line keeps its place beside the ends
+    a2, b2, p2 = (v.to_view(q) for q in (a3, b3, at3))
     d = b2 - a2
     if kind == "auto":
         kind = "h" if abs(d[0]) >= abs(d[1]) else "v"
@@ -457,12 +513,192 @@ def _hand_dimension(sheet: Sheet, v: View, dm: dict, scale: float, units: str):
             return
         u = d / np.linalg.norm(d)
     length = abs(float(d @ u))
-    corners = v.corners()
-    off = sum(1 for q in (a2, b2) if not len(corners) or np.min(np.linalg.norm(corners - q, axis=1)) > 1e-3)
-    v.dims_off += bool(off)
-    text = _fmt(length, units) + (" ?" if off else "")
+    if not (dm.get("ra") or dm.get("rb")):
+        corners = v.corners()
+        lost = any(not len(corners) or np.min(np.linalg.norm(corners - q, axis=1)) > 1e-3 for q in (a2, b2))
+    v.dims_off += bool(lost)
+    text = _fmt(length, units) + (" ?" if lost else "")
     a, b, p = v.paper([a2, b2, p2], scale)
     _aligned(sheet, a, b, p, u, text)
+
+
+def _arrow(sheet: Sheet, tip, way, size: float = 2.5):
+    """A filled arrowhead at `tip` pointing along unit `way`."""
+    way = np.asarray(way, float)
+    n = np.array([-way[1], way[0]])
+    sheet.arrows.append(np.array([tip, tip - way * size + n * size * 0.3, tip - way * size - n * size * 0.3]))
+
+
+def _radius_dimension(sheet: Sheet, v: View, dm: dict, scale: float, units: str, topology, diameter: bool):
+    """R or Ø of a circle (or arc): a leader from its rim out to `at`, through the centre for Ø."""
+    centre, r, at3 = np.asarray(dm["a"], float), float(dm["r"]), np.asarray(dm["at"], float)
+    lost = False
+    if dm.get("edge"):
+        e = _edge_of(dm["edge"], topology)
+        from . import refs
+        found = refs._circle(e) if e is not None else None
+        if found is None:
+            lost = True
+        else:
+            at3 = at3 + (found[0] - centre)
+            centre, r = np.asarray(found[0], float), float(found[2])
+    v.dims_off += lost
+    c2, p2 = v.to_view(centre), v.to_view(at3)
+    w = p2 - c2
+    w = w / np.linalg.norm(w) if np.linalg.norm(w) > 1e-9 else np.array([math.sqrt(0.5), math.sqrt(0.5)])
+    rim, far = c2 + w * r, c2 - w * r
+    C, RIM, FAR, AT = v.paper([c2, rim, far, p2], scale)
+    out = RIM - C
+    out = out / max(float(np.linalg.norm(out)), 1e-9)
+    if float((AT - C) @ out) < float((RIM - C) @ out):  # (put inside the circle: from the centre out)
+        AT = RIM + out * 6
+    start = FAR if diameter else C
+    side = 1.0 if AT[0] >= C[0] else -1.0
+    shoulder = AT + np.array([side * 6.0, 0.0])
+    sheet.lines.append((np.array([start, AT, shoulder]), "thin"))
+    _arrow(sheet, RIM, out)
+    if diameter:
+        _arrow(sheet, FAR, -out)
+    text = ("Ø" + _fmt(2 * r, units) if diameter else "R" + _fmt(r, units)) + (" ?" if lost else "")
+    sheet.texts.append((float(shoulder[0]), float(shoulder[1] + 1.0), text, TEXT, "end" if side > 0 else "start", 0.0))
+
+
+def _segment_2d(v: View, edge) -> tuple[np.ndarray, np.ndarray]:
+    return v.to_view(tuple(edge @ 0)), v.to_view(tuple(edge @ 1))
+
+
+def _angle_dimension(sheet: Sheet, v: View, dm: dict, scale: float, topology):
+    """The angle between two straight edges as view v shows them: an arc about where their lines
+    cross, through `at`, in the corner `at` is in."""
+    ends = []
+    lost = False
+    for k in ("a", "b"):
+        e = _edge_of(dm.get("e" + k), topology)
+        if e is None:
+            lost = True
+            p, q = (np.asarray(x, float) for x in dm["l" + k])
+            ends.append((v.to_view(p), v.to_view(q)))
+        else:
+            ends.append(_segment_2d(v, e))
+    v.dims_off += lost
+    (p1, q1), (p2, q2) = ends
+    u1, u2 = q1 - p1, q2 - p2
+    if np.linalg.norm(u1) < 1e-9 or np.linalg.norm(u2) < 1e-9:
+        return
+    u1, u2 = u1 / np.linalg.norm(u1), u2 / np.linalg.norm(u2)
+    den = u1[0] * u2[1] - u1[1] * u2[0]
+    if abs(den) < 1e-9:
+        return  # parallel in this view: no corner
+    t = ((p2[0] - p1[0]) * u2[1] - (p2[1] - p1[1]) * u2[0]) / den
+    x = p1 + u1 * t
+    at = v.to_view(dm["at"])
+    if lost is False and dm.get("x") is not None:  # the arc keeps its distance from the corner
+        at = x + (at - v.to_view(dm["x"]))
+    w = at - x
+    best = None
+    for r1 in (u1, -u1):
+        for r2 in (u2, -u2):
+            span = math.acos(max(-1.0, min(1.0, float(r1 @ r2))))
+            a1, a2, aw = (math.atan2(q[1], q[0]) for q in (r1, r2, w))
+            from_r1 = (aw - a1) % (2 * math.pi)
+            ccw = (a2 - a1) % (2 * math.pi)
+            inside = from_r1 <= ccw if ccw <= math.pi else from_r1 >= ccw
+            if inside and (best is None or span < best[0]):
+                best = (span, r1, r2)
+    if best is None:
+        return
+    span, r1, r2 = best
+    X, AT = v.paper([x, at], scale)
+    radius = max(float(np.linalg.norm(AT - X)), 4.0)
+    a1, a2 = math.atan2(r1[1], r1[0]), math.atan2(r2[1], r2[0])
+    turn = (a2 - a1 + math.pi) % (2 * math.pi) - math.pi  # the short way round
+    ts = np.linspace(a1, a1 + turn, 33)
+    arc = X + radius * np.c_[np.cos(ts), np.sin(ts)]
+    sheet.lines.append((arc, "thin"))
+    for (p, q), r in (((p1, q1), r1), ((p2, q2), r2)):  # extension lines out to the arc when it is past the edge
+        P, Q = v.paper([p, q], scale)
+        reach = max(float((P - X) @ r), float((Q - X) @ r))
+        if reach < radius - 0.5:
+            sheet.lines.append((np.array([X + r * (max(reach, 0.0) + 1.0), X + r * (radius + 1.5)]), "thin"))
+    sgn = 1.0 if turn > 0 else -1.0
+    _arrow(sheet, arc[0], -sgn * np.array([-math.sin(a1), math.cos(a1)]))
+    _arrow(sheet, arc[-1], sgn * np.array([-math.sin(a1 + turn), math.cos(a1 + turn)]))
+    mid = a1 + turn / 2
+    tp = X + (radius + 2.5) * np.array([math.cos(mid), math.sin(mid)])
+    text = f"{math.degrees(span):.4g}°" + (" ?" if lost else "")
+    sheet.texts.append((float(tp[0]), float(tp[1] - TEXT / 2), text, TEXT, "middle", 0.0))
+
+
+def line_crossing(v: View, ea, eb) -> np.ndarray | None:
+    """Where two straight edges' lines cross in view v (view coordinates), or None if parallel there."""
+    (p1, q1), (p2, q2) = _segment_2d(v, ea), _segment_2d(v, eb)
+    u1, u2 = q1 - p1, q2 - p2
+    den = u1[0] * u2[1] - u1[1] * u2[0]
+    if abs(den) < 1e-12:
+        return None
+    t = ((p2[0] - p1[0]) * u2[1] - (p2[1] - p1[1]) * u2[0]) / den
+    return p1 + u1 * t
+
+
+# -- picking what a dimension is put on (in the drawing window)
+def _eye(v: View) -> np.ndarray:
+    _c, x, y = v.frame
+    return np.cross(x, y)
+
+
+def pick_corner(shape, v: View, p2, reach: float) -> tuple[dict, np.ndarray] | None:
+    """The model corner (or circle centre, for a circle seen face on) that shows at view point p2,
+    within `reach` (view units); the one nearest the eye when several line up. (ref, model point)."""
+    from . import refs
+    topo = refs.Topology(shape)
+    d = _eye(v)
+    best = None
+    for vx in topo.vertices:
+        p = np.asarray(tuple(vx), float)
+        gap = float(np.linalg.norm(v.to_view(p) - p2))
+        if gap <= reach:
+            key = (round(gap / max(reach, 1e-9), 3), -float(p @ d))
+            if best is None or key < best[0]:
+                best = (key, {"vertex": refs.vertex_signature(topo, vx)}, p)
+    if best is not None:
+        return best[1], best[2]
+    for e in topo.edges:
+        found = refs._circle(e)
+        if found is None or abs(abs(float(found[1] @ d)) - 1) > 1e-6:
+            continue
+        gap = float(np.linalg.norm(v.to_view(found[0]) - p2))
+        if gap <= reach and (best is None or gap < best[0]):
+            best = (gap, {"circle": refs.edge_signature(topo, e)}, np.asarray(found[0], float))
+    return None if best is None else (best[1], best[2])
+
+
+def pick_edge(shape, v: View, p2, reach: float, kind: str):
+    """The model edge seen at view point p2 (within `reach`): a "circle" (or arc) seen face on, or a
+    "line" not seen end on; the one nearest the eye when several line up. (edge sig, edge) or None."""
+    from . import refs
+    topo = refs.Topology(shape)
+    d = _eye(v)
+    best = None
+    for e in topo.edges:
+        if kind == "circle":
+            found = refs._circle(e)
+            if found is None or abs(abs(float(found[1] @ d)) - 1) > 1e-6:
+                continue
+            gap = abs(float(np.linalg.norm(v.to_view(found[0]) - p2)) - found[2])
+        else:
+            if e.geom_type.name != "LINE":
+                continue
+            a, b = _segment_2d(v, e)
+            ab = b - a
+            if float(ab @ ab) < 1e-12:
+                continue  # seen end on
+            t = float(np.clip((p2 - a) @ ab / (ab @ ab), 0, 1))
+            gap = float(np.linalg.norm(a + ab * t - p2))
+        if gap <= reach:
+            key = (round(gap / max(reach, 1e-9), 2), -float(np.asarray(tuple(e @ 0.5), float) @ d))
+            if best is None or key < best[0]:
+                best = (key, refs.edge_signature(topo, e), e)
+    return None if best is None else (best[1], best[2])
 
 
 def _aligned(sheet: Sheet, a, b, p, u, text: str):
