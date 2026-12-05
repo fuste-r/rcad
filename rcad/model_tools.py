@@ -755,6 +755,95 @@ class ModelToolsMixin:
         if start in rings:
             self.gimbal_for(f, "tilt", axis=rings[start][1], centre=rings[start][0])
 
+    def _one_flat_face_sigs(self, title: str, what: str):
+        """Signatures of the one selected flat face, or None (after saying what to select)."""
+        m = self.doc.mesh
+        faces = [k for k in self.view.sel_faces if m is not None and 0 <= k < len(m._face_shapes)]
+        if len(faces) != 1 or m._face_shapes[faces[0]].geom_type.name != "PLANE":
+            QMessageBox.information(self, title, f"Select one flat face ({what}).")
+            return None
+        return self._picked_face_sigs()
+
+    @staticmethod
+    def default_curve_radius(face) -> float:
+        """A radius that fits any flat face: as long as its diagonal (twice its widest half)."""
+        return float(round(max(face.bounding_box().diagonal, 1.0), 1))
+
+    def slide_face(self):
+        """Slide the selected flat face across its plane, the boss it tops (or the pocket it floors)
+        moving with it."""
+        sigs = self._one_flat_face_sigs("Slide face", "the top of a boss or the floor of a pocket")
+        if sigs:
+            step = self.unit.snap * self.unit.mm * 5
+            self._slide_session(Feature("slide_face", ref_sigs=sigs, offset=(step, 0.0, 0.0)), "Slide face", new=True)
+
+    def _face_of(self, f: Feature, new: bool):
+        """Step f's (first) picked face on the model as it is before f, or None."""
+        i = next((k for k, x in enumerate(self.doc.features) if x is f), None)
+        part = self.doc.step_shapes(i)[0] if i is not None else self.doc.part
+        part = part if part is not None else self.doc.part
+        try:
+            return refs.resolve_any_face(refs.Topology(part), f.ref_sigs[0], "its face")
+        except Exception:
+            return None
+
+    @staticmethod
+    def _direction_name(d) -> str:
+        """'X', '−Y'... for a world axis direction, else ''."""
+        for k, name in enumerate("XYZ"):
+            if abs(abs(d[k]) - 1) < 1e-6:
+                return name if d[k] > 0 else "−" + name
+        return ""
+
+    def _slide_session(self, f: Feature, title: str, new: bool):
+        """How far the face slides in two directions across it; arrows on the face drag it too."""
+        shape = self._face_of(f, new)
+        names, frame, centre = ("Along", "Across"), None, None
+        if shape is not None:
+            n = np.asarray(tuple(shape.normal_at(shape.center())), float)
+            frame = kernel.face_frame(n)
+            centre = np.asarray(tuple(shape.center()), float)
+            names = tuple(f"Along {self._direction_name(d)}" if self._direction_name(d) else default
+                          for d, default in zip(frame, names))
+        items = [Number("u", names[0], f.offset[0], lo=-1e5, hi=1e5), Number("v", names[1], f.offset[1], lo=-1e5, hi=1e5)]
+
+        def apply(f, v):
+            f.offset = (v["u"], v["v"], 0.0)
+
+        def validate(v):
+            return "Slide it some way" if abs(v["u"]) < 1e-9 and abs(v["v"]) < 1e-9 else None
+
+        self._begin_session(title, items, f, new, apply, validate=validate)
+        if frame is not None:
+            self.gimbal_for(f, "slide", frame=frame, centre=centre)
+
+    def curve_face(self):
+        """Replace the selected flat face with a dome or a barrel through its farthest points."""
+        sigs = self._one_flat_face_sigs("Curve face", "the one to make curved")
+        if sigs:
+            m = self.doc.mesh
+            face = m._face_shapes[next(k for k in self.view.sel_faces if 0 <= k < len(m._face_shapes))]
+            f = Feature("curve_face", ref_sigs=sigs, value=self.default_curve_radius(face), axis="ball")
+            self._curve_session(f, "Curve face", new=True)
+
+    def _curve_session(self, f: Feature, title: str, new: bool):
+        """The radius, dome or barrel (and which way the barrel lies), out or in."""
+        shape = self._face_of(f, new)
+        lie = [("u", "Along"), ("v", "Across")]
+        if shape is not None:
+            u, v = kernel.face_frame(np.asarray(tuple(shape.normal_at(shape.center())), float))
+            lie = [(k, f"Barrel along {self._direction_name(d)}" if self._direction_name(d) else f"Barrel {k.upper()}")
+                   for k, d in (("u", u), ("v", v))]
+        items = [Number("radius", "Radius", abs(f.value), lo=1e-3, hi=1e6),
+                 Choice("shape", "Shape", [("ball", "Dome")] + lie, f.axis if f.axis in ("ball", "u", "v") else "ball"),
+                 Choice("way", "Bulge", [("out", "Out"), ("in", "In")], "out" if f.value >= 0 else "in")]
+
+        def apply(f, v):
+            f.value = v["radius"] if v["way"] == "out" else -v["radius"]
+            f.axis = v["shape"]
+
+        self._begin_session(title, items, f, new, apply)
+
     def flush_face(self):
         """Line the selected flat face up with another selected flat face (or a construction plane):
         it moves, and turns if need be, onto that plane, the faces around it following."""

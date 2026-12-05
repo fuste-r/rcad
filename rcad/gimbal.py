@@ -168,6 +168,11 @@ class GimbalMixin:
                 return None
             mid = np.mean([(np.asarray(s["min"], float) + np.asarray(s["max"], float)) / 2 for s in boxes], axis=0)
             return {"center": mid + np.asarray(f.offset, float), "handles": body_handles()}
+        if g["kind"] == "slide":
+            u, v = g["frame"]
+            return {"center": np.asarray(g["centre"], float) + u * f.offset[0] + v * f.offset[1],
+                    "handles": [{"key": "su", "kind": "arrow", "dir": tuple(u), "color": (0.9, 0.45, 0.2)},
+                                {"key": "sv", "kind": "arrow", "dir": tuple(v), "color": (0.25, 0.6, 0.9)}]}
         about_axis = f.datum_ref >= 0 and g.get("centre") is not None  # a construction axis: its point by the face
         if g["kind"] == "tilt" and (about_axis or f.edges):
             return {"center": np.asarray(g["centre"] if about_axis else f.edges[0], float),
@@ -194,6 +199,9 @@ class GimbalMixin:
             axis = key[1:]
             start = base["angle"] if base.get("rot_axis") == axis else 0.0
             bar.set_values({"rot_axis": axis, "angle": _wrap(start + round(amount))})
+        elif key in ("su", "sv"):
+            step = self.unit.snap / 10 * self.unit.mm
+            bar.set_values({key[1]: base[key[1]] + round(amount / step) * step})
         elif key == "tilt":
             bar.set_values({"angle": max(-88.0, min(88.0, base["angle"] + round(amount * 2) / 2))})
 

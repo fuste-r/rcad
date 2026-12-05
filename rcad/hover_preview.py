@@ -79,6 +79,13 @@ class HoverPreviewMixin:
                 return None
             return Feature("tilt_face", value=5.0, ref_sigs=self._picked_face_sigs(),
                            edges=[tuple(map(float, tuple(pivot @ 0.5)))])
+        flat = len(faces) == 1 and mesh._face_shapes[faces[0]].geom_type.name == "PLANE"
+        if name in ("slide", "slide face") and flat:
+            return Feature("slide_face", ref_sigs=self._picked_face_sigs(),
+                           offset=(self.unit.snap * self.unit.mm * 5, 0.0, 0.0))
+        if name in ("curve", "curve face") and flat:
+            return Feature("curve_face", ref_sigs=self._picked_face_sigs(), axis="ball",
+                           value=self.default_curve_radius(mesh._face_shapes[faces[0]]))
         if name in ("offset", "offset face") and faces:
             return Feature("offset_face", value=1.0, ref_sigs=self._picked_face_sigs())
         if name in ("thicken", "shell") and faces:

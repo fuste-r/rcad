@@ -68,7 +68,7 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 - [x] Move/rotate gimbals for bodies (with a Copy option) and for faces (Tilt face: a ring turns a flat face about one of its edges).
 - [x] Turn a face about any axis on its plane (a straight edge of it or a construction axis); line a flat face up with another flat face or a construction plane (Flush), a gap off it if wanted.
 - [x] Turn a face about any construction axis, off its plane too.
-- [ ] Move a face sideways (with what it bounds); replace a face with a curved surface.
+- [x] Move a face sideways (Slide face: a boss's top or a pocket's floor, with what it bounds); replace a flat face with a curved surface (Curve face: dome or barrel, out or in).
 - [x] Sketch polygon (any number of sides, stays regular) and sketch fillet (a corner rounded by a tangent arc with a radius dimension).
 - [x] Sketch move/rotate/scale (M) and linear and circular sketch patterns (Shift+P) whose copies stay tied to the original.
 - [x] Sketch splines through points (closed loops, tangent to a line at an end, DXF/SVG in and out).

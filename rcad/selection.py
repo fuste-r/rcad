@@ -194,6 +194,9 @@ class SelectionMixin:
             more = [("⊚ Hole", self.hole, "A screw hole where you clicked on this face (ISO M2 to M12)")] + shell
             more.append(("⟀ Tilt", self.tilt_face, "Turn this face about one of its edges or an axis on it (a ring "
                          "turns it); the faces around it follow"))
+            more.append(("⇆ Slide", self.slide_face, "Slide this face across its plane with the boss it tops or "
+                         "the pocket it floors (arrows drag it)"))
+            more.append(("◠ Curve", self.curve_face, "Make this face a dome or a barrel"))
             more.append(("▦ Pattern", lambda: self.pattern(), "Repeat the step that made this face"))
             more.append(("⇋ Mirror", lambda: self.mirror_step(), "Mirror the step that made this face across a plane"))
             more.append(("▱ Plane", self.construct_plane, "A construction plane offset from this face"))

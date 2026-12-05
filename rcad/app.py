@@ -334,6 +334,10 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
                 "edge selected too: that one) or a construction axis on it; the faces around it follow"),
             act("⇶ Flush face", self.flush_face, "Line the selected flat face up with another selected flat face "
                 "or a construction plane, a gap off it if you like; the faces around it follow"),
+            act("⇆ Slide face", self.slide_face, "Slide the selected flat face across its plane with the boss "
+                "it tops or the pocket it floors"),
+            act("◠ Curve face", self.curve_face, "Make the selected flat face a dome or a barrel of a given "
+                "radius, bulging out or dished in"),
             act("⇱ Offset face", self.offset_faces, "Move the selected faces (flat or curved) out or in; the faces "
                 "around them stretch to follow"),
             act("◐ Fillet", self.fillet, "Round the selected edges"),
@@ -951,6 +955,12 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
             return
         if f.kind == "flush_face":
             self._flush_session(f, "Edit flush face", new=False)
+            return
+        if f.kind == "slide_face":
+            self._slide_session(f, "Edit slide face", new=False)
+            return
+        if f.kind == "curve_face":
+            self._curve_session(f, "Edit curve face", new=False)
             return
         if f.kind == "offset_face":
             self._value_session(f, "Edit offset face", "Distance (+ out)", new=False, lo=-1e5, hi=1e5, nonzero=True)

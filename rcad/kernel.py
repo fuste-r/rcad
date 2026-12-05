@@ -29,7 +29,7 @@ from .units import MM, UNITS, Unit
 FORMAT_VERSION = 1
 KINDS = ("sketch", "extrude", "revolve", "sweep", "loft", "pushpull", "fillet", "chamfer", "move", "mirror", "split", "combine",
          "hole", "shell", "thicken", "offset_face", "thread", "delete_face", "pattern", "plane", "axis", "import",
-         "tilt_face", "flush_face")
+         "tilt_face", "flush_face", "slide_face", "curve_face")
 
 
 @dataclass
@@ -128,6 +128,12 @@ class Feature:
             to = f"plane #{self.datum_ref}" if self.datum_ref >= 0 else "a face"
             gap = f", {unit.fmt(self.value)} off" if self.value else ""
             return f"Flush face with {to}{gap}"
+        if self.kind == "slide_face":
+            return f"Slide face {unit.fmt(self.offset[0])}, {unit.fmt(self.offset[1])}"
+        if self.kind == "curve_face":
+            shape = "dome" if self.axis == "ball" else "barrel"
+            way = "out" if self.value >= 0 else "in"
+            return f"Curve face ({shape} {way}, R {unit.fmt(abs(self.value))})"
         if self.kind == "offset_face":
             return f"Offset face {'+' if self.value >= 0 else '-'}{unit.fmt(abs(self.value))} x{len(self.ref_sigs)}"
         if self.kind == "thicken":
@@ -440,6 +446,15 @@ def _rotate(v, axis, degrees: float) -> np.ndarray:
     v, k = np.asarray(v, float), np.asarray(axis, float)
     t = math.radians(degrees)
     return v * math.cos(t) + np.cross(k, v) * math.sin(t) + k * (k @ v) * (1 - math.cos(t))
+
+
+def face_frame(n) -> tuple[np.ndarray, np.ndarray]:
+    """Two directions on a plane with normal n, the same every time for the same plane: u is world X
+    laid onto the plane (world Y when the plane faces along X), v = n × u."""
+    n = _unit(np.asarray(n, float))
+    x = np.array([1.0, 0.0, 0.0]) if abs(n[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
+    u = _unit(x - n * (x @ n))
+    return u, np.cross(n, u)
 
 
 def _vec(v) -> np.ndarray:
@@ -1276,6 +1291,10 @@ class Document:
             return self._tilt_face(part, f)
         if f.kind == "flush_face":
             return self._flush_face(part, f)
+        if f.kind == "slide_face":
+            return self._slide_face(part, f)
+        if f.kind == "curve_face":
+            return self._curve_face(part, f)
         if f.kind == "thread":
             return self._thread(part, f)
         if f.kind == "delete_face":
@@ -1803,6 +1822,117 @@ class Document:
         if abs(degrees) >= 89:
             raise ValueError("the face would have to turn too far (89 degrees or more)")
         return self._turn_face(part, face, m, a, degrees, failed)
+
+    def _slide_face(self, part, f: Feature):
+        """Slide the picked flat face across its own plane by f.offset (along u, v of face_frame) with
+        what it bounds: a boss it tops, or a pocket it floors, moves with it (their walls must be
+        square to the face). How deep the boss or pocket goes is where its shallowest wall ends."""
+        if part is None:
+            raise ValueError("nothing to change")
+        face = self._one_flat_face(part, f, "slid")
+        n = _unit(np.asarray(_vec(face.normal_at(face.center())), float))
+        c = np.asarray(_vec(face.center()), float)
+        u, v = face_frame(n)
+        s = u * float(f.offset[0]) + v * float(f.offset[1])
+        if np.linalg.norm(s) < 1e-9:
+            raise ValueError("the distance must not be zero")
+        solids, k = Document._body_of(part, face)
+        body = solids[k]
+        walls = []
+        face_edges = face.edges()
+        for g in body.faces():
+            if g.wrapped.IsSame(face.wrapped):
+                continue
+            if not any(e.wrapped.IsSame(h.wrapped) for e in g.edges() for h in face_edges):
+                continue
+            walls.append(g)
+        if not walls:
+            raise ValueError("that face has nothing round it to slide with")
+        lows, highs = [], []
+        for g in walls:
+            if g.geom_type == GeomType.PLANE:
+                square = abs(float(np.asarray(_vec(g.normal_at(g.center())), float) @ n)) < 1e-6
+            elif g.geom_type == GeomType.CYLINDER:
+                square = abs(abs(float(_unit(np.asarray(_vec(g.axis_of_rotation.direction), float)) @ n)) - 1) < 1e-6
+            else:
+                square = False
+            if not square:
+                raise ValueError("only a face whose walls stand square to it can slide (a boss's top or a "
+                                 "pocket's floor)")
+            heights = [float((np.asarray(_vec(p), float) - c) @ n) for p in g.vertices()]
+            lows.append(min(heights))
+            highs.append(max(heights))
+        size = max(body.bounding_box().diagonal, 1.0)
+        if all(h < 1e-6 * size for h in highs):
+            boss, depth = True, min(-x for x in lows)
+        elif all(x > -1e-6 * size for x in lows):
+            boss, depth = False, min(highs)
+        else:
+            raise ValueError("the walls round that face go both up and down from it")
+        if depth < 1e-7:
+            raise ValueError("the walls round that face have no height")
+        tool = Solid.extrude(face, Vector(*(float(x) for x in (-n if boss else n) * depth)))
+        moved = tool.moved(Location(Vector(*(float(x) for x in s))))
+        try:
+            new = (body - tool + moved) if boss else (body + tool - moved)
+            got = [q for q in new.solids() if q.volume > 1e-9] if new is not None else []
+        except Exception:
+            got = []
+        what = "boss" if boss else "pocket"
+        if len(got) != 1 or not got[0].is_valid:
+            raise ValueError(f"can't slide that face so far: the {what} would come off the body")
+        out = list(solids)
+        out[k] = got[0]
+        return out[0] if len(out) == 1 else Compound(out)
+
+    def _curve_face(self, part, f: Feature):
+        """Replace the picked flat face with a curved one of radius |value| through its farthest points:
+        a dome (f.axis "ball": part of a sphere) or a barrel (f.axis "u" or "v": part of a cylinder
+        lying along that direction of face_frame), bulging out of the body (value > 0) or dished in."""
+        if part is None:
+            raise ValueError("nothing to change")
+        face = self._one_flat_face(part, f, "curved")
+        R = abs(float(f.value))
+        n = _unit(np.asarray(_vec(face.normal_at(face.center())), float))
+        c = np.asarray(_vec(face.center()), float)
+        u, v = face_frame(n)
+        pts = np.array([_vec(e @ t) for e in face.outer_wire().edges() for t in np.linspace(0, 1, 17)], float) - c
+        mid = (pts @ u).max() + (pts @ u).min(), (pts @ v).max() + (pts @ v).min()
+        c = c + u * mid[0] / 2 + v * mid[1] / 2  # the middle of its outline (not its centroid)
+        pts = pts - (u * mid[0] / 2 + v * mid[1] / 2)
+        if f.axis == "ball":
+            r = float(np.max(np.linalg.norm(pts - np.outer(pts @ n, n), axis=1)))
+        else:
+            across = v if f.axis == "u" else u
+            r = float(np.max(np.abs(pts @ across)))
+        if R <= r + 1e-6:
+            raise ValueError(f"the radius must be more than {r:.4g} mm (half the face's width)")
+        d = math.sqrt(R * R - r * r)
+        sag = R - d
+        out = f.value > 0
+        centre = c - n * d if out else c + n * d
+        big = 2 * (R + max(face.bounding_box().diagonal, 1.0))
+        if f.axis == "ball":
+            curved = Solid.make_sphere(R).moved(Location(Vector(*map(float, centre))))
+        else:
+            a = u if f.axis == "u" else v
+            start = centre - a * big / 2
+            curved = Solid.make_cylinder(R, big, Plane(Vector(*map(float, start)), z_dir=Vector(*map(float, a))))
+        prism = Solid.extrude(face, Vector(*(float(x) for x in (n if out else -n) * (sag * 1.5 + 1e-3))))
+        solids, k = Document._body_of(part, face)
+        body = solids[k]
+        try:
+            cap = prism & curved
+            new = body + cap if out else body - cap
+            got = [q for q in new.solids() if q.volume > 1e-9]
+        except Exception:
+            got = []
+        if len(got) != 1 or not got[0].is_valid:
+            raise ValueError("can't curve that face: " + ("the dish would cut through the body" if not out
+                                                          else "the new surface doesn't fit"))
+        out_solids = list(solids)
+        out_solids[k] = got[0]
+        return out_solids[0] if len(out_solids) == 1 else Compound(out_solids)
 
     @staticmethod
     def _shell(part, f: Feature):
