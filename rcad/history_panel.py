@@ -60,6 +60,9 @@ class HistoryPanelMixin:
         return [f.sketch for f in self.doc.features[:self.doc.applied] if f.kind == "sketch" and f.visible]
 
     def refresh(self):
+        tool = getattr(self, "variants_tool", None)
+        if tool is not None:  # (the Variant list follows undo, redo and opening a project)
+            tool.refresh()
         row = self.features.currentRow()
         self.features.blockSignals(True)
         self.features.clear()

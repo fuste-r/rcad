@@ -92,6 +92,7 @@ class FilesMixin:
         self._run_rebuild()
         self.mark_dirty(False)
         self._apply_units()
+        self.variants_tool.refresh()
         self.view.frame_all()
         self._refresh_fillet_result_edges()
 

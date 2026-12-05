@@ -44,6 +44,7 @@ from .chamfer_tool import ChamferTool
 from .split_tool import SplitTool
 from .mass_dialog import MassTool
 from .drive_tool import DriveTool
+from .variants_dialog import VariantsTool
 from .saved_views import SavedViewsMixin
 from .onboarding import OnboardingMixin
 from .navigation import NavigationMixin
@@ -138,6 +139,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
         self.split_tool = SplitTool(self)  # splitting sketch curves (see split_tool)
         self.mass_tool = MassTool(self)  # the ⚖ Mass window (see mass_dialog)
         self.drive_tool = DriveTool(self)  # ▶ Drive: moving a joint through its range (see drive_tool)
+        self.variants_tool = VariantsTool(self)  # the part's variants (see variants_dialog)
         self.doc = Document()
         self._init_rebuilding()
         self.path: str | None = None
@@ -310,6 +312,10 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
         self.variables_tb.addSeparator()
         v_btn = self._act("Variables", self._edit_variables, "Edit parametric variables and expressions", shortcut="Ctrl+Shift+V")
         self.variables_tb.addAction(v_btn)
+        self.variables_tb.addAction(self._act("Variants…", lambda: self.variants_tool.show(),
+                                              "Named sets of the variables' values (M6 / M8 / M10…): add, change, "
+                                              "use and export each"))
+        self.variables_tb.addWidget(self.variants_tool.make_pick())
         self.variables_tb.addSeparator()
         file_tb.addWidget(self.variables_tb)
         file_tb.addWidget(QLabel(" Units: "))
@@ -577,9 +583,23 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
         except ValueError as error:
             QMessageBox.warning(self, "Invalid variables", str(error))
             return False
+        v = self.doc.variant  # (still that variant only if the values are its own)
+        if v and (v not in self.doc.variants or self.doc.variant_values(v) != self.doc.variables):
+            self.doc.variant = ""
         self._undo.append(before)
         self._redo.clear()
         self.rebuild()
+        return True
+
+    def use_variant(self, name: str) -> bool:
+        """Set the variables to a variant's values (one undo step), and rebuild."""
+        if name not in self.doc.variants:
+            return False
+        if not self.set_variables(self.doc.variant_values(name)):
+            return False
+        self.doc.variant = name
+        self.variants_tool.refresh()
+        self.statusBar().showMessage(f"Variant {name}.", 4000)
         return True
 
     # ---- state / refresh
@@ -706,6 +726,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
         exploded = self.doc.exploded, self.doc.explode_along
         self.doc = Document([Feature.from_dict(f) for f in d["features"]], units=d.get("units", "mm"))
         self.doc.variables = d.get("variables", {})
+        self.doc.set_variants(d.get("variants"), d.get("variant"))
         self.doc.looks = [dict(lk) for lk in d.get("looks", [])]
         self.doc.set_rollback(d.get("rollback"))
         self.doc.set_folders(d.get("folders"))

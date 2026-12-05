@@ -778,6 +778,8 @@ class Document:
     drawings: list = field(default_factory=list)  # 2D drawing sheets: their settings (drawing_dialog.SHEET)
     exploded: float = 0.0  # 💥 Explode's spread, kept with the project (0: the bodies where they are)
     explode_along: str = "out"  # which way they spread (EXPLODE_ALONG)
+    variants: dict = field(default_factory=dict)  # variants of the part: name -> {variable: value (mm)}
+    variant: str = ""  # the variant the variables are set to now ("" none, or they were changed since)
 
     def follow_variables(self, variables: dict[str, float]) -> list[int]:
         """Take new variable values: every sketch dimension and step size typed with them follows
@@ -820,6 +822,29 @@ class Document:
                 f.version += 1
                 changed.add(i)
         return sorted(changed)
+
+    # -- variants: named sets of variable values (M6 / M8 / M10…), switched between and exported each
+    def set_variants(self, variants, current=None) -> None:
+        """Variants from a project file (anything not understood is left out)."""
+        self.variants = {}
+        if isinstance(variants, dict):
+            for name, values in variants.items():
+                if isinstance(name, str) and name.strip() and isinstance(values, dict):
+                    self.variants[name] = {str(k): float(v) for k, v in values.items()
+                                           if isinstance(v, (int, float)) and not isinstance(v, bool)}
+        self.variant = current if isinstance(current, str) and current in self.variants else ""
+
+    def variant_values(self, name: str) -> dict[str, float]:
+        """The variables as variant `name` sets them: its values for the variables there are now (a
+        variable it doesn't give keeps its value). KeyError if there is no such variant."""
+        given = self.variants[name]
+        return {k: float(given.get(k, v)) for k, v in self.variables.items()}
+
+    def use_variant(self, name: str) -> list[int]:
+        """Set the variables to variant `name` (see follow_variables, whose ValueError it passes on)."""
+        changed = self.follow_variables(self.variant_values(name))
+        self.variant = name
+        return changed
 
     def variable_uses(self) -> dict[str, list[tuple[int, int | None]]]:
         """Where each variable acts: {name: [(step, constraint index) for a sketch dimension, or
@@ -2376,7 +2401,9 @@ class Document:
                 **({"looks": [dict(lk) for lk in self.looks]} if self.looks else {}),
                 **({"views": {k: dict(v) for k, v in self.views.items()}} if self.views else {}),
                 **({"drawings": [dict(s) for s in self.drawings]} if self.drawings else {}),
-                **({"exploded": {"spread": self.exploded, "along": self.explode_along}} if self.exploded else {})}
+                **({"exploded": {"spread": self.exploded, "along": self.explode_along}} if self.exploded else {}),
+                **({"variants": {k: dict(v) for k, v in self.variants.items()}, "variant": self.variant}
+                   if self.variants else {})}
 
     def save(self, path: str, backup: bool = True) -> None:
         """Write the project so a crash or a full disk can never leave a half-written file: the
@@ -2411,6 +2438,7 @@ class Document:
             except (TypeError, ValueError):
                 doc.exploded = 0.0
             doc.explode_along = ex.get("along") if ex.get("along") in EXPLODE_ALONG else "out"
+        doc.set_variants(d.get("variants"), d.get("variant"))
         rollback = d.get("rollback")
         doc.set_rollback(rollback if isinstance(rollback, int) else None)
         doc.set_folders(d.get("folders"))
@@ -2422,6 +2450,28 @@ class Document:
         if rebuild:
             doc.rebuild()
         return doc
+
+    def export_variants(self, folder: str, base: str, ext: str, names=None) -> list[tuple[str, str, str]]:
+        """Export each variant (or those named) as its own file, folder/base-variant.ext, built from a
+        copy of the project (this one isn't changed). [(variant, path written or "" when it couldn't be,
+        "" or what went wrong)]."""
+        out = []
+        for name in (list(self.variants) if names is None else names):
+            safe = "".join(ch if ch.isalnum() or ch in "-_." else "_" for ch in name).strip("_") or "variant"
+            path = os.path.join(folder, f"{base}-{safe}.{ext.lstrip('.')}")
+            try:
+                other = Document.from_dict(self.to_dict(), rebuild=False)
+                other.use_variant(name)
+                other.rebuild(0)
+                if other.part is None:
+                    raise ValueError("it has no bodies")
+                other.export(path)
+                first = min(other.errors) if other.errors else None
+                failed = f"step {first} failed ({other.errors[first]})" if first is not None else ""
+                out.append((name, path, failed))
+            except (ValueError, KeyError, OSError) as e:
+                out.append((name, "", str(e) or type(e).__name__))
+        return out
 
     def export(self, path: str) -> None:
         if self.part is None:
