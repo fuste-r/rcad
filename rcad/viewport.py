@@ -17,6 +17,7 @@ from .sketch import Sketch
 from .theme import LIGHT, Theme
 from .units import MM, Unit
 from . import reference_images_gl, rendering, section_view
+from .touch import TouchMixin
 from .value_box import ValueBox, format_angle
 
 DRAG_PX = 4
@@ -114,7 +115,7 @@ class DimLabel(QLabel):
         e.accept()
 
 
-class Viewport(QOpenGLWidget):
+class Viewport(TouchMixin, QOpenGLWidget):
     clicked = Signal(float, float, object, object)  # x, y, Qt.MouseButton, Qt.KeyboardModifier
     double_clicked = Signal(float, float, object)  # x, y, Qt.KeyboardModifier (left button)
     box_selected = Signal(float, float, float, float, object)  # x0, y0, x1, y1 (sorted), modifiers
@@ -198,6 +199,7 @@ class Viewport(QOpenGLWidget):
         self.pivot = None  # a world point orbits turn about instead of the target (set with O)
         self.style, self.smooth = display.load()  # how the model is drawn (see display.STYLES)
         self.capturing = False  # drawing for a saved image: no view cube, axes or pivot
+        self._init_touch()
         self._flat_norms = self._smooth_norms = np.zeros((0, 3), np.float32)
         self._drag_pivot = None  # what the current orbit drag turns about
         self._box_origin = None  # screen point a selection box is drawn from, while one may start
@@ -1598,6 +1600,7 @@ class Viewport(QOpenGLWidget):
         self._press = (p, e.button(), e.modifiers())
         self._last = p
         self._dragged = False
+        self._arm_long_press(e)  # a finger or pen held still: a right-click
         self._box_origin = None
         self._drag_pivot = None
         # Ctrl+left drag in the model draws a selection box (a sketch starts one on empty space: start_box)
@@ -1687,8 +1690,14 @@ class Viewport(QOpenGLWidget):
         x0, y0 = self._box_origin
         return QRect(int(min(x0, p.x())), int(min(y0, p.y())), int(abs(p.x() - x0)), int(abs(p.y() - y0)))
 
+    def event(self, e):
+        if self.touch_event(e):  # pinch, two-finger pan and roll, touchpad gestures
+            return True
+        return super().event(e)
+
     def mouseMoveEvent(self, e):
         p = e.position()
+        self._long_press_moved(p.x(), p.y())
         if self._gimbal_drag is not None:
             g, spec = self._gimbal_drag, self.gimbal_spec()
             if spec is not None:
@@ -2052,6 +2061,7 @@ class Viewport(QOpenGLWidget):
         self.fillet_commit.emit(r, st["mids"], st["kind"])  # 0 rolls back a live preview
 
     def mouseReleaseEvent(self, e):
+        self._cancel_long_press()
         if self._gimbal_drag is not None:
             g, self._gimbal_drag = self._gimbal_drag, None
             self.gimbal_dragged.emit(g["key"], 0.0, "end")
