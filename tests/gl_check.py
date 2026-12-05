@@ -15,6 +15,49 @@ def pixels(img):
     return a.reshape(img.height(), img.width(), 4)[:, :, :3].astype(int)
 
 
+def compare_picks(v):
+    """Faces, model points and whether corners are hidden, picked on the card and the old way, over a
+    grid of points (and again with a body hidden); also how often the card's buffer was drawn."""
+    import numpy as np
+    v.set_display("shaded")
+    v.set_looks({}, set())
+    v.camera.turn("pitch", 20)
+    w, h = v.width(), v.height()
+    xs, ys = np.meshgrid(np.linspace(5, w - 5, 41), np.linspace(5, h - 5, 31))
+    grid = list(zip(xs.ravel(), ys.ravel()))
+    out = {"faces_differ": 0, "points_off": 0.0, "hidden_differ": 0, "hits": 0}
+
+    def picks():
+        faces = [v.pick_face_hit(x, y) for x, y in grid]
+        seen = [v._visible(p) for p in v.mesh.points]
+        return faces, seen
+
+    for hide in (set(), {1}):
+        v.set_looks({}, hide)
+        v.gpu_pick_min = 0
+        before = v.pick_map.renders
+        gpu = picks()
+        out["renders_" + ("all" if not hide else "hidden")] = v.pick_map.renders - before
+        v.gpu_pick_min = 10 ** 9
+        cpu = picks()
+        for (fa, ta), (fb, tb) in zip(gpu[0], cpu[0]):
+            out["hits"] += fb is not None
+            if fa != fb:
+                out["faces_differ"] += 1
+            elif ta is not None:
+                out["points_off"] = max(out["points_off"], abs(ta - tb))
+        out["hidden_differ"] += sum(a != b for a, b in zip(gpu[1], cpu[1]))
+    out["failed"] = v.pick_map.failed
+    v.set_looks({}, set())
+    v.gpu_pick_min = 0
+    v.camera.turn("yaw", 3)
+    before = v.pick_map.renders
+    v.pick_face_hit(w / 2, h / 2)
+    v.pick_face_hit(w / 2 + 3, h / 2)
+    out["renders_after_turn"] = v.pick_map.renders - before  # once for the new view, not per pick
+    return out
+
+
 def main():
     fmt = QSurfaceFormat()
     fmt.setDepthBufferSize(24)
@@ -69,6 +112,7 @@ def main():
     w.refresh()
     v.grabFramebuffer()
     out["uploads_new_mesh"] = v.gpu.uploads - before
+    out["picks"] = compare_picks(v)
     # a sketch being drawn: its curves, points and a preview, streamed in batches
     sk = Sketch(standard_plane("XY"))
     sk.add_rect(0, 0, 40, 30)

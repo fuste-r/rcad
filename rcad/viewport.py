@@ -18,6 +18,7 @@ from .sketch import Sketch
 from .theme import LIGHT, Theme
 from .units import MM, Unit
 from . import reference_images_gl, rendering, section_view
+from .gpu_pick import MIN_TRIANGLES, PickMap
 from .gl_buffers import Buffers, draw_strips, plane_points
 from .touch import TouchMixin
 from .value_box import ValueBox, format_angle
@@ -203,6 +204,10 @@ class Viewport(TouchMixin, QOpenGLWidget):
         self.capturing = False  # drawing for a saved image: no view cube, axes or pivot
         self.gpu = Buffers()  # the model on the graphics card (see gl_buffers)
         self.use_gpu = os.environ.get("RCAD_NO_GPU_BUFFERS", "") == ""  # (set it to draw the old way)
+        self.pick_map = PickMap()  # picking on the card for big models (see gpu_pick)
+        self.gpu_pick_min = MIN_TRIANGLES  # triangles from which it is used
+        self._pick_gl = (None, False)  # (context, whether PyOpenGL can use it) for picking outside paintGL
+        self._pick_vertex_ids = (None, None)
         self.mesh_serial = 0  # counts meshes: the buffers are made again for each new one
         self._init_touch()
         self._flat_norms = self._smooth_norms = np.zeros((0, 3), np.float32)
@@ -362,7 +367,7 @@ class Viewport(TouchMixin, QOpenGLWidget):
         if self.mesh is None or not len(self._tri):
             return None
         o, d = self.camera.ray(x, y, self.width(), self.height())
-        k, t = self._ray(o, d)
+        k, t = self._ray(o, d, (x, y))
         return None if k is None else np.asarray(o, float) + t * np.asarray(d, float)
 
     def _wheel_point(self, x, y):
@@ -403,12 +408,38 @@ class Viewport(TouchMixin, QOpenGLWidget):
         if self.mesh is None or not len(self._tri):
             return None, None
         o, d = self.camera.ray(x, y, self.width(), self.height())
-        k, t = self._ray(o, d)
+        k, t = self._ray(o, d, (x, y))
         return (None, None) if k is None else (int(self.mesh.tri_face[k]), t)
 
-    def _ray(self, o, d):
+    def _gl_usable_now(self) -> bool:
+        """_gl_usable from outside paintGL (worked out once a context)."""
+        ctx = self.context()
+        if ctx is None or not ctx.isValid():
+            return False
+        if self._pick_gl[0] is not ctx:
+            self.makeCurrent()
+            try:
+                self._pick_gl = (ctx, self._gl_usable())
+            finally:
+                self.doneCurrent()
+        return self._pick_gl[1]
+
+    def pick_vertex_ids(self) -> np.ndarray:
+        """The vertex ids of the triangles that can be picked (the same array while they stay the same)."""
+        tris = self._pick_tris
+        if self._pick_vertex_ids[0] is not tris:
+            ids = (3 * np.asarray(tris, np.uint32)[:, None] + np.arange(3, dtype=np.uint32)).reshape(-1)
+            self._pick_vertex_ids = (tris, np.ascontiguousarray(ids, np.uint32))
+        return self._pick_vertex_ids[1]
+
+    def _ray(self, o, d, at=None):
         """(triangle, distance) of the nearest shown triangle the ray hits, or (None, None). With a
-        section on, what is cut away is passed through."""
+        section on, what is cut away is passed through. `at`: the view point the ray goes through, so a
+        big model can be picked on the graphics card (gpu_pick)."""
+        if at is not None and self.pick_map.usable(self):
+            hit = self.pick_map.ray(self, o, d, *at)
+            if hit is not False:
+                return hit
         keep = self._pick_tris if self._pick_tris is not None else np.arange(len(self._tri))
         if self.section is not None and len(keep):
             keep = keep[~section_view.cut_away(self.section, self._tri[keep].reshape(-1, 3)).reshape(-1, 3).all(1)]
@@ -507,7 +538,11 @@ class Viewport(TouchMixin, QOpenGLWidget):
         dist = float(np.linalg.norm(to))
         if dist < 1e-9 or not len(self._tri):
             return True
-        _, t = self._ray(eye, to / dist)
+        at = None
+        if self.pick_map.usable(self):
+            s = self.camera.project(np.asarray(p, float).reshape(1, 3), self.width(), self.height())[0]
+            at = None if np.isnan(s).any() else (float(s[0]), float(s[1]))
+        _, t = self._ray(eye, to / dist, at)
         return t is None or t > dist - max(1e-3 * dist, 1e-4)
 
     def sketch_uv(self, x, y):
@@ -587,6 +622,7 @@ class Viewport(TouchMixin, QOpenGLWidget):
     # -- GL
     def initializeGL(self):
         self.gpu = Buffers()  # (a new context: nothing of ours is on the card yet)
+        self.pick_map = PickMap()
         ctx = self.context()
         if ctx is not None:
             ctx.aboutToBeDestroyed.connect(self._release_gpu)
@@ -601,6 +637,7 @@ class Viewport(TouchMixin, QOpenGLWidget):
     def _release_gpu(self):
         self.makeCurrent()
         self.gpu.release()
+        self.pick_map.release()
         self.doneCurrent()
 
     def _reset_gl_state(self):
