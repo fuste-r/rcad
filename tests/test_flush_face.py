@@ -100,10 +100,25 @@ def test_tilt_about_a_construction_axis_on_the_face():
     assert block.bounding_box().max.Z == pytest.approx(10 + rise, abs=1e-6)
     assert block.volume == pytest.approx(40 * 30 * 10 + 0.5 * 30 * rise * 40, rel=1e-6)
     assert "about axis #4" in f.label()
-    off = new_axis("edge")  # the bottom front edge: not on the top's plane
-    doc.features[4] = Feature("axis", "Low", datum=off, ref_sigs=[edge_sig(doc, 20, 0, 0)])
+
+
+
+def test_turn_a_face_about_an_axis_off_its_plane():
+    """About the block's bottom front edge (X, at y = z = 0): the top's plane turns 10° about it."""
+    doc = blocks()
+    add(doc, Feature("axis", "Low", datum=new_axis("edge"), ref_sigs=[edge_sig(doc, 20, 0, 0)]))
+    add(doc, Feature("tilt_face", value=10.0, ref_sigs=[sig(doc, block_top)], datum_ref=4))
+    t = math.radians(10) * float(doc.features[4].datum["at"]["dir"][0])  # (right-handed about the axis's direction)
+    n2 = np.array([0, -math.sin(t), math.cos(t)])  # (0, 0, 1) turned about X
+    q = np.array([20, 15 * math.cos(t) - 10 * math.sin(t), 15 * math.sin(t) + 10 * math.cos(t)])
+    top = max((g for g in doc.part.faces() if g.center().X < 50), key=lambda g: g.center().Z)
+    n = top.normal_at(top.center())
+    assert np.dot([n.X, n.Y, n.Z], n2) == pytest.approx(1, abs=1e-6)
+    assert float(np.dot(np.subtract(tuple(top.center()), q), n2)) == pytest.approx(0, abs=1e-6)
+    upright = Feature("axis", "Up", datum=new_axis("edge"), ref_sigs=[edge_sig(doc, 0, 0, 5)])
+    doc.features[4] = upright  # square to the top: nothing to turn
     doc.rebuild()
-    assert "plane" in doc.errors[5]
+    assert "square" in doc.errors[5]
 
 
 @pytest.fixture
@@ -146,12 +161,15 @@ def test_flush_tool_with_two_faces(w):
 
 def test_tilt_tool_offers_axes_on_the_face(w):
     w.doc.features.append(Feature("axis", "Front top", datum=new_axis("edge"), ref_sigs=[edge_sig(w.doc, 20, 0, 10)]))
+    w.doc.features.append(Feature("axis", "Low", datum=new_axis("edge"), ref_sigs=[edge_sig(w.doc, 20, 0, 0)]))
+    w.doc.features.append(Feature("axis", "Up", datum=new_axis("edge"), ref_sigs=[edge_sig(w.doc, 0, 0, 5)]))
     w.rebuild()
     w.view.sel_faces = {mesh_face(w, block_top)}
     w.tilt_face()
     bar = w.tool_bar
     options = dict(bar.choices["pivot"][1].options)
     assert "ref:4" in options and options["ref:4"] == "Front top"
+    assert options["ref:5"] == "Low (off the face)" and "ref:6" not in options  # (the upright is square to it)
     bar.set_values({"pivot": "ref:4", "angle": 10.0})
     bar.finish()
     f = w.doc.features[-1]

@@ -120,8 +120,9 @@ class Feature:
         if self.kind == "delete_face":
             return f"Delete face x{len(self.ref_sigs)}"
         if self.kind == "tilt_face":
-            about = f" about axis #{self.datum_ref}" if self.datum_ref >= 0 else ""
-            return f"Tilt face {'out' if self.value >= 0 else 'in'} {abs(self.value):g} deg{about}"
+            if self.datum_ref >= 0:
+                return f"Turn face {self.value:+g} deg about axis #{self.datum_ref}"
+            return f"Tilt face {'out' if self.value >= 0 else 'in'} {abs(self.value):g} deg"
         if self.kind == "flush_face":
             to = f"plane #{self.datum_ref}" if self.datum_ref >= 0 else "a face"
             gap = f", {unit.fmt(self.value)} off" if self.value else ""
@@ -428,6 +429,13 @@ class MeshData:
 def _unit(v) -> np.ndarray:
     v = np.asarray(v, float)
     return v / np.linalg.norm(v)
+
+
+def _rotate(v, axis, degrees: float) -> np.ndarray:
+    """v turned `degrees` right-handed about the unit direction `axis` (Rodrigues)."""
+    v, k = np.asarray(v, float), np.asarray(axis, float)
+    t = math.radians(degrees)
+    return v * math.cos(t) + np.cross(k, v) * math.sin(t) + k * (k @ v) * (1 - math.cos(t))
 
 
 def _vec(v) -> np.ndarray:
@@ -1662,7 +1670,8 @@ class Document:
     def _tilt_face(self, part, f: Feature):
         """Turn the picked flat face `value` degrees (> 0 leans it out of the body, < 0 in), the faces
         around it following: about one of its straight edges (the one nearest f.edges[0]), or about
-        construction axis f.datum_ref, which must lie on the face's plane."""
+        construction axis f.datum_ref. About an axis off the face's plane the face's plane is turned
+        about it (right-handed about the axis's direction) and the face moved onto it."""
         if abs(f.value) < 1e-9:
             raise ValueError("the angle must not be zero")
         if abs(f.value) >= 89:
@@ -1675,8 +1684,12 @@ class Document:
             p = np.asarray(at["point"], float)
             c = np.asarray(_vec(face.center()), float)
             size = max(face.bounding_box().diagonal, 1.0)
-            if abs(a @ n) > 1e-6 or abs((p - c) @ n) > 1e-6 * size:
-                raise ValueError("the axis must lie on the face's plane (make it from an edge of the face, say)")
+            if abs(a @ n) > 1e-6 or abs((p - c) @ n) > 1e-6 * size:  # off the plane: turn the plane about it
+                if np.linalg.norm(np.cross(a, n)) < 1e-6:
+                    raise ValueError("turning about an axis square to the face leaves the face where it is")
+                q, n2 = p + _rotate(c - p, a, f.value), _rotate(n, a, f.value)
+                return self._onto_plane(part, face, q, n2, "can't turn that face about the axis: the faces around "
+                                                           "it can't follow (try a smaller angle)")
             m = p
         else:
             pivot = pivot_edge(face, f.edges[0] if f.edges else None)
@@ -1759,7 +1772,14 @@ class Document:
             raise ValueError("the face can't be turned to lie on a plane square to it")
         if n2 @ n < 0:
             n2 = -n2
-        q = q + f.value * n2
+        return self._onto_plane(part, face, q + f.value * n2, n2,
+                                "can't line that face up: the faces around it can't follow")
+
+    def _onto_plane(self, part, face, q, n2, failed: str):
+        """Move flat `face` onto the plane through q with normal n2 (facing the way the face does):
+        along its normal when they are parallel, else turned about the line where the planes meet."""
+        n = np.asarray(_vec(face.normal_at(face.center())), float)
+        c = np.asarray(_vec(face.center()), float)
         a = np.cross(n, n2)
         if np.linalg.norm(a) < 1e-9:  # parallel: slide the face along its normal
             s = float((q - c) @ n)
@@ -1777,7 +1797,7 @@ class Document:
         degrees = math.degrees(math.atan2(-(n2 @ d), n2 @ n))
         if abs(degrees) >= 89:
             raise ValueError("the face would have to turn too far (89 degrees or more)")
-        return self._turn_face(part, face, m, a, degrees, "can't line that face up: the faces around it can't follow")
+        return self._turn_face(part, face, m, a, degrees, failed)
 
     @staticmethod
     def _shell(part, f: Feature):

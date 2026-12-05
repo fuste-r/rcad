@@ -715,25 +715,30 @@ class ModelToolsMixin:
         cur = 0 if near is None or not mids else int(np.argmin([np.linalg.norm(np.asarray(q) - near) for q in mids]))
         options = [(str(k), f"Edge {k + 1} of {len(mids)}") for k in range(len(mids))]
         rings = {str(k): (mids[k], axes[k]) for k in range(len(mids))}
-        if shape is not None:  # construction axes lying on the face's plane
-            size = max(shape.bounding_box().diagonal, 1.0)
+        if shape is not None:  # construction axes: on the face's plane it leans out (+) or in (−) about
+            size = max(shape.bounding_box().diagonal, 1.0)  # them; off it, it turns right-handed about them
             for j, name in self.axis_steps(self._step_position(f, new)):
                 at = (self.doc.features[j].datum or {}).get("at")
                 if j in self.doc.errors or not at:
                     continue
                 p, a = np.asarray(at["point"], float), np.asarray(at["dir"], float)
                 a /= np.linalg.norm(a)
+                if np.linalg.norm(np.cross(a, n)) < 1e-6:
+                    continue  # square to the face: turning about it changes nothing
+                foot = tuple(map(float, p + a * float((c - p) @ a)))
                 if abs(a @ n) > 1e-6 or abs((p - c) @ n) > 1e-6 * size:
+                    options.append((f"ref:{j}", f"{name} (off the face)"))
+                    rings[f"ref:{j}"] = (foot, a)
                     continue
                 d = np.cross(a, n)
                 if (c - p) @ d < 0:
                     d = -d
                 options.append((f"ref:{j}", name))
-                rings[f"ref:{j}"] = (tuple(map(float, p + a * float((c - p) @ a))), np.cross(d, n))
+                rings[f"ref:{j}"] = (foot, np.cross(d, n))
         start = f"ref:{f.datum_ref}" if f.datum_ref >= 0 and f"ref:{f.datum_ref}" in rings else str(cur)
         items = [Number("angle", "Tilt (+ out)", f.value, "angle", lo=-88.0, hi=88.0)]
         if len(options) > 1:
-            items.append(Choice("pivot", "About", options, start))
+            items.append(Choice("pivot", "About", options, start, menu=len(options) > 3))
 
         def apply(f, v):
             f.value = v["angle"]
