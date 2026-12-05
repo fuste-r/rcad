@@ -141,18 +141,10 @@ def test_expression_constraint_create_undo_redo_and_roundtrip(qapp, monkeypatch,
     w.enter_sketch(0)
     w.view.sketch_sel = {("p", 0), ("p", 1)}
 
-    class AcceptedExpressionDialog:
-        def __init__(self, *args, **kwargs):
-            pass
-
-        def exec(self):
-            return True
-
-        def expression(self):
-            return "2*a"
-
-    monkeypatch.setattr(constraints_mod, "ExpressionDialog", AcceptedExpressionDialog)
-    w.add_constraint("expression")
+    w.add_constraint("expression")  # the settings bar opens with the distance as it is
+    assert w.tool_bar.active and w.tool_bar.values()["expr"] == "10"
+    w.tool_bar.set_values({"expr": "2*a"})
+    w.tool_bar.finish()
     assert len(sketch.constraints) == 1
     assert sketch.constraints[0].expression == "2*a"
     assert np.linalg.norm(np.array(sketch.points[1]) - np.array(sketch.points[0])) == pytest.approx(25)
@@ -293,26 +285,6 @@ def test_sweep_and_loft_actions(qapp, monkeypatch):
     upper = Sketch(SketchPlane((0, 0, 10), (1, 0, 0), (0, 0, 1)))
     upper.add_rect(-10, -10, 10, 10)
 
-    class AcceptedSweepDialog:
-        path_ref = 1
-        cut = False
-
-        def __init__(self, *args, **kwargs):
-            pass
-
-        def exec(self):
-            return True
-
-    class AcceptedLoftDialog:
-        section_refs = [0, 1]
-        cut = False
-
-        def __init__(self, *args, **kwargs):
-            pass
-
-        def exec(self):
-            return True
-
     w = MainWindow()
     w.doc.features = [Feature("sketch", "Profile", sketch=profile),
                       Feature("sketch", "Path", sketch=path),
@@ -321,8 +293,9 @@ def test_sweep_and_loft_actions(qapp, monkeypatch):
     w.doc.rebuild()
     w.refresh()
     w.features.setCurrentRow(0)
-    monkeypatch.setattr(model_tools_mod, "SweepDialog", AcceptedSweepDialog)
     w.sweep()
+    assert w.tool_bar.active and w.tool_bar.values()["path"] == "1"
+    w.tool_bar.finish()
     assert w.doc.features[-1].kind == "sweep"
     assert not w.doc.errors, w.doc.errors
     assert w.doc.part.volume == pytest.approx(800.0, rel=1e-6)
@@ -330,8 +303,9 @@ def test_sweep_and_loft_actions(qapp, monkeypatch):
     w.doc.features = [w.doc.features[2], w.doc.features[3]]
     w.doc.rebuild(0)
     w.refresh()
-    monkeypatch.setattr(model_tools_mod, "LoftDialog", AcceptedLoftDialog)
     w.loft()
+    assert w.tool_bar.values()["s0"] == "0" and w.tool_bar.values()["s1"] == "1"
+    w.tool_bar.finish()
     assert w.doc.features[-1].kind == "loft"
     assert not w.doc.errors, w.doc.errors
     assert w.doc.part.volume == pytest.approx(10 / 3 * (100 + 200 + 400), rel=1e-6)

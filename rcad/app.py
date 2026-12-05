@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
 )
 
 from .constraints import ConstraintsMixin
-from .dialogs import ExpressionDialog, LoftDialog, SweepDialog, VariablesDialog
+from .dialogs import VariablesDialog
 from .files import FilesMixin
 from .kernel import Document, Feature
 from .model_tools import ModelToolsMixin
@@ -61,7 +61,7 @@ from .value_box import FieldSet, NumberField
 from .viewport import Viewport
 
 # names other code and tests reach through rcad.app
-__all__ = ['MainWindow', 'main', 'Document', 'SweepDialog', 'LoftDialog', 'ExpressionDialog', 'VariablesDialog']
+__all__ = ['MainWindow', 'main', 'Document', 'VariablesDialog']
 
 
 class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin, ModelToolsMixin, SessionsMixin,
@@ -971,42 +971,12 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
         if f.kind == "axis":
             self._axis_session(f, "Edit axis", new=False)
             return
-        self._push_undo()
         if f.kind == "sweep":
-            paths = [(j, f"{j}: {g.name}") for j, g in enumerate(self.doc.features)
-                     if g.kind == "sketch" and j != f.sketch_ref and g.sketch.lines]
-            dlg = SweepDialog(self, paths, f.path_ref, f.cut)
-            if not dlg.exec():
-                return
-            old = (f.path_ref, f.cut)
-            f.path_ref, f.cut = dlg.path_ref, dlg.cut
-            f.version += 1
-            self.rebuild()
-            if i in self.doc.errors:
-                QMessageBox.warning(self, "Operation failed", self.doc.errors[i])
-                f.path_ref, f.cut = old
-                f.version += 1
-                self.rebuild()
+            self._sweep_session(f, "Edit sweep", new=False)
             return
-        elif f.kind == "loft":
-            sections = [(j, f"{j}: {g.name}") for j, g in enumerate(self.doc.features)
-                        if g.kind == "sketch" and len(g.sketch.profile_faces()) == 1]
-            dlg = LoftDialog(self, sections, f.section_refs, f.cut)
-            if not dlg.exec():
-                return
-            new_refs = dlg.section_refs
-            if len(new_refs) < 2:
-                QMessageBox.information(self, "Loft", "Select at least two section sketches.")
-                return
-            old = (f.section_refs, f.cut)
-            f.section_refs, f.cut = new_refs, dlg.cut
-            f.version += 1
-            self.rebuild()
-            if i in self.doc.errors:
-                QMessageBox.warning(self, "Operation failed", self.doc.errors[i])
-                f.section_refs, f.cut = old
-                f.version += 1
-                self.rebuild()
+        if f.kind == "loft":
+            self._loft_session(f, "Edit loft", new=False)
+            return
 
 
 def main():

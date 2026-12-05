@@ -7,7 +7,6 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QMessageBox
 
 from . import datum, holes, kernel, patterns, refs, threads
-from .dialogs import LoftDialog, SweepDialog
 from .kernel import MAX_TURNS, Document, Feature
 from .sketch import Sketch
 from .tool_bar import Choice, Number
@@ -509,24 +508,70 @@ class ModelToolsMixin:
         if not paths:
             QMessageBox.information(self, "Sweep", "Create another sketch with connected path lines first.")
             return
-        dialog = SweepDialog(self, paths)
-        if dialog.exec():
-            self.commit(Feature("sweep", sketch_ref=profile_ref, path_ref=dialog.path_ref, cut=dialog.cut,
-                                profiles=picked))
+        f = Feature("sweep", sketch_ref=profile_ref, path_ref=paths[0][0], profiles=picked)
+        self._sweep_session(f, "Sweep", new=True)
+
+    def sweep_paths(self, f: Feature, before: int) -> list[tuple[int, str]]:
+        """(step, name) of the sketches before `before` a sweep can follow (any with lines)."""
+        return [(i, f"{i}: {g.name}") for i, g in enumerate(self.doc.features[:before])
+                if g.kind == "sketch" and i != f.sketch_ref and g.sketch.lines]
+
+    def _sweep_session(self, f: Feature, title: str, new: bool):
+        """Which sketch the profile follows, and Add or Cut; previewed as it changes."""
+        paths = self.sweep_paths(f, self._step_position(f, new))
+        if f.path_ref not in [i for i, _ in paths]:
+            paths.append((f.path_ref, f"{f.path_ref}: (gone)"))
+        items = [Choice("path", "Along", [(str(i), name) for i, name in paths], str(f.path_ref), menu=len(paths) > 2),
+                 Choice("op", "Operation", self.ADD_CUT, "cut" if f.cut else "add")]
+
+        def apply(f, v):
+            f.path_ref, f.cut = int(v["path"]), v["op"] == "cut"
+
+        self._begin_session(title, items, f, new, apply)
+
+    def loft_sections(self, before: int) -> list[tuple[int, str]]:
+        """(step, name) of the sketches before `before` with one closed profile (loft sections)."""
+        return [(i, f"{i}: {g.name}") for i, g in enumerate(self.doc.features[:before])
+                if g.kind == "sketch" and len(g.sketch.profile_faces()) == 1]
 
     def loft(self):
-        sections = [(i, f"{i}: {f.name}") for i, f in enumerate(self.doc.features)
-                    if f.kind == "sketch" and len(f.sketch.profile_faces()) == 1]
+        sections = self.loft_sections(self.doc.applied)
         if len(sections) < 2:
             QMessageBox.information(self, "Loft", "Create at least two sketches with one closed profile each.")
             return
-        dialog = LoftDialog(self, sections)
-        if dialog.exec():
-            refs = dialog.section_refs
-            if len(refs) < 2:
-                QMessageBox.information(self, "Loft", "Select at least two section sketches.")
-                return
-            self.commit(Feature("loft", section_refs=refs, cut=dialog.cut))
+        first = sections[0][0]
+        plane = self.doc.features[first].sketch.plane
+        apart = next((i for i, _ in sections[1:] if self.doc.features[i].sketch.plane != plane), sections[1][0])
+        self._loft_session(Feature("loft", section_refs=[first, apart]), "Loft", new=True)
+
+    def _loft_session(self, f: Feature, title: str, new: bool):
+        """The sections in order: From, Then… (— ends the list), To; Add or Cut; previewed as it changes."""
+        sections = self.loft_sections(self._step_position(f, new))
+        known = {i for i, _ in sections}
+        sections += [(i, f"{i}: (gone)") for i in f.section_refs if i not in known]
+        options = [(str(i), name) for i, name in sections]
+        slots = min(len(sections), max(4, len(f.section_refs) + 1))
+        refs = [str(i) for i in f.section_refs] + ["none"] * slots
+        items = [Choice(f"s{k}", "From" if k == 0 else "Then",
+                        options if k < 2 else [("none", "—")] + options, refs[k], menu=len(options) > 2)
+                 for k in range(slots)]
+        items.append(Choice("op", "Operation", self.ADD_CUT, "cut" if f.cut else "add"))
+
+        def picked(v):
+            out = []
+            for k in range(slots):
+                s = v[f"s{k}"]
+                if s != "none" and (not out or out[-1] != int(s)):
+                    out.append(int(s))
+            return out
+
+        def validate(v):
+            return None if len(set(picked(v))) >= 2 else "Pick at least two different sections"
+
+        def apply(f, v):
+            f.section_refs, f.cut = picked(v), v["op"] == "cut"
+
+        self._begin_session(title, items, f, new, apply, validate=validate)
 
     def hole(self):
         """A screw hole in the selected planar face, where it was clicked (else its middle)."""

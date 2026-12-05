@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from PySide6.QtCore import QEvent, QObject, Qt, Signal
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QToolButton, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QToolButton, QWidget
 
 from .units import Unit
 from .value_box import ANGLE_STEP, SCRUB_START_PX, NumberField
@@ -33,6 +33,7 @@ class Choice:
     label: str
     options: list[tuple[str, str]]  # (value, word shown)
     current: str
+    menu: bool = False  # a list to pick from (for many options) instead of cycling on each click
 
 
 @dataclass
@@ -169,8 +170,15 @@ class ToolSettingsBar(QFrame):
             else:
                 self._layout.addWidget(label)
                 b = QPushButton(self)
-                b.setToolTip("Click to switch: " + " / ".join(word for _v, word in item.options))
-                b.clicked.connect(lambda _=False, k=item.key: self._cycle(k))
+                if item.menu:
+                    b.setToolTip("Click to pick one")
+                    m = QMenu(b)
+                    for value, word in item.options:
+                        m.addAction(word, lambda k=item.key, v=value: (self._set_choice(k, v), self._changed()))
+                    b.setMenu(m)
+                else:
+                    b.setToolTip("Click to switch: " + " / ".join(word for _v, word in item.options))
+                    b.clicked.connect(lambda _=False, k=item.key: self._cycle(k))
                 self.choices[item.key] = (b, item)
                 self._set_choice(item.key, item.current)
                 self._layout.addWidget(b)

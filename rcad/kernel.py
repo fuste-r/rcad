@@ -1232,7 +1232,13 @@ class Document:
                 if len(faces) != 1:
                     raise ValueError("each loft section must contain exactly one closed profile")
                 section_faces.append(section_sketch.plane.b123d().from_local_coords(faces[0]))
-            solid = loft(section_faces)
+            try:
+                solid = loft(section_faces)
+                ok = solid is not None and solid.is_valid and abs(solid.volume) > 1e-9
+            except Exception:
+                ok = False
+            if not ok:
+                raise ValueError("can't loft through those sections (are two of them on the same plane?)")
             return self._combine(part, solid, f.cut)
         if f.kind == "pushpull":
             if part is None:

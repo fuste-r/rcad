@@ -1,104 +1,18 @@
-"""Dialogs for features and sketch expressions."""
+"""The variables dialog (every tool's own settings are in the settings bar along the bottom of the view)."""
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QAbstractItemView,
-    QComboBox,
     QDialog,
     QDialogButtonBox,
     QFormLayout,
     QLineEdit,
     QListWidget,
-    QListWidgetItem,
     QPushButton,
-    QTextEdit,
     QVBoxLayout,
 )
 
 from .units import MM
 from .value_box import NumberField
-
-
-class SweepDialog(QDialog):
-    def __init__(self, parent, paths, path_ref=None, cut=False):
-        super().__init__(parent)
-        self.setWindowTitle("Sweep")
-        self.path = QComboBox()
-        for index, name in paths:
-            self.path.addItem(name, index)
-        current = self.path.findData(path_ref)
-        if current >= 0:
-            self.path.setCurrentIndex(current)
-        self.mode = QComboBox()
-        self.mode.addItems(["Add (join)", "Cut (subtract)"])
-        self.mode.setCurrentIndex(1 if cut else 0)
-        form = QFormLayout(self)
-        form.addRow("Path sketch", self.path)
-        form.addRow("Operation", self.mode)
-        box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        box.accepted.connect(self.accept)
-        box.rejected.connect(self.reject)
-        form.addRow(box)
-
-    @property
-    def path_ref(self) -> int:
-        return int(self.path.currentData())
-
-    @property
-    def cut(self) -> bool:
-        return self.mode.currentIndex() == 1
-
-
-class LoftDialog(QDialog):
-    def __init__(self, parent, sections, section_refs=None, cut=False):
-        super().__init__(parent)
-        self.setWindowTitle("Loft")
-        self.sections = QListWidget()
-        self.sections.setSelectionMode(QAbstractItemView.MultiSelection)
-        selected = set(section_refs or [])
-        for index, name in sections:
-            item = QListWidgetItem(name)
-            item.setData(Qt.UserRole, index)
-            self.sections.addItem(item)
-            item.setSelected(index in selected)
-        self.mode = QComboBox()
-        self.mode.addItems(["Add (join)", "Cut (subtract)"])
-        self.mode.setCurrentIndex(1 if cut else 0)
-        layout = QVBoxLayout(self)
-        layout.addWidget(self.sections)
-        form = QFormLayout()
-        form.addRow("Operation", self.mode)
-        layout.addLayout(form)
-        box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        box.accepted.connect(self.accept)
-        box.rejected.connect(self.reject)
-        layout.addWidget(box)
-
-    @property
-    def section_refs(self) -> list[int]:
-        return [int(item.data(Qt.UserRole)) for item in self.sections.selectedItems()]
-
-    @property
-    def cut(self) -> bool:
-        return self.mode.currentIndex() == 1
-
-
-class ExpressionDialog(QDialog):
-    def __init__(self, parent, text: str = ""):
-        super().__init__(parent)
-        self.setWindowTitle("Expression")
-        self.text = QTextEdit()
-        self.text.setPlainText(text)
-        layout = QVBoxLayout(self)
-        layout.addWidget(self.text)
-        box = QDialogButtonBox(QDialogButtonBox.Cancel | QDialogButtonBox.Ok)
-        box.accepted.connect(self.accept)
-        box.rejected.connect(self.reject)
-        layout.addWidget(box)
-
-    def expression(self) -> str:
-        return self.text.toPlainText().strip()
 
 
 class VariablesDialog(QDialog):

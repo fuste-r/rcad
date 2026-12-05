@@ -7,10 +7,9 @@ import math
 from PySide6.QtCore import QPoint, QTimer
 from PySide6.QtWidgets import QMenu
 
-from .dialogs import ExpressionDialog
 from .sketch import Constraint, CONSTRAINT_KINDS, QUANTITY, line_angle, reflect_point_across_line
 from .typed_values import keepable, names_variable
-from .tool_bar import Number
+from .tool_bar import Number, Words
 
 
 class ConstraintsMixin:
@@ -180,14 +179,9 @@ class ConstraintsMixin:
                 return self._constraint_session(
                     "Spacing", Constraint("spacing", [sk.lines[lines[0]][0], lines[1]], cur), new=True)
             elif kind == "expression" and len(pts) == 2 and not lines and not circles:
-                dialog = ExpressionDialog(self, "(e.g. 2*a + 3)π")
-                if not dialog.exec():
-                    return
-                expr = dialog.expression()
-                if not expr:
-                    return
-                new = [Constraint("expression", [pts[0], pts[1]], expression=expr)]
-                self.statusBar().showMessage(f"Expression: {expr}", 6000)
+                now = math.dist(sk.points[pts[0]], sk.points[pts[1]])
+                return self._expression_session(
+                    "Expression", Constraint("expression", [pts[0], pts[1]], expression=f"{round(now, 6):g}"), new=True)
             elif kind == "distance":
                 ends = pts if len(pts) == 2 and not lines else list(sk.lines[lines[0]]) if len(lines) == 1 and not pts else None
                 if ends:
@@ -369,18 +363,8 @@ class ConstraintsMixin:
         sk = self.sketch
         c = sk.constraints[i]
         if c.expression is not None and c.value is None:  # a two-point expression
-            dialog = ExpressionDialog(self, c.expression)
-            if dialog.exec():
-                expr = dialog.expression()
-                if expr:
-                    self._push_sketch_undo()
-                    old = c.expression
-                    c.expression = expr
-                    sk.version += 1
-                    if not self._solve_sketch():
-                        c.expression = old
-                        self.sketch.solve()
-                        self.refresh_constraints()
+            self._push_sketch_undo()
+            self._expression_session("Expression", c, new=False)
             return
         if c.value is None:
             return
@@ -516,6 +500,45 @@ class ConstraintsMixin:
         item.text = c.expression
         items = [item]
         self._open_session(title, items, preview, lambda: None, restore, done)
+
+
+    def _expression_session(self, title: str, c: Constraint, new: bool):
+        """A two-point distance given by an expression (`2*a + 3`, in mm), typed in the bar; the sketch
+        re-solves as it changes. The caller has pushed the sketch undo snapshot."""
+        sk, index = self.sketch, self.sketch_index
+        snapshot = sk.to_dict()
+        if new:
+            sk.constraints.append(c)
+        first = c.expression
+
+        def preview(values):
+            text = values["expr"].strip()
+            if not text:
+                return "Type an expression (numbers, variables, + − × ÷)"
+            c.expression = text
+            sk.version += 1
+            if not self._solve_sketch():
+                return f"Can't solve the sketch with that ({sk.status})"
+            return None
+
+        def restore():
+            c.expression = first
+            self._sketch_restoring = True
+            try:
+                self._restore_sketch(snapshot, index)
+            finally:
+                self._sketch_restoring = False
+            stack = self._sketch_undo.get(index)
+            if stack:
+                stack.pop()
+            sk.version += 1
+            self._solve_sketch()
+
+        def done():
+            self.statusBar().showMessage(f"Expression: {c.expression}", 6000)
+
+        self._open_session(title, [Words("expr", "Distance =", c.expression or "", width=200)], preview, lambda: None,
+                           restore, done)
 
 
 def _parallel(sk, l0, l1) -> bool:
