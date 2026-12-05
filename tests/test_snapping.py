@@ -178,7 +178,7 @@ def test_contradicting_snaps_are_dropped(qapp, monkeypatch):
     sk = w.sketch
     sk.constraints.append(Constraint("distance", [0, 1], 20.0))
     assert sk.solve()
-    w._auto_constrain([Constraint("distance", [0, 1], 30.0),  # contradicts: dropped
+    w.sketcher.auto_constrain([Constraint("distance", [0, 1], 30.0),  # contradicts: dropped
                        Constraint("pvertical", [0, 1])])  # fits: kept
     assert [c.kind for c in sk.constraints] == ["distance", "pvertical"]
     assert sk.solve() and sk.points[1][0] == pytest.approx(sk.points[0][0])

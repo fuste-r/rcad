@@ -139,7 +139,7 @@ def w(qapp, monkeypatch):
 
 def click(w, uv, pi=None):
     w._push_sketch_undo()
-    w._draw_at(pi, uv)
+    w.sketcher._draw_at(pi, uv)
 
 
 def test_drawing_finishing_and_undo(w):
@@ -148,7 +148,7 @@ def test_drawing_finishing_and_undo(w):
         click(w, uv)
     sk = w.sketch
     assert sk.splines == [] and len(sk.points) == 3 and w.pending is not None
-    w._show_draw_preview((30, 5), None, None)
+    w.sketcher._show_draw_preview((30, 5), None, None)
     assert len(w.view.preview[0]) > 10  # the curve through the points and the pointer
     click(w, (20, 0), pi=2)  # the last point again (a double-click): finished
     assert sk.splines == [(0, 1, 2)] and w.pending is None and w.tool == "spline"
@@ -177,7 +177,7 @@ def test_off_a_line_it_carries_on_along_it_and_enter_finishes(w):
     w.set_tool("select")
     w.view.sketch_sel = {("l", 0), ("s", 0)}
     assert w._sketch_quick_kinds([], [0], [], [], [0]) == ["tangent"]
-    assert w._sketch_chain(("s", 0)) == {("l", 0), ("s", 0)}
+    assert w.sketcher.chain(("s", 0)) == {("l", 0), ("s", 0)}
     sk.constraints.pop()
     w.add_constraint("tangent")  # the same, picked by hand
     assert sk.constraints[-1].kind == "tangent_spline"

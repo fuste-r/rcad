@@ -76,7 +76,7 @@ def w(qapp, monkeypatch):
     win.view.resize(1000, 700)
     win.new_sketch()
     win.sketch.add_rect(0, 0, 40, 20)
-    win._solve_sketch()
+    win.sketcher.solve()
     return win
 
 

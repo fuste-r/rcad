@@ -152,7 +152,7 @@ def test_the_tools(w):
     sk.version += 1
     w.set_tool("trim")
     w._push_sketch_undo()  # (as a click does)
-    assert w._trim_at([(-19.9, 0.5)], 0.5)
+    assert w.sketcher._trim_at([(-19.9, 0.5)], 0.5)
     assert len(sk.ellipses) == 1 and sk.ellipse_span(0) is not None and sk.splines == []
     w.undo()
     assert len(w.sketch.ellipses) == 1 and w.sketch.ellipse_span(0) is None

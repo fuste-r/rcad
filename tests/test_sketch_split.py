@@ -231,7 +231,7 @@ def test_split_the_selection_everywhere_it_is_crossed(w):
 def test_a_circle_and_the_line_through_it_split_together(w):
     sk = w.sketch
     sk.add_circle(sk.add_point(15, 0), 3)  # on line 0, between the upright lines
-    w._solve_sketch()
+    w.sketcher.solve()
     dof = sk.dof
     w.set_tool("select")
     w.view.sketch_sel = {("l", 0), ("c", 0)}

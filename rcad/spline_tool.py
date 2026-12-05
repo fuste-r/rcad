@@ -47,11 +47,11 @@ class SplineToolMixin:
             pi = sk.add_point(*uv)
             self._spline_new.add(pi)
             if snap is not None:
-                self._auto_constrain(snap.constraints(pi))
+                self.sketcher.auto_constrain(snap.constraints(pi))
         pts.append(pi)
         sk.version += 1
         self.pending = (pi, tuple(sk.points[pi]))
-        self._solve_sketch()
+        self.sketcher.solve()
         self.statusBar().showMessage(
             "Click the next point; double-click, Enter or Esc to finish, the first point to close it.", 6000)
 
@@ -69,7 +69,7 @@ class SplineToolMixin:
                 if not any(p in ab for ab in sk.lines) and not any(p in sp for sp in sk.splines):
                     sk.delete("p", p)
             sk.version += 1
-            self._solve_sketch()
+            self.sketcher.solve()
             return False
         i = sk.add_spline(pts)
         start = pts[0]
@@ -77,7 +77,7 @@ class SplineToolMixin:
         if not sk.spline_closed(i) and len(along) == 1 and start not in made:
             sk.constraints.append(Constraint("tangent_spline", [along[0], i]))  # carry on along the line
         sk.version += 1
-        self._solve_sketch()
+        self.sketcher.solve()
         self.statusBar().showMessage(f"Spline through {len(set(pts))} points"
                                      f"{', closed' if sk.spline_closed(i) else ''}.", 4000)
         return True

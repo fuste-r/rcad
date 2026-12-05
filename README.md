@@ -150,6 +150,12 @@ Saving writes the project in one step: the new file is written beside the old on
 
 Push/pull faces and fillet/chamfer edges are found again after upstream edits by a geometric signature (type, position, size, direction, neighbouring faces), so they follow a face or edge that grows or moves along its normal, such as a height or width change. When the reference can't be found, or two faces or edges match equally well, the feature fails with a message in the feature list instead of using a different face or edge; one that moved sideways to a new place has to be redone. Moved and mirrored bodies are found again by their centre and size, so they follow a body that grows or shifts by less than its own extent. A sketch on a face keeps its plane where it was drawn. A Push/Pull step moves a flat face; a curved one is moved by an Offset face step (which dragging a curved face makes).
 
+A joint's axis is a construction axis where it is in the history: make it from the parts as they are there (an axis on a part that a later joint moves doesn't move with it). A dimension placed by hand on a drawing is kept as two points on the model, not as the edges it was put on: when the model changes it shows a ? rather than following them.
+
+## Code layout
+
+`rcad/kernel.py` is the document: the history of steps and how each is built (with build123d and OpenCascade). `rcad/app.py` is the main window; most of what it does lives in mixins beside it (`model_tools`, `selection`, `constraints`, `sessions`, `files`, `assembly`…). The sketch editor is an object of its own (`sketch_editor.SketchEditor`, `window.sketcher`) that holds what is being drawn and reaches the window through `win`; the other mixins are to follow it. `rcad/viewport.py` draws and picks in 3D, with the model kept on the graphics card by `gl_buffers`; `rcad/drawing.py` makes 2D drawing sheets.
+
 ## Tests
 
 ```sh

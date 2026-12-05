@@ -32,7 +32,7 @@ class SketchTransformMixin:
             if stack:
                 stack.pop()  # the snapshot taken when the session started
             sk.version += 1
-            self._solve_sketch()
+            self.sketcher.solve()
 
         return sk, put_back, restore
 
@@ -59,7 +59,7 @@ class SketchTransformMixin:
                 return f"Can't move: {e}"
             want = {p: list(sk.points[p]) for p in pts}
             sk.version += 1
-            if not self._solve_sketch():
+            if not self.sketcher.solve():
                 return f"Can't solve the sketch ({sk.status})"
             size = max(1.0, *(abs(x) for p in pts for x in sk.points[p]))
             if any(math.dist(sk.points[p], want[p]) > 1e-6 * size for p in pts):
@@ -114,7 +114,7 @@ class SketchTransformMixin:
                 self._update_regions()
                 return f"Can't pattern: {e}"
             last.update(values)
-            if not self._solve_sketch():
+            if not self.sketcher.solve():
                 return f"Can't solve the sketch ({sk.status})"
             return None
 

@@ -93,7 +93,7 @@ class ConstraintsMixin:
                     return
                 sk.constraints.append(Constraint("point_on_ellipse", [pts[0], ellipses[0]]))
                 sk.version += 1
-                self._solve_sketch()
+                self.sketcher.solve()
                 return
             self.statusBar().showMessage("Ellipses take points held on them; their centre and axis ends take "
                                          "the rest.", 6000)
@@ -109,7 +109,7 @@ class ConstraintsMixin:
                     return
                 sk.constraints.append(Constraint("tangent_spline", [lines[0], splines[0]]))
                 sk.version += 1
-                self._solve_sketch()
+                self.sketcher.solve()
                 return
             if kind == "point_on_spline" and len(splines) == 1 and len(pts) == 1 and not (lines or circles or arcs):
                 if pts[0] in sk.splines[splines[0]]:
@@ -290,7 +290,7 @@ class ConstraintsMixin:
                         self._mirror_axis = None
                         self._mirroring = False
                         self.view.sketch_sel.clear()
-                        self._solve_sketch()
+                        self.sketcher.solve()
                         self.statusBar().showMessage(
                             f"Mirrored {len(pts) + len(lines) + len(circles) + len(arcs) + len(splines) + len(ellipses)} item(s).",
                             6000
@@ -325,7 +325,7 @@ class ConstraintsMixin:
         if ok and not squashed:
             sk.version += 1
             self.view.conflicts = set()
-            self._solve_sketch()
+            self.sketcher.solve()
             return True
         clash = [i for i in sk.failed if i < n0] if not ok else []
         del sk.constraints[n0:]
@@ -386,7 +386,7 @@ class ConstraintsMixin:
             self.sketch.remove_constraint(i)
         self.sketch.version += 1
         self.view.set_dim_hover(None)
-        self._solve_sketch()
+        self.sketcher.solve()
 
     def select_constraint(self, i: int):
         """A click on a constraint mark: select it (again: drop it), so Delete removes it."""
@@ -444,7 +444,7 @@ class ConstraintsMixin:
             self._push_sketch_undo()
             self.sketch.remove_constraint(i)
             self.sketch.version += 1
-            self._solve_sketch()
+            self.sketcher.solve()
 
     def _constraint_session(self, title: str, c: Constraint, new: bool):
         """A sketch dimension in the bar: the sketch re-solves as the value changes.
@@ -468,12 +468,12 @@ class ConstraintsMixin:
                 if c.group and other.group == c.group and other.value is not None:
                     other.value = c.value
             sk.version += 1
-            if not self._solve_sketch():
+            if not self.sketcher.solve():
                 return f"Can't solve the sketch ({sk.status})"
             if any(float(before[li] @ _direction(sk, li)) <= 0 for li in tangent):
                 c.value, sk.points = old_value, points  # a line it rounds would turn back on itself
                 sk.version += 1
-                self._solve_sketch()
+                self.sketcher.solve()
                 return "Too big for the lines it joins"
             return None
 
@@ -488,7 +488,7 @@ class ConstraintsMixin:
             if stack:
                 stack.pop()  # the snapshot taken when the dimension was started
             sk.version += 1
-            self._solve_sketch()
+            self.sketcher.solve()
 
         def done():
             self.view.set_dim_active(None)
@@ -517,7 +517,7 @@ class ConstraintsMixin:
                 return "Type an expression (numbers, variables, + − × ÷)"
             c.expression = text
             sk.version += 1
-            if not self._solve_sketch():
+            if not self.sketcher.solve():
                 return f"Can't solve the sketch with that ({sk.status})"
             return None
 
@@ -532,7 +532,7 @@ class ConstraintsMixin:
             if stack:
                 stack.pop()
             sk.version += 1
-            self._solve_sketch()
+            self.sketcher.solve()
 
         def done():
             self.statusBar().showMessage(f"Expression: {c.expression}", 6000)

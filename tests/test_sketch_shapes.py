@@ -111,11 +111,11 @@ def win(qapp, monkeypatch):
 def test_draw_a_polygon_with_typed_sides(win):
     w = win
     w.set_tool("polygon")
-    w._draw_at(None, (0.0, 0.0))  # the centre
+    w.sketcher._draw_at(None, (0.0, 0.0))  # the centre
     w.fields.boxes["N"].start_typing("8")
-    w._draw_at(None, (10.0, 0.0))  # a corner
+    w.sketcher._draw_at(None, (10.0, 0.0))  # a corner
     sk = w.sketch
-    assert len(sk.lines) == 8 and w.tool == "select" and w.polygon_sides == 8
+    assert len(sk.lines) == 8 and w.tool == "select" and w.sketcher.polygon_sides == 8
     assert area(sk) == pytest.approx(2 * math.sqrt(2) * 100)
     assert w.fields.post and list(w.fields.boxes) == ["D"]  # its Ø box resizes it
 
@@ -132,7 +132,7 @@ def test_fillet_a_selected_corner_and_type_its_radius(win):
     assert w.sketch.arc_geometry(0)[1] == pytest.approx(6)
     bar.finish()
     w.set_tool("fillet")  # the tool: click a corner (here: the one at the origin)
-    w._fillet_corner(0)
+    w.sketcher._fillet_corner(0)
     assert len(w.sketch.arcs) == 2 and w.sketch.arc_geometry(1)[1] == pytest.approx(6)  # the last radius
     w.tool_bar.cancel()
     w.undo()

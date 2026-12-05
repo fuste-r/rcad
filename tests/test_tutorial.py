@@ -36,14 +36,14 @@ def test_walks_through_a_first_part(w, monkeypatch, tmp_path):
 
     sk = w.sketch  # 1: a rectangle
     sk.add_rect(0, 0, 20, 20)
-    w._solve_sketch()
+    w.sketcher.solve()
     advance(w)
 
     assert not w.check_tutorial()  # 2: two sizes
     lines = sk.lines
     sk.constraints.append(Constraint("distance", [lines[0][0], lines[0][1]], value=40))
     sk.constraints.append(Constraint("distance", [lines[1][0], lines[1][1]], value=30))
-    w._solve_sketch()
+    w.sketcher.solve()
     advance(w)
 
     w.finish_sketch()  # 3: leave it
@@ -70,7 +70,7 @@ def test_walks_through_a_first_part(w, monkeypatch, tmp_path):
     w.new_sketch()
     assert not w.check_tutorial()
     w.sketch.add_circle(w.sketch.add_point(0, 0), 5)
-    w._solve_sketch()
+    w.sketcher.solve()
     advance(w)
 
     i = w.sketch_index  # 7: cut through

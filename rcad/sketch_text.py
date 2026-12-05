@@ -20,7 +20,7 @@ class SketchTextMixin:
     last_text = {"text": "Text", "size": 10.0, "angle": 0.0, "font": "sans", "style": "regular"}
 
     def _text_click(self, x, y, mods):
-        snap = self._snap(x, y, mods)
+        snap = self.sketcher.snap_at(x, y, mods)
         if snap is None:
             return
         self.place_sketch_text(snap.uv, snap.point)

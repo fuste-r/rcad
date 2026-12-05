@@ -132,14 +132,14 @@ def test_the_project_tool(qapp, monkeypatch):
     right = next(i for i, e in enumerate(m._edge_shapes)
                  if e.geom_type.name == "LINE" and abs((e @ 0.5).X - 40) < 1e-6 and abs((e @ 0.5).Z - 10) < 1e-6)
     monkeypatch.setattr(w.view, "pick_edge", lambda x, y, px=7.0: right)
-    w._sketch_click(0, 0, None)
+    w.sketcher.click(0, 0, None)
     sk = w.sketch
     assert len(sk.projected) == 1 and len(sk.lines) == 1
-    w._sketch_click(0, 0, None)  # again: already there, nothing added and no undo step
+    w.sketcher.click(0, 0, None)  # again: already there, nothing added and no undo step
     assert len(sk.projected) == 1 and "already" in w.statusBar().currentMessage()
     monkeypatch.setattr(w.view, "pick_edge", lambda x, y, px=7.0: None)
     monkeypatch.setattr(w.view, "pick_face", lambda x, y: top)
-    w._sketch_click(0, 0, None)  # the face: the rest of its outline and the hole
+    w.sketcher.click(0, 0, None)  # the face: the rest of its outline and the hole
     assert len(sk.lines) == 4 and len(sk.circles) == 1 and len(sk.projected) == 5
     assert len(sk.projected_points()) == 5  # the corners are shared
     assert w.statusBar().currentMessage().startswith("Projected 4 edge(s).")

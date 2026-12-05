@@ -65,7 +65,7 @@ class ChamferToolMixin:
                 return f"Can't bevel {'this corner' if len(corners) == 1 else 'these corners'}: {e}"
             last.update(values)
             self.view.sketch_sel.clear()
-            if not self._solve_sketch():
+            if not self.sketcher.solve():
                 return f"Can't solve the sketch with it ({sk.status})"
             return None
 

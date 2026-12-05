@@ -216,7 +216,7 @@ class FilesMixin:
                 added.update(drawing_import.place(sk, d, k, du, dv))
             except ValueError as e:
                 return f"Can't place it: {e}"
-            if not self._solve_sketch():
+            if not self.sketcher.solve():
                 return f"Can't solve the sketch ({sk.status})"
             self.view.sketch_sel = set(added)
             return None

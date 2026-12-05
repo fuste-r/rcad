@@ -33,7 +33,7 @@ from .construction_tools import ConstructionMixin
 from .looks import LooksMixin
 from .shortcuts import ShortcutsMixin
 from .sketch import end_direction, Sketch, SketchPlane, standard_plane
-from .sketch_tools import SketchToolsMixin
+from .sketch_editor import SketchEditor
 from .theme import apply_choice, CHOICES
 from .tool_bar import ToolSettingsBar
 from .tool_line import ToolLine
@@ -65,12 +65,33 @@ from .viewport import Viewport
 __all__ = ['MainWindow', 'main', 'Document', 'VariablesDialog']
 
 
-class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin, ModelToolsMixin, SessionsMixin,
+class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin, ConstraintsMixin, ModelToolsMixin, SessionsMixin,
                  ConstructionMixin, ShortcutsMixin, LooksMixin, RebuildMixin, HistoryPanelMixin, SplineToolMixin, ChamferToolMixin, SplitToolMixin, SavedViewsMixin, OnboardingMixin, NavigationMixin, DisplayMixin,
                  HoverPreviewMixin, VariableTagsMixin, TutorialMixin, GimbalMixin, ItemsPanelMixin, SketchTextMixin,
                  ReferenceImagesMixin, DrawingMixin, AssemblyMixin, QMainWindow):
+    # the sketch editor's tool and first click: the other tools look at them too
+    tool = property(lambda self: self.sketcher.tool, lambda self, v: setattr(self.sketcher, "tool", v))
+    pending = property(lambda self: self.sketcher.pending, lambda self, v: setattr(self.sketcher, "pending", v))
+
+    # the sketch editor's commands (menus, keys and the tools beside the selection call them here)
+    def on_sketch_mouse(self, phase, x, y):
+        return self.sketcher.on_sketch_mouse(phase, x, y)
+
+    def offset_selection(self):
+        return self.sketcher.offset_selection()
+
+    def toggle_construction(self):
+        return self.sketcher.toggle_construction()
+
+    def delete_selection(self):
+        return self.sketcher.delete_selection()
+
+    def sketch_fillet(self):
+        return self.sketcher.sketch_fillet()
+
     def __init__(self):
         super().__init__()
+        self.sketcher = SketchEditor(self)  # drawing in a sketch (see sketch_editor)
         self.doc = Document()
         self._init_rebuilding()
         self.path: str | None = None
@@ -82,17 +103,8 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
         self.dirty = False
         self.mode = "model"  # or "sketch"
         self.sketch_index = -1
-        self.tool = "select"
-        self.pending = None  # first click of a two-click tool
         self.hover_region = None  # (sketch feature index, region index) under the cursor
         self.region_sketch = -1  # sketch whose regions were highlighted last
-        # Sketch-drag state, driven by Viewport.sketch_mouse (left-button drag in sketch mode)
-        self._sketch_press_uv = None    # (u, v) cursor position at the drag press
-        self._sketch_press_hit = None   # (kind, index) of the geometry under the cursor at press
-        self._sketch_drag_orig = None  # {point_index: [u, v]} restored if the post-drag solve fails
-        self._sketch_drag_active = False
-        self._sketch_drag_kind = None   # (kind, index) of the element currently being dragged
-        self._sketch_drag_idx = None
 
         self.view = Viewport()
         self.setCentralWidget(self.view)
@@ -126,34 +138,18 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
         # Sizes typed while drawing in a sketch (rectangle W/H, line length/angle, circle Ø)
         self.fields = FieldSet(self.view, lambda: self.unit, lambda: self.doc.variables)
         self.view.fields = self.fields
-        self.fields.changed.connect(self._on_fields_changed)
-        self.fields.accepted.connect(self._on_fields_accepted)
+        self.fields.changed.connect(self.sketcher.fields_changed)
+        self.fields.accepted.connect(self.sketcher.fields_accepted)
         self.fields.cancelled.connect(self.cancel)
-        self._draw_mouse = None  # (snapped point index, (u, v), x, y) of the last drawing hover
-        self._draw_snap = None  # the Snap behind _draw_mouse
-        self._snap_text = ""  # what the pointer snaps to, for the status bar
-        self._pending_snap = None  # the Snap the pending first point was placed with
-        self._arc_start = None  # arc tool: (point index or None, uv, Snap) of the start, after the centre
-        self._ellipse_major = None  # ellipse tool: (point index or None, uv) of the major axis end, after the centre
-        self._tarc_from = None  # tangent arc tool: (("l" | "a", index), unit direction) it leaves along
-        self._chain_item = None  # the newest line or arc of the chain being drawn
-        self._trim_stroke = []  # trim tool: sketch points along the current drag
-        self._freehand = []  # freehand tool: sketch points along the current stroke
-        self._freehand_tol = 0.5
-        self._last_offset = 2.0  # offset distance used last (mm)
         self._last_pattern = {"type": "linear", "count": 3.0, "spacing": 20.0, "direction": 0.0, "total": 360.0}
         self._last_hole = ("M3", "plain")  # hole size and type used last
         self._last_shell = 2.0  # shell wall / thicken thickness used last (mm)
         self._face_click = None  # (face, world point) of the last click on a model face
-        self._arc_sweep = 0.0  # arc tool: degrees swept by the pointer from the start (+ counter-clockwise)
-        self._arc_angle = 0.0  # arc tool: the pointer's last angle around the centre (degrees)
-        self._drawn = None  # shape just drawn whose size boxes stay on it (see _show_drawn)
         # Settings bar for the active feature tool; the feature previews live while it is open
         self.tool_bar = ToolSettingsBar(self.view, lambda: self.unit, lambda: self.doc.variables)
         self._session = None  # {"feature", "new", "snapshot", "apply", "done"} while the bar edits a feature
         self._last_extrude = 10.0  # extrude starts at the last distance used
-        self._last_segment = None  # (start, end) points of the last line drawn in the current chain
-        self.view.sketch_mouse.connect(self.on_sketch_mouse)
+        self.view.sketch_mouse.connect(self.sketcher.on_sketch_mouse)
 
         self.features = QListWidget()
         self.features.itemDoubleClicked.connect(self.edit_feature)
@@ -550,10 +546,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
         self.view.sketch = self.doc.features[self.sketch_index].sketch if sketching else None
         self.view.sketch_sel.clear()
         self.view.preview = []
-        self.pending = None
-        self._pending_snap = None
-        self._arc_start = None
-        self._ellipse_major = None
+        self.sketcher.drop_pending()
         self.view.snap_mark = None
         self.hover_region = None
         self._update_regions()
@@ -600,10 +593,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
                      "projected"):
             setattr(sk, name, getattr(restored, name))
         sk.solve()
-        self.pending = None
-        self._pending_snap = None
-        self._arc_start = None
-        self._ellipse_major = None
+        self.sketcher.drop_pending()
         self.view.snap_mark = None
         self.view.preview = []
         self.view.sketch_sel.clear()
@@ -814,7 +804,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
         chain = self.pending[0] if (self.pending is not None and self.mode == "sketch" and name != self.tool
                                     and {self.tool, name} <= {"line", "tarc"}) else None
         if chain is None:
-            self._chain_item = None
+            self.sketcher._chain_item = None
         if self._spline_pts is not None and self.mode == "sketch":
             self.finish_spline()  # another tool: the spline drawn so far is kept
         self.tool_actions[name].setChecked(True)
@@ -822,12 +812,9 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
         self.tool = name
         self.view.marks_clickable = name == "select"
         self.view.trim_preview = []
-        self._trim_stroke = []
-        self._freehand = []
-        self.pending = None
-        self._pending_snap = None
-        self._arc_start = None
-        self._ellipse_major = None
+        self.sketcher._trim_stroke = []
+        self.sketcher._freehand = []
+        self.sketcher.drop_pending()
         self.view.snap_mark = None
         self.fields.stop()
         self.hover_region = None
@@ -840,11 +827,11 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
     def _resume_chain(self, p: int):
         """Go on drawing from point p with the current tool (a tangent arc follows the chain's last curve)."""
         if self.tool == "tarc":
-            self._tarc_from = end_direction(self.sketch, p, prefer=self._chain_item)
-            if self._tarc_from is None:
+            self.sketcher._tarc_from = end_direction(self.sketch, p, prefer=self.sketcher._chain_item)
+            if self.sketcher._tarc_from is None:
                 return
         self.pending = (p, tuple(self.sketch.points[p]))
-        self._start_fields()
+        self.sketcher.start_fields()
         self.statusBar().showMessage("Carrying on from the end of the chain.", 3000)
 
     def cancel(self):
@@ -872,10 +859,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
             self.set_tool("select")  # Esc with nothing in progress leaves the drawing tool
             return
         ending_chain = self.mode == "sketch" and self.tool == "line" and self.pending is not None
-        self.pending = None
-        self._pending_snap = None
-        self._arc_start = None
-        self._ellipse_major = None
+        self.sketcher.drop_pending()
         self.view.snap_mark = None
         self.fields.stop()
         self.view.preview = []
@@ -892,16 +876,16 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
         self._mirror_axis = None
         self._mirroring = False
         # A held drag is reverted to the pre-drag positions before re-solving
-        if self._sketch_drag_active and self._sketch_drag_orig is not None:
-            for pi, (u, v) in self._sketch_drag_orig.items():
+        if self.sketcher._sketch_drag_active and self.sketcher._sketch_drag_orig is not None:
+            for pi, (u, v) in self.sketcher._sketch_drag_orig.items():
                 self.sketch.points[pi] = [u, v]
-            self._sketch_drag_active = False
-            self._sketch_press_uv = None
-            self._sketch_press_hit = None
-            self._sketch_drag_orig = None
-            self._solve_sketch()
+            self.sketcher._sketch_drag_active = False
+            self.sketcher._sketch_press_uv = None
+            self.sketcher._sketch_press_hit = None
+            self.sketcher._sketch_drag_orig = None
+            self.sketcher.solve()
         if ending_chain:  # Esc ends a line chain: keep the last segment's sizes on it
-            self._show_last_segment()
+            self.sketcher.show_last_segment()
         self._update_regions()
 
     def _delete_feature_at(self, i: int):

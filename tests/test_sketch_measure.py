@@ -53,7 +53,7 @@ def test_the_tag_shows_them(monkeypatch):
     w = MainWindow()
     w.new_sketch()
     w.sketch.add_rect(0, 0, 40, 20)
-    w._solve_sketch()
+    w.sketcher.solve()
     w.view.sketch_sel = {("l", 0)}
     w._update_regions()
     assert w.sel_tag.text() == "Line — Length 40 mm · at 0° to U"

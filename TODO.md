@@ -116,5 +116,7 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 
 - [x] Replace immediate-mode OpenGL rendering of the model with buffered geometry and shaders (vertex, normal, colour and index buffers; edges as one multi-draw; per-pixel lighting; falls back to the old way), keeping selection and overlays as they were.
 - [ ] Move the overlays (sketch geometry, grid, planes, gimbals) onto buffers too, and the picking onto the card for very large models.
-- [x] Split the large application module into focused UI, interaction, and document modules without changing behavior (mixins on MainWindow: `sketch_tools`, `constraints`, `selection`, `model_tools`, `sessions`, `files`, `dialogs`). Next step: turn the mixins into separate objects one at a time, starting with the sketch editor.
+- [x] Split the large application module into focused UI, interaction, and document modules without changing behavior (mixins on MainWindow: `constraints`, `selection`, `model_tools`, `sessions`, `files`, `dialogs`).
+- [x] The sketch editor is an object of its own (`sketch_editor.SketchEditor`, `MainWindow.sketcher`): it holds what is being drawn and reaches the window through `win`; the window keeps its commands as one-line calls and `tool`/`pending` as properties.
+- [ ] Turn the next mixins into objects the same way: constraints, then the spline, chamfer and split sketch tools (which share the editor's state).
 - [ ] Review dependency licensing, including the SolveSpace/libslvs integration, and choose and document rCad's license before distributing builds.

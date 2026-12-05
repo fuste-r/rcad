@@ -292,7 +292,7 @@ class SelectionMixin:
         if button != Qt.LeftButton:
             return
         if self.mode == "sketch":
-            self._sketch_click(x, y, mods)
+            self.sketcher.click(x, y, mods)
             return
         v = self.view
         multi = bool(mods & Qt.ControlModifier)
@@ -378,7 +378,7 @@ class SelectionMixin:
             if hit[0] == "i":  # a reference image's frame
                 self.edit_reference_image(hit[1])
                 return
-            chain = self._sketch_chain(hit)
+            chain = self.sketcher.chain(hit)
             if not add:
                 v.sketch_sel.clear()
             v.sketch_sel |= chain
@@ -670,7 +670,7 @@ class SelectionMixin:
     def on_hover(self, x, y):
         if self.mode == "sketch":
             if self.tool != "select":
-                self._update_preview(x, y)
+                self.sketcher.update_preview(x, y)
                 return
             uv = self.view.sketch_uv(x, y)
             near = self.view.pick_sketch(x, y) is not None

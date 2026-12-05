@@ -67,10 +67,10 @@ class SplitToolMixin:
             except ValueError as e:
                 skipped.append(str(e))
                 continue
-            self._auto_constrain(result.keep)
+            self.sketcher.auto_constrain(result.keep)
             dropped += result.dropped
             pieces += len(at) + (0 if closed else 1)
-        self._show_trim([])
+        self.sketcher.show_trim([])
         if not pieces:
             why = skipped[0] if skipped else "there is nowhere to split it"
             self.statusBar().showMessage(f"Can't split {'it' if len(spots) == 1 else 'them'}: {why}.", 6000)
@@ -86,7 +86,7 @@ class SplitToolMixin:
         if dropped:
             names = sorted({self.CONSTRAINT_LABELS.get(k, k.replace('_', ' ').capitalize()) for k in dropped})
             msg += " Removed constraints that no longer applied: " + ", ".join(names) + "."
-        self._solve_sketch()
+        self.sketcher.solve()
         self.statusBar().showMessage(msg, 8000)
         return True
 

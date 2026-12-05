@@ -80,9 +80,9 @@ def test_drawing_one(w):
     sk = w.sketch
     w.set_tool("ellipse")
     assert "⬭ Ellipse" in [a.text() for a in w.tool_actions.values()]
-    w._draw_at(None, (10.0, 5.0))
-    w._draw_at(None, (40.0, 5.0))  # one axis: 30 long, along U
-    w._draw_at(None, (25.0, 17.0))  # 12 out from that axis
+    w.sketcher._draw_at(None, (10.0, 5.0))
+    w.sketcher._draw_at(None, (40.0, 5.0))  # one axis: 30 long, along U
+    w.sketcher._draw_at(None, (25.0, 17.0))  # 12 out from that axis
     assert sk.ellipses and w.tool == "select" and w.view.sketch_sel == {("e", 0)}
     (cu, cv), ra, rb, ang = sk.ellipse_geometry(0)
     assert (cu, cv, ra, rb, ang) == pytest.approx((10, 5, 30, 12, 0), abs=1e-6)
