@@ -6,7 +6,7 @@ import numpy as np
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QMessageBox
 
-from . import datum, holes, patterns, refs, threads
+from . import datum, holes, kernel, patterns, refs, threads
 from .dialogs import LoftDialog, SweepDialog
 from .kernel import MAX_TURNS, Document, Feature
 from .sketch import Sketch
@@ -420,6 +420,7 @@ class ModelToolsMixin:
             f.rot_axis = self._take_ref(f, v["rot_axis"])
 
         self._begin_session(title, items, f, new, apply)
+        self.gimbal_for(f, "move")  # arrows and rings on the model set these too
 
     def _mirror_session(self, f: Feature, title: str, new: bool):
         planes = self._plane_choices(f, new)
@@ -618,6 +619,71 @@ class ModelToolsMixin:
             return
         self._value_session(Feature("offset_face", value=1.0, ref_sigs=sigs), "Offset face", "Distance (+ out)",
                             new=True, lo=-1e5, hi=1e5, nonzero=True)
+
+    def tilt_face(self):
+        """Turn the selected flat face about one of its straight edges (the selected edge, if one of
+        the face's is selected too), the faces around it following."""
+        m = self.doc.mesh
+        faces = [k for k in self.view.sel_faces if m is not None and 0 <= k < len(m._face_shapes)]
+        shape = m._face_shapes[faces[0]] if len(faces) == 1 else None
+        if shape is None or shape.geom_type.name != "PLANE":
+            QMessageBox.information(self, "Tilt face", "Select one flat face (and, if you like, the edge of it "
+                                                       "to turn about).")
+            return
+        mid = None
+        for e in self.view.sel_edges:
+            if 0 <= e < len(m._edge_shapes) and any(m._edge_shapes[e].wrapped.IsSame(g.wrapped) for g in shape.edges()):
+                mid = tuple(map(float, m.edges[e].mid))
+        pivot = kernel.pivot_edge(shape, mid)
+        if pivot is None:
+            QMessageBox.information(self, "Tilt face", "That face has no straight edge to turn about.")
+            return
+        sigs = self._picked_face_sigs()
+        f = Feature("tilt_face", value=5.0, ref_sigs=sigs, edges=[tuple(map(float, tuple(pivot @ 0.5)))])
+        self._tilt_session(f, "Tilt face", new=True)
+
+    def _tilt_session(self, f: Feature, title: str, new: bool):
+        """The angle (> 0 leans the face out) and which of its straight edges it turns about; a ring on
+        that edge turns it too."""
+        i = next((k for k, x in enumerate(self.doc.features) if x is f), None)
+        part = self.doc.step_shapes(i)[0] if i is not None else self.doc.part
+        part = part if part is not None else self.doc.part
+        try:
+            shape = refs.resolve_any_face(refs.Topology(part), f.ref_sigs[0], "its face")
+        except Exception:
+            shape = None
+        mids, axes = [], []
+        if shape is not None:
+            n = np.asarray(tuple(shape.normal_at(shape.center())), float)
+            c = np.asarray(tuple(shape.center()), float)
+            for e in shape.edges():
+                if e.geom_type.name != "LINE":
+                    continue
+                m_ = np.asarray(tuple(e @ 0.5), float)
+                a = np.asarray(tuple((e @ 1) - (e @ 0)), float)
+                d = np.cross(a / np.linalg.norm(a), n)
+                if (c - m_) @ d < 0:
+                    d = -d
+                mids.append(tuple(map(float, m_)))
+                axes.append(np.cross(d, n))  # turning right-handed about it leans the face out
+        near = np.asarray(f.edges[0], float) if f.edges else None
+        cur = 0 if near is None or not mids else int(np.argmin([np.linalg.norm(np.asarray(q) - near) for q in mids]))
+        options = [(str(k), f"Edge {k + 1} of {len(mids)}") for k in range(len(mids))]
+        items = [Number("angle", "Tilt (+ out)", f.value, "angle", lo=-88.0, hi=88.0)]
+        if len(mids) > 1:
+            items.append(Choice("pivot", "About", options, str(cur)))
+
+        def apply(f, v):
+            f.value = v["angle"]
+            k = int(v.get("pivot", cur))
+            if mids:
+                f.edges = [mids[k]]
+                if self._gimbal is not None and self._gimbal["feature"] is f:
+                    self._gimbal["axis"] = axes[k]
+
+        self._begin_session(title, items, f, new, apply)
+        if mids:
+            self.gimbal_for(f, "tilt", axis=axes[cur])
 
     def delete_faces(self):
         """Remove the selected faces; the faces around them extend to close the gap."""

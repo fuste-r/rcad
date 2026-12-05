@@ -49,6 +49,7 @@ from .display import DisplayMixin
 from .hover_preview import HoverPreviewMixin
 from .variable_tags import VariableTagsMixin
 from .tutorial import TutorialMixin
+from .gimbal import GimbalMixin
 from .history_panel import HistoryPanelMixin
 from .section_view import SectionMixin
 from .sketch_transform_tools import SketchTransformMixin
@@ -61,7 +62,7 @@ __all__ = ['MainWindow', 'main', 'Document', 'SweepDialog', 'LoftDialog', 'Expre
 
 class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin, ModelToolsMixin, SessionsMixin,
                  ConstructionMixin, ShortcutsMixin, LooksMixin, RebuildMixin, HistoryPanelMixin, SplineToolMixin, ChamferToolMixin, SplitToolMixin, SavedViewsMixin, OnboardingMixin, NavigationMixin, DisplayMixin,
-                 HoverPreviewMixin, VariableTagsMixin, TutorialMixin, QMainWindow):
+                 HoverPreviewMixin, VariableTagsMixin, TutorialMixin, GimbalMixin, QMainWindow):
     def __init__(self):
         super().__init__()
         self.doc = Document()
@@ -314,6 +315,8 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
                 "rod, inside a hole"),
             act("⌫ Delete face", self.delete_faces, "Remove the selected faces (a fillet, chamfer, hole or "
                 "boss); the faces around them extend to close the gap"),
+            act("⟀ Tilt face", self.tilt_face, "Turn the selected flat face about one of its edges (with the "
+                "edge selected too: that one); the faces around it follow"),
             act("⇱ Offset face", self.offset_faces, "Move the selected faces (flat or curved) out or in; the faces "
                 "around them stretch to follow"),
             act("◐ Fillet", self.fillet, "Round the selected edges"),
@@ -427,6 +430,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
         self._init_hover_preview()
         self._init_variable_tags()
         self._init_tutorial()
+        self._init_gimbal()
         self.quick.hovered.connect(self.hover_tool)
         for (page, _), b in line.groups.items():  # tools in the model's lists preview too
             if page == "model":
@@ -917,6 +921,9 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
             return
         if f.kind == "thread":
             self._thread_session(f, "Edit thread", new=False)
+            return
+        if f.kind == "tilt_face":
+            self._tilt_session(f, "Edit tilt face", new=False)
             return
         if f.kind == "offset_face":
             self._value_session(f, "Edit offset face", "Distance (+ out)", new=False, lo=-1e5, hi=1e5, nonzero=True)

@@ -205,6 +205,19 @@ class ToolSettingsBar(QFrame):
         """A number's text as typed."""
         return self.fields[key].text()
 
+    def set_values(self, values: dict):
+        """Set numbers and choices from outside (a handle on the model), then preview once."""
+        for key, v in values.items():
+            if key in self.fields:
+                f = self.fields[key]
+                f.blockSignals(True)
+                f.set_value(v)
+                f.blockSignals(False)
+            elif key in self.choices and v in dict(self.choices[key][1].options):
+                self._set_choice(key, v)
+        self._update_tick()
+        self._changed()
+
     def show_item(self, key: str, visible: bool):
         """Show or hide one setting (and its label), e.g. one that doesn't apply to the choice made."""
         widget = self.fields.get(key) or (self.choices[key][0] if key in self.choices else None)

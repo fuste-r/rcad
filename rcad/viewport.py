@@ -10,7 +10,7 @@ from PySide6.QtGui import QColor, QFont, QImage, QPainter
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QRubberBand, QToolButton, QWidget
 
-from . import datum, display, navigation, viewcube
+from . import datum, display, gimbal, navigation, viewcube
 from .camera import Camera, FOV_TAN, point_segment_dist, ray_plane, ray_triangles
 from .kernel import MeshData
 from .sketch import Sketch
@@ -121,6 +121,7 @@ class Viewport(QOpenGLWidget):
     hovered = Signal(float, float)
     scrolled = Signal(float, float, int, object)  # x, y, angle delta, Qt.KeyboardModifier
     extrude_commit = Signal(float, tuple, tuple)  # distance_mm, center, normal
+    gimbal_dragged = Signal(str, float, str)  # handle key, mm or degrees since picked up, "start" | "move" | "end"
     offset_commit = Signal(float, int)  # distance_mm, the curved face dragged out (> 0) or in
     region_extrude = Signal(float, object)  # distance_mm, the target region_drag returned
     region_arrow_clicked = Signal(object)  # a click (no drag) on the regions' arrow: the target region_drag returned
@@ -232,6 +233,8 @@ class Viewport(QOpenGLWidget):
         self.op_buttons.chosen.connect(self.operation_chosen.emit)
         self.extrude_op = None  # the operation of the extrude whose size is in the box, or None
         self.fields = None  # FieldSet for sketch drawing tools, set by the app
+        self.gimbal_source = lambda: None  # what the gimbal shows (see gimbal.py), or None
+        self._gimbal_drag = None  # {"key", "start": (x, y)} while a gimbal handle is dragged
         self.paint_hooks = []  # callables run after each paint to keep overlays beside the model
         self.section = None  # the section view's cut: {"origin", "normal" (toward what is cut away)} or None
         self._section_drag = None  # (last screen point) while its arrow is dragged
@@ -593,6 +596,7 @@ class Viewport(QOpenGLWidget):
         self._draw_extrude_preview()
         self._draw_hover_preview()
         self._draw_region_arrow()
+        gimbal.draw(self)
         self._draw_sketch()
         self._draw_step_uses()
         section_view.draw_plane(self)
@@ -1118,6 +1122,12 @@ class Viewport(QOpenGLWidget):
             lbl.show()
             lbl.lower()  # under value boxes, quick buttons and other overlays
 
+    def gimbal_spec(self):
+        try:
+            return self.gimbal_source()
+        except Exception:
+            return None
+
     def _px_per_world(self, point) -> float:
         depth = max(1e-6, abs(float(np.dot(np.asarray(point, float) - self.camera.eye, self.camera.back))))
         return self.height() / (2.0 * depth * FOV_TAN)
@@ -1521,6 +1531,13 @@ class Viewport(QOpenGLWidget):
         if self._press is not None and e.buttons() & ~e.button():
             return  # another button joins one already held (a chord, as FreeCAD orbits): same drag
         self._cube_press = e.button() == Qt.LeftButton and viewcube.inside(p.x(), p.y(), self._cube_rect())
+        if e.button() == Qt.LeftButton and not self._cube_press:
+            key = gimbal.pick(self, p.x(), p.y())
+            if key is not None:  # a gimbal handle: drag it
+                self._gimbal_drag = {"key": key, "start": (p.x(), p.y())}
+                self.gimbal_dragged.emit(key, 0.0, "start")
+                self.update()
+                return
         if e.button() == Qt.LeftButton and not self._cube_press and section_view.near_handle(self, p.x(), p.y()):
             self._section_drag = (p.x(), p.y())  # the section's arrow: drag the cut along it
             return
@@ -1618,6 +1635,12 @@ class Viewport(QOpenGLWidget):
 
     def mouseMoveEvent(self, e):
         p = e.position()
+        if self._gimbal_drag is not None:
+            g, spec = self._gimbal_drag, self.gimbal_spec()
+            if spec is not None:
+                amount = gimbal.drag_amount(self, spec, g["key"], g["start"], (p.x(), p.y()))
+                self.gimbal_dragged.emit(g["key"], amount, "move")
+            return
         if self._section_drag is not None:
             amount = section_view.drag_amount(self, self._section_drag, (p.x(), p.y()))
             self._section_drag = (p.x(), p.y())
@@ -1975,6 +1998,11 @@ class Viewport(QOpenGLWidget):
         self.fillet_commit.emit(r, st["mids"], st["kind"])  # 0 rolls back a live preview
 
     def mouseReleaseEvent(self, e):
+        if self._gimbal_drag is not None:
+            g, self._gimbal_drag = self._gimbal_drag, None
+            self.gimbal_dragged.emit(g["key"], 0.0, "end")
+            self.update()
+            return
         if self._section_drag is not None:
             self._section_drag = None
             return

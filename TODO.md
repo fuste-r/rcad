@@ -65,7 +65,8 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 - [x] Hole tool with ISO screw presets (M2 to M12; plain, counterbore, countersink), through or to a depth, with editable sizes and positions measured from the nearest edges.
 - [x] Thread tool for round faces and holes, using the ISO coarse pitch by default, with a left-hand option and a lead-in at free ends.
 - [x] Delete a face, fillet, or chamfer so the neighbouring faces extend until they meet.
-- [ ] Move/rotate gimbals for bodies (with a Copy option) and for faces; replace a face with another surface.
+- [x] Move/rotate gimbals for bodies (with a Copy option) and for faces (Tilt face: a ring turns a flat face about one of its edges).
+- [ ] Move a face sideways or turn it about any axis; replace a face with another surface.
 - [x] Sketch polygon (any number of sides, stays regular) and sketch fillet (a corner rounded by a tangent arc with a radius dimension).
 - [x] Sketch move/rotate/scale (M) and linear and circular sketch patterns (Shift+P) whose copies stay tied to the original.
 - [x] Sketch splines through points (closed loops, tangent to a line at an end, DXF/SVG in and out).

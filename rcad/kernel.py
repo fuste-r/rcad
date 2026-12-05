@@ -18,7 +18,8 @@ from OCP.BRepExtrema import BRepExtrema_DistShapeShape
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Defeaturing
 from OCP.BRepOffset import BRepOffset_MakeOffset, BRepOffset_Skin
 from OCP.GeomAbs import GeomAbs_Intersection
-from OCP.gp import gp_Pnt
+from OCP.BRepOffsetAPI import BRepOffsetAPI_DraftAngle
+from OCP.gp import gp_Dir, gp_Pln, gp_Pnt
 
 from . import construction, holes, imports, patterns, projection, refs, threads
 from .sketch import Sketch, SketchPlane
@@ -26,7 +27,8 @@ from .units import MM, UNITS, Unit
 
 FORMAT_VERSION = 1
 KINDS = ("sketch", "extrude", "revolve", "sweep", "loft", "pushpull", "fillet", "chamfer", "move", "mirror", "split", "combine",
-         "hole", "shell", "thicken", "offset_face", "thread", "delete_face", "pattern", "plane", "axis", "import")
+         "hole", "shell", "thicken", "offset_face", "thread", "delete_face", "pattern", "plane", "axis", "import",
+         "tilt_face")
 
 
 @dataclass
@@ -116,6 +118,8 @@ class Feature:
             return f"Shell {unit.fmt(abs(self.value))} {side}, {len(self.ref_sigs)} open face(s)"
         if self.kind == "delete_face":
             return f"Delete face x{len(self.ref_sigs)}"
+        if self.kind == "tilt_face":
+            return f"Tilt face {'out' if self.value >= 0 else 'in'} {abs(self.value):g} deg"
         if self.kind == "offset_face":
             return f"Offset face {'+' if self.value >= 0 else '-'}{unit.fmt(abs(self.value))} x{len(self.ref_sigs)}"
         if self.kind == "thicken":
@@ -202,6 +206,18 @@ class Feature:
                        keep=d.get("keep", "both"), op=d.get("op", "union"), thread=d.get("thread"),
                        new_body=bool(d.get("new_body", False)), folder=str(d.get("folder") or ""),
                        exprs={k: list(v) for k, v in (d.get("exprs") or {}).items()})
+
+
+def pivot_edge(face, near=None):
+    """The straight edge of `face` nearest point `near` (its middle), or the longest one; None if
+    the face has no straight edge."""
+    lines = [e for e in face.edges() if e.geom_type == GeomType.LINE]
+    if not lines:
+        return None
+    if near is None:
+        return max(lines, key=lambda e: e.length)
+    p = np.asarray(near, float)
+    return min(lines, key=lambda e: float(np.linalg.norm(np.asarray(_vec(e @ 0.5), float) - p)))
 
 
 def _round_room(face, value: float):
@@ -1217,6 +1233,8 @@ class Document:
             return self._shell(part, f)
         if f.kind == "offset_face":
             return self._offset_faces(part, f)
+        if f.kind == "tilt_face":
+            return self._tilt_face(part, f)
         if f.kind == "thread":
             return self._thread(part, f)
         if f.kind == "delete_face":
@@ -1612,6 +1630,54 @@ class Document:
                 raise ValueError(f"can't move {'that face' if len(picked) == 1 else 'those faces'} {how}")
             out[k] = new
         return out[0] if len(out) == 1 else Compound(out)  # bodies stay apart
+
+    @staticmethod
+    def _tilt_face(part, f: Feature):
+        """Turn the picked flat face `value` degrees about one of its straight edges (the one nearest
+        f.edges[0]; > 0 leans it out of the body, < 0 in), the faces around it following."""
+        if abs(f.value) < 1e-9:
+            raise ValueError("the angle must not be zero")
+        if abs(f.value) >= 89:
+            raise ValueError("the angle must be less than 89 degrees")
+        if len(f.ref_sigs) != 1:
+            raise ValueError("pick one flat face")
+        face = Document._picked_faces(part, f)[0]
+        if face.geom_type != GeomType.PLANE:
+            raise ValueError("only a flat face can be tilted")
+        pivot = pivot_edge(face, f.edges[0] if f.edges else None)
+        if pivot is None:
+            raise ValueError("the face has no straight edge to turn about")
+        f.edges = [tuple(map(float, _vec(pivot @ 0.5)))]  # follow the edge
+        a = np.asarray(_vec((pivot @ 1) - (pivot @ 0)), float)
+        a /= np.linalg.norm(a)
+        c = np.asarray(_vec(face.center()), float)
+        n = np.asarray(_vec(face.normal_at(face.center())), float)
+        m = np.asarray(_vec(pivot @ 0.5), float)
+        d = np.cross(a, n)
+        if (c - m) @ d < 0:
+            d = -d  # from the edge across the face
+        solids = part.solids()
+        k = next((k for k, s in enumerate(solids) if any(face.wrapped.IsSame(g.wrapped) for g in s.faces())), None)
+        if k is None:
+            raise ValueError("its face is on no body")
+        body = solids[k]
+        how = f"{'out' if f.value > 0 else 'in'} by {abs(f.value):g} deg"
+        try:
+            dr = BRepOffsetAPI_DraftAngle(body.wrapped)
+            dr.Add(face.wrapped, gp_Dir(*map(float, d)), math.radians(-f.value),
+                   gp_Pln(gp_Pnt(*map(float, m)), gp_Dir(*map(float, d))), True)
+            ok = dr.AddDone()
+            if ok:
+                dr.Build()
+                got = [q for q in Shape.cast(dr.Shape()).solids() if q.volume > 1e-9] if dr.IsDone() else []
+                ok = len(got) == 1 and got[0].is_valid
+        except Exception:
+            ok = False
+        if not ok:
+            raise ValueError(f"can't tilt that face {how}: the faces around it can't follow (try a smaller angle)")
+        out = list(solids)
+        out[k] = got[0]
+        return out[0] if len(out) == 1 else Compound(out)
 
     @staticmethod
     def _shell(part, f: Feature):

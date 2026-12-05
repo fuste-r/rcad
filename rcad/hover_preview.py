@@ -10,7 +10,7 @@ from __future__ import annotations
 import numpy as np
 from PySide6.QtCore import QTimer
 
-from .kernel import Feature
+from .kernel import Feature, pivot_edge
 
 DELAY_MS = 150  # the pointer has to rest on a button this long before the preview is built
 SAMPLES = 24  # points along each curved edge drawn
@@ -73,6 +73,12 @@ class HoverPreviewMixin:
             if info.normal is None:
                 return Feature("offset_face", value=1.0, ref_sigs=self._picked_face_sigs())
             return Feature("pushpull", value=5.0, face=(tuple(map(float, info.center)), tuple(map(float, info.normal))))
+        if name in ("tilt", "tilt face") and len(faces) == 1 and mesh._face_shapes[faces[0]].geom_type.name == "PLANE":
+            pivot = pivot_edge(mesh._face_shapes[faces[0]])
+            if pivot is None:
+                return None
+            return Feature("tilt_face", value=5.0, ref_sigs=self._picked_face_sigs(),
+                           edges=[tuple(map(float, tuple(pivot @ 0.5)))])
         if name in ("offset", "offset face") and faces:
             return Feature("offset_face", value=1.0, ref_sigs=self._picked_face_sigs())
         if name in ("thicken", "shell") and faces:

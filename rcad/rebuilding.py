@@ -42,6 +42,8 @@ class _BusyFilter(QObject):
         if obj is win._stop_button:
             return False
         if obj is win.view:
+            if getattr(win.view, "_gimbal_drag", None) is not None:  # a gimbal drag: let it end, skip moves
+                return t != QEvent.MouseButtonRelease
             return self._camera(event, t)
         return t != QEvent.MouseMove  # hovering elsewhere is harmless; clicks wait
 
