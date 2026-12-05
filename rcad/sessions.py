@@ -7,6 +7,10 @@ import copy
 from . import holes, patterns
 from .kernel import Feature
 from .tool_bar import Choice, Number
+from .typed_values import evaluate_kept, keepable, names_variable
+
+# step sizes that can keep typed text naming variables, and follow them (see Feature.exprs)
+EXPR_KEYS = {"value": "value", "distance": "value", "taper": "taper", "pitch": "pitch"}
 
 
 class SessionsMixin:
@@ -155,7 +159,11 @@ class SessionsMixin:
         snapshot = {k: copy.deepcopy(getattr(f, k)) for k in ("value", "cut", "auto", "axis", "offset", "angle",
                                                               "rot_axis", "plane", "copy", "hole", "face", "pattern",
                                                               "datum", "datum_ref", "taper", "keep",
-                                                              "new_body", "op", "ref_sigs", "thread")}
+                                                              "new_body", "op", "ref_sigs", "thread", "exprs")}
+        for item in items:  # a size typed with variables shows its formula again
+            attr = self._expr_attr(f, item)
+            if attr is not None and attr in f.exprs:
+                item.text = f.exprs[attr][0]
         if new:
             self.doc.add(f)
 
@@ -168,6 +176,7 @@ class SessionsMixin:
                 if err:
                     return err
             apply(f, values)
+            self._keep_exprs(f, items)
             f.version += 1
             self.rebuild()
             i = index()
@@ -191,6 +200,43 @@ class SessionsMixin:
             self.rebuild()
 
         self._open_session(title, items, preview, check, restore, (lambda: done(f)) if done else None)
+
+    @staticmethod
+    def _expr_attr(f: Feature, item) -> str | None:
+        """The step size a settings-bar number sets, or None (it keeps no formula)."""
+        if not isinstance(item, Number) or item.quantity not in ("length", "angle"):
+            return None
+        if item.key == "angle":
+            attr = {"revolve": "value", "move": "angle"}.get(f.kind)
+        else:
+            attr = EXPR_KEYS.get(item.key)
+        if attr is None or abs(getattr(f, attr) - item.value) > 1e-9:
+            return None  # (shown with another sign, or not that size after all)
+        return attr
+
+    def _keep_exprs(self, f: Feature, items):
+        """Sizes typed with variables are kept as text so they follow the variables; a size typed
+        as a plain number (or changed otherwise) forgets its formula."""
+        variables = self.doc.variables
+        for item in items:
+            field = self.tool_bar.fields.get(item.key)
+            if field is None or not isinstance(item, Number) or item.quantity not in ("length", "angle"):
+                continue
+            item.value = field.value() if field.value() is not None else item.value
+            attr = self._expr_attr(f, item)
+            if attr is None:
+                continue
+            text = field.text()
+            if variables and names_variable(text, variables):
+                f.exprs[attr] = [keepable(text, self.unit, item.quantity), item.quantity]
+            else:
+                f.exprs.pop(attr, None)
+        for attr, (text, quantity) in list(f.exprs.items()):
+            try:
+                if abs(evaluate_kept(text, variables, quantity) - getattr(f, attr)) > 1e-6:
+                    del f.exprs[attr]
+            except ValueError:
+                del f.exprs[attr]
 
     def _open_session(self, title, items, preview, check, restore, done=None):
         """preview(values) -> error or None; check() -> error or None; restore() undoes everything."""

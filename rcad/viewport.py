@@ -2226,31 +2226,8 @@ class Viewport(QOpenGLWidget):
                     continue  # an offset's distances: one label edits them all
                 groups.add(c.group)
             try:
-                if c.kind == "distance":
-                    a, b = self.sketch.points[c.refs[0]], self.sketch.points[c.refs[1]]
-                    mid = ((a[0]+b[0])/2, (a[1]+b[1])/2)
-                elif c.kind == "spacing":
-                    p = self.sketch.points[c.refs[0]]
-                    a = self.sketch.points[self.sketch.lines[c.refs[1]][0]]
-                    bb = self.sketch.points[self.sketch.lines[c.refs[1]][1]]
-                    ax, ay = a; bx, by = bb
-                    px_, py_ = p
-                    t = ((px_-ax)*(bx-ax)+(py_-ay)*(by-ay))/( (bx-ax)**2+(by-ay)**2 + 1e-12)
-                    t=max(0,min(1,t))
-                    foot=(ax+t*(bx-ax), ay+t*(by-ay))
-                    mid=((p[0]+foot[0])/2,(p[1]+foot[1])/2)
-                elif c.kind == "diameter":
-                    center = self.sketch.points[self.sketch.circles[c.refs[0]][0]]
-                    mid = (center[0]+0.5, center[1])
-                elif c.kind == "radius_gap":  # between the circles, on their right
-                    (cc, r0), (_, r1) = (self.sketch.circles[i] for i in c.refs)
-                    centre = self.sketch.points[cc]
-                    mid = (centre[0] + (r0 + r1) / 2, centre[1])
-                elif c.kind == "radius":
-                    mid = self.sketch.arc_polyline(c.refs[0], 3)[1]  # the arc's middle
-                elif c.kind == "angle":
-                    mid = _angle_spot(self.sketch, *c.refs)
-                else:
+                mid = dimension_spot(self.sketch, c)
+                if mid is None:
                     continue
                 pt = np.array(pl.to3d(*mid), dtype=float).reshape(1,3)
                 sx, sy = self.camera.project(pt, w, h)[0][:2]
@@ -2293,6 +2270,37 @@ class Viewport(QOpenGLWidget):
         else:
             self.camera.zoom(steps)
         self.update()
+
+
+def dimension_spot(sk, c):
+    """Where (sketch u, v) dimension `c` shows its value, or None for kinds without a label."""
+    if c.kind == "distance":
+        a, b = sk.points[c.refs[0]], sk.points[c.refs[1]]
+        mid = ((a[0]+b[0])/2, (a[1]+b[1])/2)
+    elif c.kind == "spacing":
+        p = sk.points[c.refs[0]]
+        a = sk.points[sk.lines[c.refs[1]][0]]
+        bb = sk.points[sk.lines[c.refs[1]][1]]
+        ax, ay = a; bx, by = bb
+        px_, py_ = p
+        t = ((px_-ax)*(bx-ax)+(py_-ay)*(by-ay))/( (bx-ax)**2+(by-ay)**2 + 1e-12)
+        t=max(0,min(1,t))
+        foot=(ax+t*(bx-ax), ay+t*(by-ay))
+        mid=((p[0]+foot[0])/2,(p[1]+foot[1])/2)
+    elif c.kind == "diameter":
+        center = sk.points[sk.circles[c.refs[0]][0]]
+        mid = (center[0]+0.5, center[1])
+    elif c.kind == "radius_gap":  # between the circles, on their right
+        (cc, r0), (_, r1) = (sk.circles[i] for i in c.refs)
+        centre = sk.points[cc]
+        mid = (centre[0] + (r0 + r1) / 2, centre[1])
+    elif c.kind == "radius":
+        mid = sk.arc_polyline(c.refs[0], 3)[1]  # the arc's middle
+    elif c.kind == "angle":
+        mid = _angle_spot(sk, *c.refs)
+    else:
+        return None
+    return mid
 
 
 def _angle_spot(sk, l0, l1):

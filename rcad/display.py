@@ -56,7 +56,11 @@ class DisplayMixin:
         self.smooth_action = QAction("Smooth shading", self, checkable=True)
         self.smooth_action.setToolTip("Shade curved faces smoothly (off: show their facets)")
         self.smooth_action.triggered.connect(lambda on: self.set_display(smooth=on))
-        out += [None, self.smooth_action]
+        self.var_tags_action = QAction("Variable tags", self, checkable=True, checked=True)
+        self.var_tags_action.setToolTip("Show a tag wherever a variable acts on the model (click it to type a "
+                                        "value, drag it sideways to change it)")
+        self.var_tags_action.triggered.connect(self.set_variable_tags)
+        out += [None, self.smooth_action, self.var_tags_action]
         self._sync_display_menu()
         return out
 
@@ -66,6 +70,11 @@ class DisplayMixin:
         for key, a in self.display_style_actions.items():
             a.setChecked(self.view.style == key)
         self.smooth_action.setChecked(self.view.smooth)
+
+    def set_variable_tags(self, on: bool):
+        self.show_variable_tags = bool(on)
+        self._var_key = None
+        self.view.update()
 
     def set_display(self, style: str | None = None, smooth: bool | None = None, save: bool = True):
         self.view.set_display(style, smooth)

@@ -69,6 +69,8 @@ class Feature:
     new_body: bool = False  # extrude/revolve: a body of its own, kept apart even where it overlaps others
     op: str = "union"  # combine: "union", "subtract" (the rest from the first body) or "intersect"; `copy` keeps the tools
     folder: str = ""  # the history folder it is in (a key of Document.folders), "" for none
+    # sizes typed with variables, kept so they follow them: {attribute: [text, "length" | "angle"]}
+    exprs: dict = field(default_factory=dict)
 
     def label(self, unit: Unit = MM) -> str:
         if self.kind == "sketch":
@@ -171,6 +173,8 @@ class Feature:
             d["new_body"] = True
         if self.folder:
             d["folder"] = self.folder
+        if self.exprs:
+            d["exprs"] = {k: list(v) for k, v in self.exprs.items()}
         if self.sketch:
             d["sketch"] = self.sketch.to_dict()
         return d
@@ -196,7 +200,8 @@ class Feature:
                        datum_ref=d.get("datum_ref", -1), imported=d.get("imported"), taper=float(d.get("taper", 0.0)),
                        pitch=float(d.get("pitch", 0.0)),
                        keep=d.get("keep", "both"), op=d.get("op", "union"), thread=d.get("thread"),
-                       new_body=bool(d.get("new_body", False)), folder=str(d.get("folder") or ""))
+                       new_body=bool(d.get("new_body", False)), folder=str(d.get("folder") or ""),
+                       exprs={k: list(v) for k, v in (d.get("exprs") or {}).items()})
 
 
 def _round_room(face, value: float):
@@ -643,6 +648,66 @@ class Document:
     # history folders: {id: {"name", "open"}}; a folder's steps (Feature.folder == id) are always in a row
     folders: dict = field(default_factory=dict)
     views: dict = field(default_factory=dict)  # saved views: name -> Camera.state()
+
+    def follow_variables(self, variables: dict[str, float]) -> list[int]:
+        """Take new variable values: every sketch dimension and step size typed with them follows
+        (the sketches are solved again). Raises ValueError (and changes nothing) when a sketch can't
+        be solved with them or a size can't be worked out. Returns the steps that changed."""
+        from .typed_values import evaluate_kept
+        solved, sizes = [], []
+        for i, f in enumerate(self.features):
+            if f.kind == "sketch" and f.sketch is not None:
+                sk = Sketch.from_dict(f.sketch.to_dict())
+                sk.variables = variables
+                if not sk.solve():
+                    raise ValueError(f"{f.name or 'a sketch'}: {sk.status}")
+                solved.append((i, sk))
+            for attr, (text, quantity) in f.exprs.items():
+                try:
+                    sizes.append((i, attr, evaluate_kept(text, variables, quantity)))
+                except ValueError as error:
+                    raise ValueError(f"step {i}: {text}: {error}") from None
+        self.variables = variables
+        changed = set()
+        for i, new in solved:
+            sk = self.features[i].sketch
+            sk.variables = variables
+            moved = sk.points != [list(p) for p in new.points] or list(sk.circles) != list(new.circles)
+            sk.points = [list(p) for p in new.points]
+            sk.circles = list(new.circles)
+            for c, t in zip(sk.constraints, new.constraints):
+                if c.value != t.value:
+                    moved = True
+                c.value = t.value  # dimensions that follow the variables
+            sk.status, sk.dof = new.status, new.dof
+            if moved:
+                sk.version += 1
+                changed.add(i)
+        for i, attr, value in sizes:
+            f = self.features[i]
+            if abs(getattr(f, attr) - value) > 1e-12:
+                setattr(f, attr, value)
+                f.version += 1
+                changed.add(i)
+        return sorted(changed)
+
+    def variable_uses(self) -> dict[str, list[tuple[int, int | None]]]:
+        """Where each variable acts: {name: [(step, constraint index) for a sketch dimension, or
+        (step, None) for a step's size]}, in history order."""
+        from .typed_values import names_variable
+        uses: dict[str, list] = {n: [] for n in self.variables}
+        for i, f in enumerate(self.features):
+            if f.kind == "sketch" and f.sketch is not None:
+                for cid, c in enumerate(f.sketch.constraints):
+                    if c.expression is not None:
+                        for n in self.variables:
+                            if names_variable(c.expression, {n: 0}):
+                                uses[n].append((i, cid))
+            for text, _ in f.exprs.values():
+                for n in self.variables:
+                    if names_variable(text, {n: 0}) and (i, None) not in uses[n]:
+                        uses[n].append((i, None))
+        return uses
 
     def uses(self, i: int) -> list[int]:
         """The steps step i is built from (its profile, sweep path, loft sections, the steps a pattern

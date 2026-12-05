@@ -47,6 +47,7 @@ from .onboarding import OnboardingMixin
 from .navigation import NavigationMixin
 from .display import DisplayMixin
 from .hover_preview import HoverPreviewMixin
+from .variable_tags import VariableTagsMixin
 from .history_panel import HistoryPanelMixin
 from .section_view import SectionMixin
 from .sketch_transform_tools import SketchTransformMixin
@@ -59,7 +60,7 @@ __all__ = ['MainWindow', 'main', 'Document', 'SweepDialog', 'LoftDialog', 'Expre
 
 class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin, ModelToolsMixin, SessionsMixin,
                  ConstructionMixin, ShortcutsMixin, LooksMixin, RebuildMixin, HistoryPanelMixin, SplineToolMixin, ChamferToolMixin, SplitToolMixin, SavedViewsMixin, OnboardingMixin, NavigationMixin, DisplayMixin,
-                 HoverPreviewMixin, QMainWindow):
+                 HoverPreviewMixin, VariableTagsMixin, QMainWindow):
     def __init__(self):
         super().__init__()
         self.doc = Document()
@@ -419,6 +420,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
         # quick buttons beside the selection
         self.quick = QuickButtons(self.view)
         self._init_hover_preview()
+        self._init_variable_tags()
         self.quick.hovered.connect(self.hover_tool)
         for (page, _), b in line.groups.items():  # tools in the model's lists preview too
             if page == "model":
@@ -474,33 +476,22 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
         dialog = VariablesDialog(self, self.doc.variables)
         if not dialog.exec():
             return
-        variables = dialog.variables()
-        solved_sketches = []
-        try:
-            for feature in self.doc.features:
-                if feature.kind != "sketch" or feature.sketch is None:
-                    continue
-                sketch = Sketch.from_dict(feature.sketch.to_dict())
-                sketch.variables = variables
-                if not sketch.solve():
-                    raise ValueError(sketch.status)
-                solved_sketches.append((feature.sketch, sketch))
-        except Exception as error:
-            QMessageBox.warning(self, "Invalid variables", str(error))
-            return
+        self.set_variables(dialog.variables())
 
-        self._push_undo()
-        self.doc.variables = variables
-        for sketch, solved in solved_sketches:
-            sketch.variables = variables
-            sketch.points = [list(point) for point in solved.points]
-            sketch.circles = list(solved.circles)
-            for c, t in zip(sketch.constraints, solved.constraints):
-                c.value = t.value  # dimensions that follow the variables
-            sketch.status = solved.status
-            sketch.dof = solved.dof
-            sketch.version += 1
+    def set_variables(self, variables: dict[str, float]) -> bool:
+        """New variable values: the dimensions and step sizes typed with them follow. One undo step.
+        False (nothing changed, the reason in a message) if a sketch can't be solved with them."""
+        self._settle_session()
+        before = self.doc.to_dict()
+        try:
+            self.doc.follow_variables(dict(variables))
+        except ValueError as error:
+            QMessageBox.warning(self, "Invalid variables", str(error))
+            return False
+        self._undo.append(before)
+        self._redo.clear()
         self.rebuild()
+        return True
 
     # ---- state / refresh
     def set_mode(self, mode):
@@ -694,6 +685,12 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
         return {"lines": lines, "points": points, "sketches": sketches}
 
     def eventFilter(self, obj, event):
+        if obj is not None and obj is getattr(self, "_var_editor", None):
+            if event.type() == QEvent.KeyPress and self._variable_editor_key(event):
+                return True
+            if event.type() == QEvent.FocusOut:
+                self.close_variable_editor()
+            return False
         if obj is self.features.viewport() and event.type() == QEvent.Leave:
             self.show_step(None)
         return super().eventFilter(obj, event)
