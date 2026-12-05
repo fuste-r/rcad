@@ -1068,7 +1068,8 @@ class Document:
                     continue
                 look["sig"] = refs.body_signature(solids[b])  # follow it
                 out[b] = {"color": look.get("color"), "alpha": float(look.get("alpha", 1.0)),
-                          **({"hidden": True} if look.get("hidden") else {})}
+                          **({"hidden": True} if look.get("hidden") else {}),
+                          **({"material": look["material"]} if look.get("material") else {})}
         self._looks_for = (part, out)
         return out
 
@@ -1082,17 +1083,19 @@ class Document:
 
     def set_look(self, body: int, **change) -> None:
         """Change body's look (color=[r, g, b] or None for the default, alpha=1 opaque .. 0.1,
-        hidden: not shown); a look back to the default is dropped."""
+        hidden: not shown, material: a rendering.MATERIALS key or None); a look back to the default
+        is dropped."""
         solids = self.part.solids()
         current = self.body_looks()
         scale = max(float(self.part.bounding_box().diagonal), 1e-6)
         self.looks = [lk for lk in self.looks if self._find_body(solids, lk["sig"], scale) != body]
-        look = {"color": None, "alpha": 1.0, "hidden": False}
+        look = {"color": None, "alpha": 1.0, "hidden": False, "material": None}
         look.update(current.get(body, {}))
         look.update(change)
-        if look["color"] is not None or look["alpha"] < 1.0 or look["hidden"]:
+        if look["color"] is not None or look["alpha"] < 1.0 or look["hidden"] or look["material"]:
             self.looks.append({"sig": refs.body_signature(solids[body]), "color": look["color"],
-                               "alpha": float(look["alpha"]), **({"hidden": True} if look["hidden"] else {})})
+                               "alpha": float(look["alpha"]), **({"hidden": True} if look["hidden"] else {}),
+                               **({"material": look["material"]} if look["material"] else {})})
         self._looks_for = (None, None)
 
     def step_inputs(self, i: int) -> dict:

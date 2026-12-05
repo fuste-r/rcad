@@ -11,6 +11,7 @@ STYLES = {
     "shaded": "Shaded",
     "hidden_lines": "Hidden lines (edges behind dashed)",
     "wireframe": "Wireframe",
+    "rendered": "Rendered (materials, lights and a shadow)",
 }
 DEFAULT = "shaded_edges"
 
@@ -60,7 +61,11 @@ class DisplayMixin:
         self.var_tags_action.setToolTip("Show a tag wherever a variable acts on the model (click it to type a "
                                         "value, drag it sideways to change it)")
         self.var_tags_action.triggered.connect(self.set_variable_tags)
-        out += [None, self.smooth_action, self.var_tags_action]
+        self.save_image_action = QAction("📷 Save image…", self)
+        self.save_image_action.setToolTip("Save the view as a picture (PNG or JPEG), without the view cube and axes; "
+                                          "Rendered style makes it look its best")
+        self.save_image_action.triggered.connect(lambda: self.save_view_image())
+        out += [None, self.smooth_action, self.var_tags_action, None, self.save_image_action]
         self._sync_display_menu()
         return out
 

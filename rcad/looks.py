@@ -2,10 +2,12 @@
 undo); isolating is only how the model is viewed, and Esc ends it."""
 from __future__ import annotations
 
-from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QColorDialog
+import os
 
-from . import refs
+from PySide6.QtGui import QAction, QColor, QCursor
+from PySide6.QtWidgets import QColorDialog, QFileDialog, QMenu, QMessageBox
+
+from . import refs, rendering
 
 SEE_THROUGH = 0.35  # the opacity of a see-through body
 PALETTE = ["#d9534f", "#f0ad4e", "#f2d64b", "#5cb85c", "#3fb6a8", "#4a90d9", "#8e6bd1", "#d46aa8",
@@ -22,6 +24,8 @@ class LooksMixin:
         looks = self.doc.body_looks()
         clear = bool(bodies) and all(looks.get(b, {}).get("alpha", 1.0) < 1.0 for b in bodies)
         tools = [("🎨 Colour…", self.colour_bodies, "Give the selected bodies a colour (saved with the project)"),
+                 ("✨ Material…", self.choose_material, "Plastic, rubber, metals, wood or glass: its colour, shine and "
+                  "see-through (◩ Display → Rendered shows them best)"),
                  ("● Opaque" if clear else "◐ See-through", self.toggle_see_through,
                   "Make the selected bodies solid again" if clear else
                   "Make the selected bodies see-through, to work on what is behind them")]
@@ -64,7 +68,50 @@ class LooksMixin:
         self._change_looks(alpha=1.0 if clear else SEE_THROUGH)
 
     def default_look(self):
-        self._change_looks(color=None, alpha=1.0)
+        self._change_looks(color=None, alpha=1.0, material=None)
+
+    def choose_material(self):
+        """A menu of materials at the pointer for the selected bodies."""
+        bodies = self._selected_bodies()
+        if not bodies:
+            return
+        now = self.doc.body_looks().get(bodies[0], {}).get("material") or rendering.DEFAULT
+        menu = QMenu(self)
+        for key, (label, *_rest) in rendering.MATERIALS.items():
+            a = QAction(label, menu, checkable=True, checked=key == now)
+            a.triggered.connect(lambda _=False, k=key: self.set_body_material(k))
+            menu.addAction(a)
+        self.material_menu = menu
+        menu.popup(QCursor.pos())
+
+    def set_body_material(self, key: str):
+        """Give the selected bodies a material (its colour shows unless a body has its own colour)."""
+        if key not in rendering.MATERIALS:
+            raise ValueError(f"no material {key!r}")
+        self._change_looks(material=None if key == rendering.DEFAULT else key)
+        self.statusBar().showMessage(f"Material: {rendering.name(key)}. ◩ Display → Rendered shows its shine.", 5000)
+
+    def save_view_image(self, path: str | None = None) -> bool:
+        """📷 The view as a PNG (or JPEG), without the view cube, axes and tool buttons."""
+        if path is None:
+            start = os.path.splitext(self.path)[0] + ".png" if self.path else "model.png"
+            path, _ = QFileDialog.getSaveFileName(self, "Save image", start, "PNG image (*.png);;JPEG image (*.jpg)")
+            if not path:
+                return False
+            if not os.path.splitext(path)[1]:
+                path += ".png"
+        v = self.view
+        v.capturing = True
+        try:
+            img = v.grabFramebuffer()
+        finally:
+            v.capturing = False
+            v.update()
+        if img.isNull() or not img.save(path):
+            QMessageBox.warning(self, "Save image", f"Can't save the image to {path}.")
+            return False
+        self.statusBar().showMessage(f"Saved {os.path.basename(path)} ({img.width()} × {img.height()}).", 5000)
+        return True
 
     def isolate_bodies(self):
         bodies = self._selected_bodies()

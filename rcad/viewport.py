@@ -16,7 +16,7 @@ from .kernel import MeshData
 from .sketch import Sketch
 from .theme import LIGHT, Theme
 from .units import MM, Unit
-from . import reference_images_gl, section_view
+from . import reference_images_gl, rendering, section_view
 from .value_box import ValueBox, format_angle
 
 DRAG_PX = 4
@@ -197,6 +197,7 @@ class Viewport(QOpenGLWidget):
         self.nav = navigation.Settings()  # which mouse buttons orbit, pan and zoom (see navigation)
         self.pivot = None  # a world point orbits turn about instead of the target (set with O)
         self.style, self.smooth = display.load()  # how the model is drawn (see display.STYLES)
+        self.capturing = False  # drawing for a saved image: no view cube, axes or pivot
         self._flat_norms = self._smooth_norms = np.zeros((0, 3), np.float32)
         self._drag_pivot = None  # what the current orbit drag turns about
         self._box_origin = None  # screen point a selection box is drawn from, while one may start
@@ -312,22 +313,33 @@ class Viewport(QOpenGLWidget):
         theme change."""
         key = (self.theme.model, id(self.mesh))
         if self._looks is not None and self._looks[0] == key:
-            return self._looks[1:]
+            return self._looks[1:4]
         n = len(self._tri_body)
         rgba = np.empty((n, 4), np.float32)
         rgba[:, :3], rgba[:, 3] = self.theme.model, 1.0
+        mats = np.full(n, rendering.DEFAULT, object)
         for b, look in self.body_looks.items():
             on = self._tri_body == b
-            if look.get("color") is not None:
-                rgba[on, :3] = look["color"]
-            rgba[on, 3] = look.get("alpha", 1.0)
+            _name, mat_colour, _s, _sh, mat_alpha = rendering.material(look.get("material"))
+            colour = look.get("color") if look.get("color") is not None else mat_colour
+            if colour is not None:
+                rgba[on, :3] = colour
+            rgba[on, 3] = min(look.get("alpha", 1.0), mat_alpha)
+            mats[on] = look.get("material") or rendering.DEFAULT
         shown = ~np.isin(self._tri_body, np.array(sorted(self.hidden_bodies), int))
         clear = shown & (rgba[:, 3] < 1.0)
         ids = lambda tris: (tris[:, None] * 3 + np.arange(3)).reshape(-1).astype(np.uint32)
         colours = np.ascontiguousarray(np.repeat(rgba, 3, axis=0))
         opaque, see = ids(np.where(shown & ~clear)[0]), ids(np.where(clear)[0])
-        self._looks = (key, colours, opaque, see)
+        groups = {m: (ids(np.where(shown & ~clear & (mats == m))[0]), ids(np.where(clear & (mats == m))[0]))
+                  for m in sorted(set(mats.tolist()))}
+        self._looks = (key, colours, opaque, see, groups)
         return colours, opaque, see
+
+    def material_groups(self) -> dict:
+        """{material: (opaque vertex ids, see-through vertex ids)} for the shown bodies."""
+        self._look_arrays()
+        return self._looks[4]
 
     def frame_all(self):
         if self.mesh is not None and len(self.mesh.verts):
@@ -602,11 +614,16 @@ class Viewport(QOpenGLWidget):
         GL.glMatrixMode(GL.GL_MODELVIEW)
         GL.glLoadIdentity()
         GL.glLightfv(GL.GL_LIGHT0, GL.GL_POSITION, (0.3, 0.5, 1.0, 0.0))
+        rendered = self.style == "rendered"
+        if rendered:
+            rendering.draw_backdrop(self)
         GL.glLoadMatrixf(view.T.astype(np.float32))
 
-        self._draw_grid()
+        if not rendered:
+            self._draw_grid()
         self._draw_model()
-        self._draw_planes()
+        if not rendered or self.sketch is not None:  # (a rendered model alone: no planes or sketches)
+            self._draw_planes()
         self._draw_extrude_preview()
         self._draw_hover_preview()
         self._draw_region_arrow()
@@ -614,6 +631,8 @@ class Viewport(QOpenGLWidget):
         self._draw_sketch()
         self._draw_step_uses()
         section_view.draw_plane(self)
+        if self.capturing:  # a saved image: the model only
+            return
         self._draw_origin()
         self._draw_pivot()
         self._draw_cube()
@@ -686,6 +705,12 @@ class Viewport(QOpenGLWidget):
             GL.glEnable(GL.GL_LIGHTING)
         elif style == "wireframe":
             see = np.zeros(0, np.uint32)
+        elif style == "rendered":  # three lights, each material's highlights, and a shadow on the ground
+            rendering.lights_on()
+            rendering.draw_shadow(self, opaque)
+            GL.glEnableClientState(GL.GL_VERTEX_ARRAY)
+            GL.glEnableClientState(GL.GL_NORMAL_ARRAY)
+            rendering.draw_bodies(self, colours, self.material_groups(), see_through=False)
         else:
             GL.glEnableClientState(GL.GL_COLOR_ARRAY)
             GL.glColorPointer(4, GL.GL_FLOAT, 0, colours)
@@ -731,7 +756,7 @@ class Viewport(QOpenGLWidget):
             if i in hidden_edges:
                 continue
             sel, hov = i in self.sel_edges, i == self.hover_edge or i in self.step_edges
-            if style == "shaded" and not (sel or hov):
+            if style in ("shaded", "rendered") and not (sel or hov):
                 continue
             GL.glLineWidth(3 if sel or hov else 1.5)
             GL.glColor3f(*(t.edge_select if sel else t.edge_hover if hov else t.edge))
@@ -751,12 +776,17 @@ class Viewport(QOpenGLWidget):
             GL.glEnableClientState(GL.GL_COLOR_ARRAY)
             GL.glVertexPointer(3, GL.GL_FLOAT, 0, self._verts)
             GL.glNormalPointer(GL.GL_FLOAT, 0, self._norms)
-            GL.glColorPointer(4, GL.GL_FLOAT, 0, colours)
-            GL.glDrawElements(GL.GL_TRIANGLES, len(see), GL.GL_UNSIGNED_INT, see)
+            if style == "rendered":
+                rendering.draw_bodies(self, colours, self.material_groups(), see_through=True)
+            else:
+                GL.glColorPointer(4, GL.GL_FLOAT, 0, colours)
+                GL.glDrawElements(GL.GL_TRIANGLES, len(see), GL.GL_UNSIGNED_INT, see)
             for c in (GL.GL_COLOR_ARRAY, GL.GL_NORMAL_ARRAY, GL.GL_VERTEX_ARRAY):
                 GL.glDisableClientState(c)
             GL.glDepthMask(GL.GL_TRUE)
             GL.glDisable(GL.GL_BLEND)
+        if style == "rendered":
+            rendering.lights_off()
         section_view.clip_off()
         section_view.draw_caps(self, colours)
         GL.glDisable(GL.GL_LIGHTING)
@@ -1108,7 +1138,7 @@ class Viewport(QOpenGLWidget):
         """Each plane's name inside its top-left corner; hidden when the plane is seen edge-on."""
         color = "rgb({}, {}, {})".format(*(int(c * 255) for c in self.theme.datum_text))
         w, h = self.width(), self.height()
-        keys = self.plane_keys()
+        keys = self.plane_keys() if self.style != "rendered" or self.sketch is not None else []
         for name in list(self._plane_labels):
             if name not in keys and name not in datum.PLANES:  # a construction plane that is gone
                 self._plane_labels.pop(name).deleteLater()
@@ -1265,6 +1295,8 @@ class Viewport(QOpenGLWidget):
     def _draw_sketch(self):
         sk = self.sketch
         if sk is None and not self.preview and not self.overlay_sketches and not self.region_fill:
+            return
+        if sk is None and self.style == "rendered" and not self.preview and not self.region_fill:
             return
         GL.glDisable(GL.GL_LIGHTING)
         GL.glDisable(GL.GL_DEPTH_TEST)
