@@ -39,9 +39,9 @@ from .tool_bar import ToolSettingsBar
 from .tool_line import ToolLine
 from .units import MM, UNITS
 from .rebuilding import RebuildMixin
-from .spline_tool import SplineToolMixin
-from .chamfer_tool import ChamferToolMixin
-from .split_tool import SplitToolMixin
+from .spline_tool import SplineTool
+from .chamfer_tool import ChamferTool
+from .split_tool import SplitTool
 from .saved_views import SavedViewsMixin
 from .onboarding import OnboardingMixin
 from .navigation import NavigationMixin
@@ -66,7 +66,7 @@ __all__ = ['MainWindow', 'main', 'Document', 'VariablesDialog']
 
 
 class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin, ModelToolsMixin, SessionsMixin,
-                 ConstructionMixin, ShortcutsMixin, LooksMixin, RebuildMixin, HistoryPanelMixin, SplineToolMixin, ChamferToolMixin, SplitToolMixin, SavedViewsMixin, OnboardingMixin, NavigationMixin, DisplayMixin,
+                 ConstructionMixin, ShortcutsMixin, LooksMixin, RebuildMixin, HistoryPanelMixin, SavedViewsMixin, OnboardingMixin, NavigationMixin, DisplayMixin,
                  HoverPreviewMixin, VariableTagsMixin, TutorialMixin, GimbalMixin, ItemsPanelMixin, SketchTextMixin,
                  ReferenceImagesMixin, DrawingMixin, AssemblyMixin, QMainWindow):
     # the sketch editor's tool and first click: the other tools look at them too
@@ -111,10 +111,23 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
     def delete_constraint(self):
         return self.constraint_editor.delete_constraint()
 
+    # the spline, chamfer and split tools' commands (each an object of its own)
+    def finish_spline(self) -> bool:
+        return self.spline_tool.finish()
+
+    def sketch_chamfer(self):
+        return self.chamfer_tool.start()
+
+    def sketch_split(self):
+        return self.split_tool.start()
+
     def __init__(self):
         super().__init__()
         self.sketcher = SketchEditor(self)  # drawing in a sketch (see sketch_editor)
         self.constraint_editor = ConstraintEditor(self)  # its constraints and dimensions (see constraints)
+        self.spline_tool = SplineTool(self)  # the spline being drawn (see spline_tool)
+        self.chamfer_tool = ChamferTool(self)  # bevelling sketch corners (see chamfer_tool)
+        self.split_tool = SplitTool(self)  # splitting sketch curves (see split_tool)
         self.doc = Document()
         self._init_rebuilding()
         self.path: str | None = None
@@ -558,7 +571,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
     # ---- state / refresh
     def set_mode(self, mode):
         self._settle_session()
-        if self._spline_pts is not None and self.mode == "sketch":
+        if self.spline_tool.drawing and self.mode == "sketch":
             self.finish_spline()
         self.fields.stop()
         self.mode = mode
@@ -831,7 +844,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
                                     and {self.tool, name} <= {"line", "tarc"}) else None
         if chain is None:
             self.sketcher._chain_item = None
-        if self._spline_pts is not None and self.mode == "sketch":
+        if self.spline_tool.drawing and self.mode == "sketch":
             self.finish_spline()  # another tool: the spline drawn so far is kept
         self.tool_actions[name].setChecked(True)
         self.draw_button.setText(f"Draw: {self.tool_actions[name].text().split(' ', 1)[1]} ▾")
@@ -882,7 +895,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
         if self._session is not None:  # Esc: the open tool is cancelled and the feature put back
             self._cancel_session()
             return
-        if self.mode == "sketch" and self._spline_pts is not None:
+        if self.mode == "sketch" and self.spline_tool.drawing:
             self.finish_spline()  # Esc ends a spline, keeping what was drawn
             return
         if self.mode == "sketch" and self.pending is None and self.tool != "select":

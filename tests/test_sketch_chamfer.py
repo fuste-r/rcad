@@ -124,3 +124,22 @@ def test_click_a_corner_with_the_tool_and_cancel(w):
     assert math.degrees(math.atan2(abs(cut[1]), abs(cut[0]))) == pytest.approx(60)
     bar.cancel()
     assert len(w.sketch.lines) == 4 and w.tool == "chamfer"
+
+
+def test_the_tools_are_objects_of_their_own_and_remember_their_settings(w):
+    from rcad.chamfer_tool import ChamferTool
+    from rcad.spline_tool import SplineTool
+    from rcad.split_tool import SplitTool
+    assert isinstance(w.chamfer_tool, ChamferTool) and w.chamfer_tool.win is w
+    assert isinstance(w.spline_tool, SplineTool) and not w.spline_tool.drawing
+    assert isinstance(w.split_tool, SplitTool)
+    assert not any(c.__name__.endswith("ToolMixin") for c in type(w).__mro__)
+    w.view.sketch_sel = {("p", 0)}
+    w.sketch_chamfer()
+    w.tool_bar.fields["d1"].setText("4")
+    w.tool_bar.finish()
+    assert w.chamfer_tool.last["d1"] == 4.0  # the next chamfer starts from it
+    w.view.sketch_sel = {("p", 2)}
+    w.sketch_chamfer()
+    assert w.tool_bar.values()["d1"] == 4.0
+    w.tool_bar.cancel()

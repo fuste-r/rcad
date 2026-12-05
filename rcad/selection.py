@@ -103,9 +103,9 @@ class SelectionMixin:
                 more.append(("✥ Move", self.move_sketch_selection, "Move, turn or scale the selection (M)"))
                 more.append(("⁂ Pattern", self.pattern_sketch_selection,
                              "Copies in a row, or round the point selected with them (Shift+P)"))
-            if self._splittable(curves if (lines or circles or arcs or splines) else []):
+            if self.split_tool.splittable(curves if (lines or circles or arcs or splines) else []):
                 more.append(("⋮ Split", self.sketch_split, "Split the selected curves where others cross them (Shift+T)"))
-            if self._selected_corners():
+            if self.chamfer_tool.selected_corners():
                 more.append(("◸ Chamfer", self.sketch_chamfer, "Bevel the selected corners (Shift+G)"))
             delete = ("🗑", self.delete_selection, "Delete the selected sketch items")
             return ("sketch", tuple(sel)), anchor, tools[:2], more, delete

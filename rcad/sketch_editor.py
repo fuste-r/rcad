@@ -310,7 +310,7 @@ class SketchEditor:
         sk = self.win.sketch
         if self.tool == "split":
             uv = self.win.view.sketch_uv(x, y)
-            if uv is None or not self.win._split_click(uv, self._trim_tol(x, y)):
+            if uv is None or not self.win.split_tool.click(uv, self._trim_tol(x, y)):
                 self.win._sketch_undo.get(self.win.sketch_index, [None]).pop()  # nothing changed: no undo step
             return
         if self.tool == "trim":
@@ -363,7 +363,7 @@ class SketchEditor:
             if corner is None or len(sketch_shapes.corner_lines(sk, corner)) != 2:
                 self.win.statusBar().showMessage("Click a corner where two lines meet.", 4000)
             else:
-                self.win._chamfer_corners([corner])
+                self.win.chamfer_tool.bevel([corner])
             return
         if self.tool == "fillet":
             corner = self._corner_at(x, y)
@@ -700,7 +700,7 @@ class SketchEditor:
             self._pending_snap = snap if pi is None else None
         self.win.view.snap_mark = None
         if self.tool == "spline":
-            self.win._spline_click(pi, uv, snap)
+            self.win.spline_tool.click(pi, uv, snap)
             return
         if self.tool == "line":
             if self.pending is None:
@@ -936,7 +936,7 @@ class SketchEditor:
 
     def update_preview(self, x, y):
         if self.tool == "split":
-            self.win._split_preview(self.win.view.sketch_uv(x, y), self._trim_tol(x, y))
+            self.win.split_tool.preview(self.win.view.sketch_uv(x, y), self._trim_tol(x, y))
             return
         if self.tool == "trim":
             if not self._trim_stroke:
@@ -969,7 +969,7 @@ class SketchEditor:
             self.win.fields.place(x, y)
         self.win.view.preview = []
         if self.tool == "spline":
-            self.win._spline_preview(uv)
+            self.win.spline_tool.preview(uv)
         elif self.tool == "line":
             self.win.view.preview = [np.array([pl.to3d(*p0), pl.to3d(*uv)])]
         elif self.tool == "rect":
