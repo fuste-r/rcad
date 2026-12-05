@@ -76,6 +76,9 @@ class SketchToolsMixin:
             if orig is not None:
                 for pi, (u, v) in orig.items():
                     sk.points[pi] = [u + du, v + dv]
+            if self._sketch_drag_kind == "i":
+                u0, v0 = self._image_drag_from
+                sk.images[self._sketch_drag_idx].update(u=u0 + du, v=v0 + dv)
             # Show the silhouette only over the range this element is allowed to
             # sweep to (a fixed-angle line moves only along its legal direction).
             self._update_drag_silhouette(sk, du, dv)
@@ -170,6 +173,12 @@ class SketchToolsMixin:
             return {center: list(sk.points[center])}
         if kind == "a":  # the whole arc moves
             return {i: list(sk.points[i]) for i in sk.arcs[idx]}
+        if kind == "i":  # a reference image moves by its middle (it has no points)
+            self._image_drag_from = (sk.images[idx]["u"], sk.images[idx]["v"])
+            return {}
+        if kind == "t":  # text moves by its anchor
+            at = sk.texts[idx]["at"]
+            return {at: list(sk.points[at])}
         return {}
 
     def _finish_sketch_drag(self):
@@ -187,7 +196,8 @@ class SketchToolsMixin:
             hit = self._sketch_press_hit
             if hit is not None:
                 kind, idx = hit
-                label = {"p": f"point {idx}", "l": f"line {idx}", "c": f"circle {idx}", "a": f"arc {idx}"}[kind]
+                label = {"p": f"point {idx}", "l": f"line {idx}", "c": f"circle {idx}", "a": f"arc {idx}",
+                         "t": f"text {idx}", "i": "the image"}.get(kind, "it")
                 self.statusBar().showMessage(f"Dragged {label}.", 2000)
         self.refresh_constraints()
         self._update_regions()
@@ -253,6 +263,8 @@ class SketchToolsMixin:
         return ok
 
     def _sketch_click(self, x, y, mods):
+        if self._image_scale_click(x, y):  # sizing a reference image from two points
+            return
         self.view.sel_constraint = None
         self._push_sketch_undo()
         sk = self.sketch
@@ -296,6 +308,10 @@ class SketchToolsMixin:
                 sel.clear()
                 sel.add(hit)
             self._update_regions()
+            return
+        if self.tool == "text":
+            self._sketch_undo.get(self.sketch_index, [None]).pop()  # (the text takes its own undo step)
+            self._text_click(x, y, mods)
             return
         if self.tool == "project":
             if not self._project_at(x, y):
@@ -1202,7 +1218,7 @@ class SketchToolsMixin:
         if self.mode != "sketch":
             return
         sk = self.sketch
-        curves = [(k, i) for k, i in self.view.sketch_sel if k in ("l", "c", "a", "s", "e")]
+        curves = [(k, i) for k, i in self.view.sketch_sel if k in ("l", "c", "a", "s", "e", "t")]
         if not curves:
             self.statusBar().showMessage("Select lines, circles, arcs, splines or ellipses to make them construction "
                                          "geometry.", 6000)
@@ -1225,12 +1241,13 @@ class SketchToolsMixin:
         self._push_sketch_undo()
         sk = self.sketch
         loose = {p for k, i in self.view.sketch_sel if k == "e" for p in sk.ellipses[i]}
-        for kind in ("l", "c", "a", "s", "e"):  # points last (below) keeps the other indices stable
+        loose |= {sk.texts[i]["at"] for k, i in self.view.sketch_sel if k == "t"}
+        for kind in ("l", "c", "a", "s", "e", "t", "i"):  # points last (below) keeps the other indices stable
             for idx in sorted((i for k, i in self.view.sketch_sel if k == kind), reverse=True):
                 sk.delete(kind, idx)
         # an ellipse's centre and axis ends go with it (and what holds them) unless other geometry uses them
         used = ({p for ab in sk.lines for p in ab} | {c for c, _ in sk.circles} | {p for a in sk.arcs for p in a}
-                | {p for sp in sk.splines for p in sp} | {p for e in sk.ellipses for p in e})
+                | {p for sp in sk.splines for p in sp} | {p for e in sk.ellipses for p in e} | {t["at"] for t in sk.texts})
         points = {i for k, i in self.view.sketch_sel if k == "p"} | (loose - used)
         for idx in sorted(points, reverse=True):
             sk.delete("p", idx)

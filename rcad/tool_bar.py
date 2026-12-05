@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from PySide6.QtCore import QEvent, QObject, Qt, Signal
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QToolButton, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QToolButton, QWidget
 
 from .units import Unit
 from .value_box import ANGLE_STEP, SCRUB_START_PX, NumberField
@@ -33,6 +33,14 @@ class Choice:
     label: str
     options: list[tuple[str, str]]  # (value, word shown)
     current: str
+
+
+@dataclass
+class Words:
+    key: str
+    label: str
+    text: str
+    width: int = 180
 
 
 class ScrubField(NumberField):
@@ -115,6 +123,7 @@ class ToolSettingsBar(QFrame):
         self._layout.setSpacing(6)
         self.fields: dict[str, ScrubField] = {}
         self.choices: dict[str, tuple[QPushButton, Choice]] = {}
+        self.words: dict[str, QLineEdit] = {}
         self._labels: dict[str, QLabel] = {}
         self._on_change = self._on_finish = self._on_cancel = None
         self._error = None
@@ -148,6 +157,15 @@ class ToolSettingsBar(QFrame):
                 self.fields[item.key] = f
                 self._layout.addWidget(f)
                 first = first or f
+            elif isinstance(item, Words):
+                self._layout.addWidget(label)
+                e = QLineEdit(item.text, self)
+                e.setFixedWidth(item.width)
+                e.textChanged.connect(self._changed)
+                e.returnPressed.connect(self.finish)
+                self.words[item.key] = e
+                self._layout.addWidget(e)
+                first = first or e
             else:
                 self._layout.addWidget(label)
                 b = QPushButton(self)
@@ -199,6 +217,8 @@ class ToolSettingsBar(QFrame):
             out[key] = v
         for key, (_b, item) in self.choices.items():
             out[key] = item.current
+        for key, e in self.words.items():
+            out[key] = e.text()
         return out
 
     def text(self, key: str) -> str:
@@ -215,12 +235,17 @@ class ToolSettingsBar(QFrame):
                 f.blockSignals(False)
             elif key in self.choices and v in dict(self.choices[key][1].options):
                 self._set_choice(key, v)
+            elif key in self.words:
+                e = self.words[key]
+                e.blockSignals(True)
+                e.setText(v)
+                e.blockSignals(False)
         self._update_tick()
         self._changed()
 
     def show_item(self, key: str, visible: bool):
         """Show or hide one setting (and its label), e.g. one that doesn't apply to the choice made."""
-        widget = self.fields.get(key) or (self.choices[key][0] if key in self.choices else None)
+        widget = self.fields.get(key) or self.words.get(key) or (self.choices[key][0] if key in self.choices else None)
         if widget is None or widget.isVisibleTo(self) == visible:
             return
         widget.setVisible(visible)
@@ -273,7 +298,7 @@ class ToolSettingsBar(QFrame):
             if w is not None:
                 w.hide()
                 w.deleteLater()
-        self.fields, self.choices, self._labels = {}, {}, {}
+        self.fields, self.choices, self.words, self._labels = {}, {}, {}, {}
 
     def _place(self):
         p = self.parentWidget()

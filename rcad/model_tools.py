@@ -180,7 +180,7 @@ class ModelToolsMixin:
             QMessageBox.information(self, "⇈", "Create a sketch with a closed profile first.")
             return
         sk = self.doc.features[i].sketch
-        if len(sk.profile_faces()) > 1 and not sk.selected_regions():
+        if len(sk.separate_shapes()) > 1 and not sk.selected_regions():
             self.enter_sketch(i)
             self.statusBar().showMessage("Click the regions to extrude (Ctrl+click for several), then press Extrude. "
                                          "With nothing highlighted, every region is extruded.", 15000)

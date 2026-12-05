@@ -149,7 +149,14 @@ class Sketch:
     # (centre, major-axis end, minor-axis end): the solver keeps the two axes square to each other;
     # an elliptical arc has two more, its start and end, and runs counter-clockwise between them
     ellipses: list[tuple[int, ...]] = field(default_factory=list)
-    construction: set = field(default_factory=set)  # ("l" | "c" | "a" | "s", index): reference geometry, no regions
+    # words drawn as outlines: {"at": anchor point (the start of the baseline), "text", "size" (capital
+    # height-ish, mm), "angle" (degrees), "font" ("sans" | "serif" | "mono"), "style" ("regular" | "bold" |
+    # "italic")}; the letters make regions like any other closed curves
+    texts: list[dict] = field(default_factory=list)
+    # pictures to trace over, on the plane (never geometry): {"data": the file, base64, "name", "px": [w, h]
+    # pixels, "u", "v" (its middle), "width" (mm; the height follows), "angle" (degrees), "opacity" (0-1)}
+    images: list[dict] = field(default_factory=list)
+    construction: set = field(default_factory=set)  # ("l" | "c" | "a" | "s" | "e" | "t", index): reference geometry, no regions
     constraints: list[Constraint] = field(default_factory=list)
     selection: list[tuple[float, float]] = field(default_factory=list)  # points inside the highlighted regions
     variables: dict[str, float] = field(default_factory=dict)  # expression variables
@@ -160,6 +167,7 @@ class Sketch:
     failed: list = field(default_factory=list, repr=False, compare=False)  # constraints the last failed solve named
     _region_cache: tuple | None = field(default=None, init=False, repr=False, compare=False)
     _spline_cache: dict = field(default_factory=dict, init=False, repr=False, compare=False)
+    _text_cache: dict = field(default_factory=dict, init=False, repr=False, compare=False)
 
     # -- editing
     def add_point(self, u: float, v: float) -> int:
@@ -241,6 +249,57 @@ class Sketch:
             ra, rb, ang = rb, ra, ang + math.pi / 2
         return Edge.make_ellipse(ra, rb, Plane(origin=(cu, cv, 0), x_dir=(math.cos(ang), math.sin(ang), 0),
                                                 z_dir=(0, 0, 1)))
+
+    def add_text(self, at: int, text: str, size: float = 10.0, angle: float = 0.0, font: str = "sans",
+                 style: str = "regular") -> int:
+        self.texts.append({"at": at, "text": text, "size": float(size), "angle": float(angle), "font": font,
+                           "style": style})
+        return len(self.texts) - 1
+
+    def text_faces(self, i: int) -> list[Face]:
+        """Text i's letters as faces on the local plane (z = 0), holes and all; [] when it has none."""
+        t = self.texts[i]
+        u, v = self.points[t["at"]]
+        key = (t["text"], t["size"], t["angle"], t["font"], t["style"], u, v)
+        cache = self._text_cache
+        if key not in cache:
+            if len(cache) > 64:
+                cache.clear()
+            cache[key] = text_outline(t["text"], t["size"], t["font"], t["style"], t["angle"], (u, v))
+        return cache[key]
+
+    def text_polylines(self, i: int) -> list[list[tuple[float, float]]]:
+        """Text i's outlines as polylines on the local plane, for drawing and picking."""
+        t = self.texts[i]
+        key = ("poly", t["text"], t["size"], t["angle"], t["font"], t["style"], *self.points[t["at"]])
+        cache = self._text_cache
+        if key not in cache:
+            tol = max(t["size"] / 200, 1e-3)
+            out = []
+            for f in self.text_faces(i):
+                for w in f.wires():
+                    for e in w.edges():
+                        n = max(2, min(24, int(e.length / tol / 4) + 2))
+                        out.append([(p.X, p.Y) for p in (e.position_at(k / (n - 1)) for k in range(n))])
+            cache[key] = out
+        return cache[key]
+
+    def text_box(self, i: int) -> tuple[float, float, float, float] | None:
+        """Text i's extent on the local plane (u0, v0, u1, v1)."""
+        faces = self.text_faces(i)
+        if not faces:
+            return None
+        bb = Compound(faces).bounding_box()
+        return bb.min.X, bb.min.Y, bb.max.X, bb.max.Y
+
+    def image_corners(self, k: int) -> list[tuple[float, float]]:
+        """Image k's corners on the plane: bottom left, bottom right, top right, top left."""
+        im = self.images[k]
+        w = im["width"]
+        h = w * im["px"][1] / max(im["px"][0], 1)
+        c, s = math.cos(math.radians(im["angle"])), math.sin(math.radians(im["angle"]))
+        return [(im["u"] + c * x - s * y, im["v"] + s * x + c * y)
+                for x, y in ((-w / 2, -h / 2), (w / 2, -h / 2), (w / 2, h / 2), (-w / 2, h / 2))]
 
     def add_spline(self, pts) -> int:
         """A smooth curve through the points, in order (closed: the first point again at the end)."""
@@ -391,7 +450,7 @@ class Sketch:
 
     def set_construction(self, items, on: bool):
         for k, i in items:
-            if k in ("l", "c", "a", "s", "e"):
+            if k in ("l", "c", "a", "s", "e", "t"):
                 (self.construction.add if on else self.construction.discard)((k, i))
 
     def add_rect(self, u0, v0, u1, v1):
@@ -425,12 +484,20 @@ class Sketch:
                 self.delete("a", i)
             for i in sorted((i for i, e in enumerate(self.ellipses) if idx in e), reverse=True):
                 self.delete("e", i)
+            for i in sorted((i for i, t in enumerate(self.texts) if t["at"] == idx), reverse=True):
+                self.delete("t", i)
             del self.points[idx]
             self.lines = [(a - (a > idx), b - (b > idx)) for a, b in self.lines]
             self.circles = [(c - (c > idx), r) for c, r in self.circles]
             self.arcs = [tuple(p - (p > idx) for p in arc) for arc in self.arcs]
             self.splines = [tuple(p - (p > idx) for p in sp) for sp in self.splines]
             self.ellipses = [tuple(p - (p > idx) for p in e) for e in self.ellipses]
+            for t in self.texts:
+                t["at"] -= t["at"] > idx
+        elif kind == "t":
+            del self.texts[idx]
+        elif kind == "i":
+            del self.images[idx]
         elif kind == "s":
             del self.splines[idx]
         elif kind == "e":
@@ -782,6 +849,9 @@ class Sketch:
         for i in range(len(self.ellipses)):
             if ("e", i) not in self.construction and (e := self.ellipse_edge(i)) is not None:
                 edges.append(e)
+        for i in range(len(self.texts)):
+            if ("t", i) not in self.construction:
+                edges += [e for f in self.text_faces(i) for e in f.edges()]
         return edges
 
     def regions(self) -> list["Region"]:
@@ -789,7 +859,7 @@ class Sketch:
         overlapping shapes give one region per piece; open ends that enclose nothing are ignored."""
         key = (tuple(map(tuple, self.points)), tuple(self.lines), tuple(self.circles), tuple(self.arcs),
                tuple(self.splines), tuple(tuple(self.spline_tangents(i)) for i in range(len(self.splines))),
-               tuple(self.ellipses),
+               tuple(self.ellipses), tuple(tuple(sorted(t.items())) for t in self.texts),
                frozenset(self.construction))
         if self._region_cache is None or self._region_cache[0] != key:
             self._region_cache = (key, _arrangement(self._curves()), {})
@@ -838,6 +908,18 @@ class Sketch:
         else:
             keep = sorted({i for p in profiles if (i := self.region_at(*p)) is not None})
         return _fuse([regs[i].face for i in keep])
+
+    def separate_shapes(self) -> list[Face]:
+        """The filled faces, with each text's letters counted as one shape (they extrude together)."""
+        faces = self.profile_faces()
+        boxes = [b for t in range(len(self.texts)) if (b := self.text_box(t))]
+
+        def in_text(f):
+            c = f.center()
+            return any(b[0] <= c.X <= b[2] and b[1] <= c.Y <= b[3] for b in boxes)
+
+        lettered = [f for f in faces if in_text(f)]
+        return [f for f in faces if not in_text(f)] + lettered[:1]
 
     def region_triangles(self, index: int) -> np.ndarray:
         """World-space triangles (N,3,3) filling region `index`, for highlighting."""
@@ -890,6 +972,8 @@ class Sketch:
                 "circles": [list(c) for c in self.circles], "arcs": [list(a) for a in self.arcs],
                 **({"splines": [list(sp) for sp in self.splines]} if self.splines else {}),
                 **({"ellipses": [list(e) for e in self.ellipses]} if self.ellipses else {}),
+                **({"texts": [dict(t) for t in self.texts]} if self.texts else {}),
+                **({"images": [dict(im) for im in self.images]} if self.images else {}),
                 "construction": sorted([k, i] for k, i in self.construction),
                 "constraints": [asdict(c) for c in self.constraints], "selection": [list(p) for p in self.selection],
                 "version": self.version, **({"projected": [{"sig": pr["sig"], "item": list(pr["item"])} for pr in self.projected]}
@@ -905,6 +989,8 @@ class Sketch:
         sk.arcs = [tuple(a) for a in d.get("arcs", [])]
         sk.splines = [tuple(sp) for sp in d.get("splines", [])]
         sk.ellipses = [tuple(e) for e in d.get("ellipses", [])]
+        sk.texts = [dict(t) for t in d.get("texts", [])]
+        sk.images = [dict(im) for im in d.get("images", [])]
         sk.construction = {(k, i) for k, i in d.get("construction", [])}
         sk.constraints = [Constraint(**c) for c in d["constraints"]]
         sk.selection = [tuple(p) for p in d.get("selection", [])]
@@ -992,11 +1078,33 @@ def _outline_groups(regs: list[Region]) -> list[list[int]]:
 
 
 def _fuse(faces: list[Face]) -> list[Face]:
-    """Merge faces that touch into single faces without seams."""
+    """Merge faces that touch into single faces without seams. Faces whose boxes are apart are left
+    alone (merging re-fits curved outlines, letters' among them, a little)."""
     if len(faces) <= 1:
         return list(faces)
-    merged = faces[0].fuse(*faces[1:]).clean()
-    return merged.faces()
+    boxes = [f.bounding_box() for f in faces]
+    parent = list(range(len(faces)))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    tol = 1e-6
+    for i in range(len(faces)):
+        for j in range(i):
+            a, b = boxes[i], boxes[j]
+            if (a.min.X <= b.max.X + tol and b.min.X <= a.max.X + tol
+                    and a.min.Y <= b.max.Y + tol and b.min.Y <= a.max.Y + tol):
+                parent[find(i)] = find(j)
+    groups: dict[int, list[Face]] = {}
+    for i, f in enumerate(faces):
+        groups.setdefault(find(i), []).append(f)
+    out = []
+    for group in groups.values():
+        out += group if len(group) == 1 else group[0].fuse(*group[1:]).clean().faces()
+    return out
 
 
 def angle_turned(sk: Sketch, l0: int, l1: int) -> bool:
@@ -1089,3 +1197,25 @@ def tangent_arc(start, direction, toward, radius=None, sweep=None):
     a_e = a_s + turn * math.radians(sweep)
     end = (cu + abs(r) * math.cos(a_e), cv + abs(r) * math.sin(a_e))
     return (cu, cv), end, r, sweep
+
+
+FONTS = {"sans": "DejaVu Sans", "serif": "DejaVu Serif", "mono": "DejaVu Sans Mono"}
+STYLES = ("regular", "bold", "italic")
+
+
+def text_outline(text: str, size: float, font: str = "sans", style: str = "regular", angle: float = 0.0,
+                 at=(0.0, 0.0)) -> list[Face]:
+    """Letters as faces on the local plane: the (last line's) baseline starts at `at` and runs at
+    `angle` degrees; lines are split by newlines. [] for blank text."""
+    if not text.strip() or size <= 0:
+        return []
+    from build123d import Axis, FontStyle, TextAlign
+    fs = {"regular": FontStyle.REGULAR, "bold": FontStyle.BOLD, "italic": FontStyle.ITALIC}.get(style, FontStyle.REGULAR)
+    comp = Compound.make_text(text, size, font=FONTS.get(font, font), font_style=fs,
+                              text_align=(TextAlign.LEFT, TextAlign.BOTTOM))
+    out = []
+    for f in comp.faces():
+        if angle:
+            f = f.rotate(Axis.Z, angle)
+        out.append(f.translate((at[0], at[1], 0)))
+    return out

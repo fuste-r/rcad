@@ -24,7 +24,8 @@ def item_points(sk: Sketch, items) -> list[int]:
     out: list[int] = []
     for k, i in sorted(items):
         pts = {"p": lambda: [i], "l": lambda: list(sk.lines[i]), "c": lambda: [sk.circles[i][0]],
-               "a": lambda: list(sk.arcs[i]), "s": lambda: list(sk.splines[i]), "e": lambda: list(sk.ellipses[i])}[k]()
+               "a": lambda: list(sk.arcs[i]), "s": lambda: list(sk.splines[i]), "e": lambda: list(sk.ellipses[i]),
+               "t": lambda: [sk.texts[i]["at"]]}.get(k, list)()  # (a reference image has no points)
         out += [p for p in pts if p not in out]
     return out
 
@@ -60,6 +61,10 @@ def transform(sk: Sketch, items, dx=0.0, dy=0.0, angle=0.0, scale=1.0, centre=No
     moved = set(pts)
     circles = {i for k, i in items if k == "c"}
     sk.circles = [(c, r * scale if i in circles else r) for i, (c, r) in enumerate(sk.circles)]
+    for i in {i for k, i in items if k == "t"}:  # text turns and grows with what it is moved with
+        t = sk.texts[i]
+        t["size"] *= scale
+        t["angle"] = (t["angle"] + angle + 180) % 360 - 180
     dropped = []
     quarter = round(angle / 90)
     square = abs(angle - 90 * quarter) < 1e-9  # a turn by whole quarters keeps lines square
@@ -89,7 +94,7 @@ def _held_points(sk, c) -> set:
 
 # -- patterns
 
-def _copy(sk: Sketch, items, pts, place, same=None, circles=None) -> dict:
+def _copy(sk: Sketch, items, pts, place, same=None, circles=None, turn=0.0) -> dict:
     """A copy of the items whose points go where `place(point index)` says; points in `same` are
     shared rather than copied. A copied circle keeps the radius of the one before it, which
     `circles` (original -> latest copy) tracks. Returns old point -> new point."""
@@ -114,6 +119,10 @@ def _copy(sk: Sketch, items, pts, place, same=None, circles=None) -> dict:
             new = ("s", sk.add_spline([to[p] for p in sk.splines[i]]))
         elif k == "e":
             new = ("e", sk.add_ellipse(*(to[p] for p in sk.ellipses[i])))
+        elif k == "t":
+            t = sk.texts[i]
+            new = ("t", sk.add_text(to[t["at"]], t["text"], t["size"], (t["angle"] + turn + 180) % 360 - 180,
+                                    t["font"], t["style"]))
         else:
             continue
         if sk.is_construction(k, i):
@@ -192,7 +201,8 @@ def circular_pattern(sk: Sketch, items, count: int, total: float = 360.0, centre
         return cu + u, cv + v
 
     for k in range(1, count):
-        to = _copy(sk, items, pts, lambda p, k=k: place(p, k), same={centre} | at_centre, circles=circles)
+        to = _copy(sk, items, pts, lambda p, k=k: place(p, k), same={centre} | at_centre, circles=circles,
+                   turn=k * step)
         if first is None:
             first = to[a]
             if not half:

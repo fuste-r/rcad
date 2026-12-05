@@ -38,6 +38,8 @@ SHORTCUTS = [
     ("sketch", "Enter", "Finish the spline being drawn", "finish_spline"),
     ("sketch", "F", "Freehand: drag to draw; the stroke is cleaned up into lines, arcs, circles and curves",
      "tool:freehand"),
+    ("sketch", "X", "Text: click where it starts, then type the words, size and font", "tool:text"),
+    ("sketch", "I", "Reference image: a picture on the plane to trace over", "add_reference_image"),
     ("sketch", "Y", "Polygon (type the number of sides)", "tool:polygon"),
     ("sketch", "G", "Fillet: round the selected corner, or click corners", "sketch_fillet"),
     ("sketch", "Shift+G", "Chamfer: bevel the selected corners (or a whole outline), or click corners", "sketch_chamfer"),

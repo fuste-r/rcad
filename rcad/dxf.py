@@ -23,7 +23,7 @@ def write(sk: Sketch, path: str) -> dict:
     doc.layers.add(CONSTRUCTION, color=8, linetype="DASHED")
     msp = doc.modelspace()
     p = sk.points
-    counts = {"lines": 0, "circles": 0, "arcs": 0, "splines": 0, "ellipses": 0}
+    counts = {"lines": 0, "circles": 0, "arcs": 0, "splines": 0, "ellipses": 0, "texts": 0}
 
     def layer(kind, i):
         return {"layer": CONSTRUCTION if sk.is_construction(kind, i) else LAYER}
@@ -60,6 +60,10 @@ def write(sk: Sketch, path: str) -> dict:
         msp.add_ellipse((cu, cv), (ra * math.cos(ang), ra * math.sin(ang)), rb / ra, start_param=t0, end_param=t1,
                         dxfattribs=layer("e", i))
         counts["ellipses"] += 1
+    for i in range(len(sk.texts)):  # letters as their outlines (no font needed at the other end)
+        for poly in sk.text_polylines(i):
+            msp.add_lwpolyline(poly, dxfattribs=layer("t", i))
+        counts["texts"] += 1
     tmp = path + ".tmp"
     doc.saveas(tmp)
     os.replace(tmp, path)  # never a half-written file

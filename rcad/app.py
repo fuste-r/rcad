@@ -51,6 +51,8 @@ from .variable_tags import VariableTagsMixin
 from .tutorial import TutorialMixin
 from .gimbal import GimbalMixin
 from .items_panel import ItemsPanelMixin
+from .sketch_text import SketchTextMixin
+from .reference_images import ReferenceImagesMixin
 from .history_panel import HistoryPanelMixin
 from .section_view import SectionMixin
 from .sketch_transform_tools import SketchTransformMixin
@@ -63,7 +65,8 @@ __all__ = ['MainWindow', 'main', 'Document', 'SweepDialog', 'LoftDialog', 'Expre
 
 class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin, ConstraintsMixin, SketchToolsMixin, ModelToolsMixin, SessionsMixin,
                  ConstructionMixin, ShortcutsMixin, LooksMixin, RebuildMixin, HistoryPanelMixin, SplineToolMixin, ChamferToolMixin, SplitToolMixin, SavedViewsMixin, OnboardingMixin, NavigationMixin, DisplayMixin,
-                 HoverPreviewMixin, VariableTagsMixin, TutorialMixin, GimbalMixin, ItemsPanelMixin, QMainWindow):
+                 HoverPreviewMixin, VariableTagsMixin, TutorialMixin, GimbalMixin, ItemsPanelMixin, SketchTextMixin,
+                 ReferenceImagesMixin, QMainWindow):
     def __init__(self):
         super().__init__()
         self.doc = Document()
@@ -366,7 +369,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
         for name, text in [("select", "⌖ Select"), ("line", "╱ Line"), ("rect", "⬜ Rectangle"),
                            ("circle", "◯ Circle"), ("polygon", "⬡ Polygon"), ("arc", "◠ Arc"),
                            ("tarc", "◡ Tangent arc"), ("spline", "⌒ Spline"), ("ellipse", "⬭ Ellipse"),
-                           ("freehand", "✎ Freehand"), ("fillet", "◜ Fillet"), ("chamfer", "◸ Chamfer"), ("trim", "✂ Trim"),
+                           ("freehand", "✎ Freehand"), ("text", "𝐓 Text"), ("fillet", "◜ Fillet"), ("chamfer", "◸ Chamfer"), ("trim", "✂ Trim"),
                            ("split", "⋮ Split"),
                            ("project", "⬚ Project")]:
             a = act(text, (lambda _=False: self.sketch_fillet()) if name == "fillet"
@@ -409,6 +412,8 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
                 "Move, turn or scale the selected sketch items about their middle"),
             act("⁂ Pattern (Shift+P)", self.pattern_sketch_selection,
                 "Copies of the selected sketch items in a row or round a point, tied to the original"),
+            act("🖼 Reference image… (I)", lambda: self.add_reference_image(),
+                "Lay a photo, scan or drawing on the sketch plane to trace over (never part of the model)"),
             act("📥 Import drawing…", lambda: self.import_drawing(),
                 "Bring the lines, circles and arcs of a DXF or SVG drawing into this sketch"),
             act("🗑 Delete selection", self.delete_selection, "Delete selected sketch items"),
@@ -573,7 +578,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
     def _restore_sketch(self, d, index):
         sk = self.doc.features[index].sketch
         restored = Sketch.from_dict(d)
-        for name in ("plane", "points", "lines", "circles", "arcs", "splines", "ellipses", "construction", "constraints", "selection",
+        for name in ("plane", "points", "lines", "circles", "arcs", "splines", "ellipses", "texts", "images", "construction", "constraints", "selection",
                      "projected"):
             setattr(sk, name, getattr(restored, name))
         sk.solve()
@@ -833,6 +838,8 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
         if self.view.section is not None and self.mode == "model" and self._session is None and nothing_picked:
             self.section_off()  # then the section view
             self.statusBar().showMessage("Section off.", 3000)
+            return
+        if self.cancel_image_scale():
             return
         if self._session is not None:  # Esc: the open tool is cancelled and the feature put back
             self._cancel_session()

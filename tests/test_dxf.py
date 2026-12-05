@@ -31,7 +31,7 @@ def entities(path):
 
 def test_lines_circles_and_arcs_come_out_as_themselves(tmp_path):
     path = tmp_path / "s.dxf"
-    assert dxf.write(drawing(), str(path)) == {"lines": 5, "circles": 1, "arcs": 1, "splines": 0, "ellipses": 0}
+    assert dxf.write(drawing(), str(path)) == {"lines": 5, "circles": 1, "arcs": 1, "splines": 0, "ellipses": 0, "texts": 0}
     doc = ezdxf.readfile(str(path))
     assert doc.units == ezdxf.units.MM
     e = entities(path)

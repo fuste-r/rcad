@@ -16,7 +16,7 @@ from .kernel import MeshData
 from .sketch import Sketch
 from .theme import LIGHT, Theme
 from .units import MM, Unit
-from . import section_view
+from . import reference_images_gl, section_view
 from .value_box import ValueBox, format_angle
 
 DRAG_PX = 4
@@ -506,16 +506,17 @@ class Viewport(QOpenGLWidget):
     def pick_sketch(self, x, y, px=8.0):
         """Nearest sketch entity as ('p'|'l'|'c'|'a'|'s', index); points win over lines over circles and arcs."""
         sk = self.sketch
-        if sk is None or not sk.points:
+        if sk is None or not (sk.points or sk.images):
             return None
         w, h = self.width(), self.height()
         pl, world = self._sketch_world()
         scr = self.camera.project(world, w, h)
         m = np.array([x, y])
-        d = np.linalg.norm(scr - m, axis=1)
-        d[np.isnan(d)] = np.inf
-        if d.min() <= px:
-            return ("p", int(np.argmin(d)))
+        if sk.points:
+            d = np.linalg.norm(scr - m, axis=1)
+            d[np.isnan(d)] = np.inf
+            if d.min() <= px:
+                return ("p", int(np.argmin(d)))
         best, best_d = None, px
         for i, (a, b) in enumerate(sk.lines):
             if np.isnan(scr[a]).any() or np.isnan(scr[b]).any():
@@ -539,6 +540,19 @@ class Viewport(QOpenGLWidget):
                     dd = point_segment_dist(m, ring[:-1], ring[1:]).min()
                     if dd < best_d:
                         best, best_d = (kind, i), dd
+        if best is None and sk.texts and (uv := self.sketch_uv(x, y)) is not None:
+            for i in range(len(sk.texts)):  # anywhere over a text's letters' box
+                box = sk.text_box(i)
+                if box and box[0] <= uv[0] <= box[2] and box[1] <= uv[1] <= box[3]:
+                    return ("t", i)
+        if best is None:
+            for k in range(len(sk.images)):  # a reference image by its frame (inside it is free for regions)
+                frame = self.camera.project(np.array([pl.to3d(*q) for q in sk.image_corners(k)]), w, h)
+                if np.isnan(frame).any():
+                    continue
+                ring = np.vstack([frame, frame[:1]])[:, :2]
+                if point_segment_dist(m, ring[:-1], ring[1:]).min() <= px:
+                    return ("i", k)
         return best
 
     def nearest_sketch_point(self, x, y, px=10.0) -> int | None:
@@ -1225,6 +1239,9 @@ class Viewport(QOpenGLWidget):
             stroke("s", i, [pl.to3d(*q) for q in sk.spline_polyline(i)])
         for i in range(len(sk.ellipses)):
             stroke("e", i, [pl.to3d(*q) for q in sk.ellipse_polyline(i)])
+        for i in range(len(sk.texts)):
+            for poly in sk.text_polylines(i):
+                stroke("t", i, [pl.to3d(*q) for q in poly])
         if sk is self.sketch and sk.ellipses:  # while editing: each ellipse's axes, faint and dashed
             GL.glLineWidth(1)
             GL.glEnable(GL.GL_LINE_STIPPLE)
@@ -1251,6 +1268,11 @@ class Viewport(QOpenGLWidget):
             return
         GL.glDisable(GL.GL_LIGHTING)
         GL.glDisable(GL.GL_DEPTH_TEST)
+        for other in self.overlay_sketches:  # pictures to trace over, under everything drawn in the sketch
+            if other is not sk and other.images:
+                reference_images_gl.draw(self, other, set(), faded=True)
+        if sk is not None and sk.images:
+            reference_images_gl.draw(self, sk, self.sketch_sel)
         if self.region_fill:
             GL.glEnable(GL.GL_BLEND)
             # keep framebuffer alpha at 1: Qt composites this widget as premultiplied alpha

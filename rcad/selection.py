@@ -54,6 +54,16 @@ class SelectionMixin:
             arcs = [i for k, i in sel if k == "a"]
             splines = [i for k, i in sel if k == "s"]
             ellipses = [i for k, i in sel if k == "e"]
+            texts = [i for k, i in sel if k == "t"]
+            images = [i for k, i in sel if k == "i"]
+            if images and len(sel) == 1:  # a reference image: change it, size it from two points, or remove it
+                k = images[0]
+                anchor = np.asarray(sk.plane.to3d(*sk.image_corners(k)[2]), float)
+                tools = [("🖼 Edit image", lambda k=k: self.edit_reference_image(k),
+                          "Width, turn, place and opacity (or double-click its frame)"),
+                         ("📏 Scale", lambda k=k: self.scale_reference_image(k),
+                          "Size it from two points on the picture whose real distance you know")]
+                return ("sketch", tuple(sel)), anchor, tools, [], ("🗑", self.delete_selection, "Remove the image")
             try:
                 uvs = [sk.points[i] for i in pts]
                 uvs += [np.mean([sk.points[a], sk.points[b]], axis=0) for a, b in (sk.lines[i] for i in lines)]
@@ -61,6 +71,7 @@ class SelectionMixin:
                 uvs += [sk.arc_polyline(i, 3)[1] for i in arcs]
                 uvs += [sk.spline_polyline(i, 3)[1] for i in splines]
                 uvs += [sk.ellipse_polyline(i, 3)[1] for i in ellipses]
+                uvs += [((b[0] + b[2]) / 2, b[3]) for i in texts if (b := sk.text_box(i))]
             except IndexError:
                 return None
             if not uvs:
@@ -68,9 +79,19 @@ class SelectionMixin:
             anchor = np.asarray(sk.plane.to3d(*np.mean(uvs, axis=0)), float)
             tools = [(self.CONSTRAINT_LABELS[k], lambda k=k: self.add_constraint(k), f"Add a {k} constraint")
                      for k in self._sketch_quick_kinds(pts, lines, circles, arcs, splines, ellipses)]
+            if len(texts) == 1 and len(sel) == 1:
+                tools.insert(0, ("✎ Edit text", lambda i=texts[0]: self.edit_sketch_text(i),
+                                 "Change the words, size, angle, font or style (or double-click the text)"))
             more = tools[2:]
+            curves = [(k, i) for k, i in sel if k != "p"]
+            if texts and not (lines or circles or arcs or splines):
+                on = not all(sk.is_construction(k, i) for k, i in curves)
+                more.append(("┄ Construction" if on else "━ Normal geometry", self.toggle_construction,
+                             "Reference text: dashed, never part of a region"))
+                more.append(("✥ Move", self.move_sketch_selection, "Move, turn or scale the selection (M)"))
+                more.append(("⁂ Pattern", self.pattern_sketch_selection,
+                             "Copies in a row, or round the point selected with them (Shift+P)"))
             if lines or circles or arcs or splines:
-                curves = [(k, i) for k, i in sel if k != "p"]
                 on = not all(sk.is_construction(k, i) for k, i in curves)
                 more.append(("┄ Construction" if on else "━ Normal geometry", self.toggle_construction,
                              "Reference geometry: dashed, for snapping and constraints, never part of a region"
@@ -343,6 +364,12 @@ class SelectionMixin:
             if hit is None:
                 self.on_click(x, y, Qt.LeftButton, mods)
                 return
+            if hit[0] == "t":  # a text: change its words, size or font
+                self.edit_sketch_text(hit[1])
+                return
+            if hit[0] == "i":  # a reference image's frame
+                self.edit_reference_image(hit[1])
+                return
             chain = self._sketch_chain(hit)
             if not add:
                 v.sketch_sel.clear()
@@ -467,7 +494,8 @@ class SelectionMixin:
 
         if self.mode == "sketch":
             kinds = [k for k, _ in v.sketch_sel]
-            names = [("p", "point"), ("l", "line"), ("c", "circle"), ("a", "arc"), ("s", "spline"), ("e", "ellipse")]
+            names = [("p", "point"), ("l", "line"), ("c", "circle"), ("a", "arc"), ("s", "spline"), ("e", "ellipse"),
+                     ("t", "text"), ("i", "image")]
             if len(kinds) == 1:
                 return dict(names)[kinds[0]].capitalize()
             return ", ".join(count(kinds.count(k), name) for k, name in names if kinds.count(k))
