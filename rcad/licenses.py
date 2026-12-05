@@ -4,11 +4,17 @@ what each means for distributing rCad). A package that isn't on the list, or who
 changed since it was reviewed, is reported, so a new dependency can't slip in unreviewed.
 
     python -m rcad.licenses          the table, and anything not reviewed (exit status 1 if so)
+
+`collect` gathers the licence texts a distributed build has to carry (packaging/build.py calls it):
+each package's own licence files, the standard texts for packages whose wheels don't include them,
+a list of them all (THIRD-PARTY.txt) and where their source is (SOURCE.txt).
 """
 from __future__ import annotations
 
 import importlib.metadata as md
+import os
 import re
+import shutil
 import sys
 
 # what rCad itself asks for (pyproject.toml's dependencies)
@@ -187,6 +193,89 @@ def unreviewed(found: dict | None = None) -> list[str]:
         elif REVIEWED[k][0] != lic:
             out.append(f"{k} {version}: {lic} (reviewed as {REVIEWED[k][0]})")
     return out
+
+
+# licence texts (in packaging/licenses, or rCad's own LICENSE for the GPL-3.0) for packages whose wheels
+# carry none; a text that isn't there is reported as missing, and a release build stops
+TEXTS = {
+    "py-slvs": ["GPL-3.0"],
+    "pyside6": ["LGPL-3.0-only", "GPL-3.0"],
+    "shiboken6": ["LGPL-3.0-only", "GPL-3.0"],
+    "pyside6-essentials": ["LGPL-3.0-only", "GPL-3.0"],
+    "pyside6-addons": ["LGPL-3.0-only", "GPL-3.0"],
+    # OCP's bindings are Apache-2.0; the OpenCascade inside is LGPL-2.1 with the Open CASCADE exception
+    "cadquery-ocp-novtk": ["Apache-2.0", "LGPL-2.1-only", "OCCT-exception-1.0"],
+    "cadquery-ocp-proxy": ["Apache-2.0"],
+}
+SOURCES = {  # where the source of the copyleft parts is
+    "rcad": "https://github.com/fuste-r/rcad (the tag or commit this build was made from)",
+    "py-slvs": "https://pypi.org/project/py-slvs/ (source distribution); SolveSpace: https://github.com/solvespace/solvespace",
+    "pyside6": "https://code.qt.io/cgit/pyside/pyside-setup.git (tag of the same version); Qt: https://download.qt.io/official_releases/qt/",
+    "cadquery-ocp-novtk": "OCP: https://github.com/CadQuery/OCP; OpenCascade: https://github.com/Open-Cascade-SAS/OCCT (the version in this list)",
+    "certifi": "https://github.com/certifi/python-certifi",
+}
+_FILE_WORDS = ("license", "licence", "copying", "notice", "authors")
+
+
+def _is_licence_file(path: str) -> bool:
+    name = os.path.basename(path).lower()
+    return name.startswith(_FILE_WORDS) or "/licenses/" in path.replace(os.sep, "/").lower()
+
+
+def collect(dest: str, root: str, found: dict | None = None) -> list[str]:
+    """Put the licence texts of rCad and everything it ships with into folder dest (made if need be):
+    rcad/ (its LICENSE and LICENSES.md), a folder per package with its licence files (or the standard
+    texts from TEXTS), the OpenCascade wheel's bill of materials, THIRD-PARTY.txt and SOURCE.txt.
+    root is rCad's source folder (LICENSE, LICENSES.md, packaging/licenses). Returns what is missing:
+    packages without a licence text, and texts not found."""
+    found = dependencies() if found is None else found
+    texts = os.path.join(root, "packaging", "licenses")
+    missing = []
+    os.makedirs(os.path.join(dest, "rcad"), exist_ok=True)
+    for name in ("LICENSE", "LICENSES.md"):
+        shutil.copyfile(os.path.join(root, name), os.path.join(dest, "rcad", name))
+    for k, (version, lic) in sorted(found.items()):
+        folder = os.path.join(dest, k)
+        os.makedirs(folder, exist_ok=True)
+        dist = md.distribution(k)
+        copied = 0
+        for f in dist.files or []:
+            rel = str(f)
+            if not _is_licence_file(rel) or rel.endswith((".py", ".pyc")):
+                continue
+            src = f.locate()
+            if os.path.isfile(src):
+                shutil.copyfile(src, os.path.join(folder, rel.replace("/", "__")))
+                copied += 1
+        for f in dist.files or []:  # (the OpenCascade wheel's list of the native libraries in it)
+            if "/sboms/" in str(f).replace(os.sep, "/") and os.path.isfile(f.locate()):
+                shutil.copyfile(f.locate(), os.path.join(folder, os.path.basename(str(f))))
+        for text in TEXTS.get(k, []):
+            src = os.path.join(root, "LICENSE") if text == "GPL-3.0" else os.path.join(texts, f"{text}.txt")
+            if os.path.isfile(src):
+                shutil.copyfile(src, os.path.join(folder, f"{text}.txt"))
+                copied += 1
+            else:
+                missing.append(f"{k}: the {text} text (put it in packaging/licenses/{text}.txt)")
+        if not copied and not TEXTS.get(k):
+            missing.append(f"{k} {version}: no licence text at all ({lic})")
+    rows = [f"{'Package':<26}{'Version':<14}{'Kind':<17}Licence", "-" * 90]
+    for k, (version, lic) in sorted(found.items(), key=lambda kv: (REVIEWED.get(kv[0], ("", "~"))[1], kv[0])):
+        rows.append(f"{k:<26}{version:<14}{REVIEWED.get(k, ('', 'NOT REVIEWED'))[1]:<17}{lic}")
+    with open(os.path.join(dest, "THIRD-PARTY.txt"), "w", encoding="utf-8") as fh:
+        fh.write("rCad is free software under the GNU General Public License, version 3 or later (rcad/LICENSE).\n"
+                 "It ships with the packages below; each folder here holds the licence texts of one of them.\n"
+                 "rcad/LICENSES.md explains what they mean for passing rCad on.\n\n" + "\n".join(rows) + "\n")
+    lines = ["Where the source of rCad and of its copyleft parts is (GPL-3.0 section 6, LGPL):", ""]
+    for k, where in SOURCES.items():
+        version = "" if k == "rcad" else found.get(k, ("?",))[0]
+        lines.append(f"{k} {version}".rstrip() + f": {where}")
+    lines += ["", "Builds are published next to the source they were made from (the same tag), which is how",
+              "the source is offered. The libraries Qt and OpenCascade are kept as separate files in this",
+              "folder build, so they can be replaced with other builds of the same versions."]
+    with open(os.path.join(dest, "SOURCE.txt"), "w", encoding="utf-8") as fh:
+        fh.write("\n".join(lines) + "\n")
+    return missing
 
 
 def main() -> int:

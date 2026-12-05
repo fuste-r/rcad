@@ -45,6 +45,7 @@ from .split_tool import SplitTool
 from .mass_dialog import MassTool
 from .drive_tool import DriveTool
 from .variants_dialog import VariantsTool
+from .about import show_about
 from .saved_views import SavedViewsMixin
 from .onboarding import OnboardingMixin
 from .navigation import NavigationMixin
@@ -303,7 +304,9 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
                                      "Import a part (STEP, IGES, BREP, or an STL mesh made solid), or a DXF or SVG drawing into a sketch (Ctrl+I)"),
                                     ("📤", self.file_export, None, "Export the model as STEP, STL or 3MF (bodies kept apart, in their colours)"),
                                     ("📐", self.open_drawing, QKeySequence("Ctrl+D"),
-                                     "2D drawing: the model's views with hidden lines and dimensions, saved as PDF, SVG or DXF (Ctrl+D)")]:
+                                     "2D drawing: the model's views with hidden lines and dimensions, saved as PDF, SVG or DXF (Ctrl+D)"),
+                                    ("ℹ", lambda: show_about(self), None,
+                                     "About rCad: its version, its licence (GPL-3.0-or-later) and the libraries it uses")]:
             a = self._act(text, slot, tip, shortcut=sc)
             file_tb.addAction(a)
             self.addAction(a)

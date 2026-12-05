@@ -20,6 +20,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest"]
+build = ["pyinstaller>=6.10"]
 
 [project.scripts]
 rcad = "rcad.app:main"

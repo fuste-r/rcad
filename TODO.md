@@ -132,4 +132,6 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 - [ ] Turn the model-side mixins (`model_tools`, `selection`, `sessions`, `assembly`) into objects the same way.
 - [x] Review dependency licensing, including the SolveSpace/libslvs integration (LICENSES.md; `python -m rcad.licenses` and tests/test_licenses.py catch unreviewed dependencies).
 - [x] Choose rCad's licence: GPL-3.0-or-later (LICENSE, `license` in pyproject.toml).
-- [ ] Find bd-materials' licence (it states none) before distributing builds.
+- [x] Installable builds: a one-folder PyInstaller build for Linux and Windows (`packaging/build.py`, a GitHub workflow) with the licence texts collected into it, a self-test, and an About window naming the licences.
+- [ ] Settle the three missing licence texts before a release build (LICENSES.md): bd-materials' licence (it states none), the Open CASCADE LGPL exception's text, PyOpenGL's BSD notice.
+- [ ] Try the Windows build (made by the GitHub workflow; only the Linux build has been run so far).

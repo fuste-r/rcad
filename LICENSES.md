@@ -88,6 +88,22 @@ Tools used only for development and tests (pytest and its dependencies) are not 
 
 ## When distributing builds
 
+`packaging/build.py` (see the README) does most of this: it collects the licence texts into the
+build's `licenses/` folder (rCad's, each package's own files, and from `packaging/licenses/` the
+standard LGPL-3.0, LGPL-2.1, Apache-2.0 and MPL-2.0 texts for packages whose wheels carry none),
+writes `THIRD-PARTY.txt` and `SOURCE.txt`, keeps Qt and OpenCascade as separate libraries (a
+one-folder build), and the app's ℹ About window names them. A release build stops while any text is
+missing. Three are missing now, so only `--dev` builds can be made until they are settled:
+
+| Missing | What to do |
+|---|---|
+| bd-materials: no licence at all | Ask its author to add one (github.com/bernhard-42/bd_materials), or find it |
+| The Open CASCADE LGPL exception (version 1.0) | Put its exact text, from OpenCascade's source (`OCCT_LGPL_EXCEPTION.txt`), in `packaging/licenses/OCCT-exception-1.0.txt` |
+| PyOpenGL's BSD notice: its wheel has none | Put its `license.txt` from PyOpenGL's source in `packaging/licenses/` and name it in `TEXTS` in `rcad/licenses.py` |
+
+Publish each build next to the source it was made from (a release on the same tag): that is how
+`SOURCE.txt` offers the source (GPL-3.0 §6(d)).
+
 These apply to every build that includes libslvs, Qt and OpenCascade:
 
 1. Give the complete source of rCad and of libslvs (py-slvs) with each build, or a written offer of

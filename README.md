@@ -26,6 +26,17 @@ CMAKE_POLICY_VERSION_MINIMUM=3.5 pip install --no-build-isolation py-slvs
 pip install -e ".[dev]"
 ```
 
+### An installable build
+
+`packaging/build.py` makes a folder that runs without Python (`dist/rcad/`, with `rcad` or `rcad.exe` and the libraries beside it) and packs it as `dist/rcad-VERSION-PLATFORM.tar.gz` (`.zip` on Windows). Build on Linux for Linux and on Windows for Windows:
+
+```sh
+pip install -e ".[build]"       # PyInstaller
+python packaging/build.py --dev # a build to try out; without --dev, a release build
+```
+
+It puts every licence text the build has to carry into `dist/rcad/licenses/` (each package's own, the standard texts for those whose packages have none, a list of them all in `THIRD-PARTY.txt`, and where the source of the copyleft parts is in `SOURCE.txt`), then runs the build's self-test (`rcad --self-test`: the sketch solver, OpenCascade, the background rebuild and Qt, without a screen). A release build stops while a licence text is missing (see [LICENSES.md](LICENSES.md)); a `--dev` build goes on and lists them in `licenses/MISSING.txt`. Qt and OpenCascade stay separate libraries in the folder, as their licences ask. On Linux the folder is about 930 MB (320 MB packed), most of it OpenCascade; build from a venv without system site packages, with PySide6 from PyPI: a Linux distribution's PySide6 would bring the system's Qt and its plugins with it (the build script says so, and a release build stops). The **Build** workflow on GitHub (Actions → Build → Run workflow, or a pushed `v*` tag) makes both builds and keeps them as artifacts of the run. ℹ on the top bar says rCad's licence, the libraries it uses with theirs, and opens the licence texts.
+
 ## Run
 
 ```sh
