@@ -381,9 +381,19 @@ def test_an_exploded_view_along_one_way_is_kept_with_the_project(tmp_path):
     doc = arm_doc()
     before = centres(doc)
     moved = {round(s.volume): np.round(tuple(s.center()), 6) for s in exploded_solids(doc.part, 1.0, "z")}
-    for vol, c in before.items():  # only up and down, away from the middle of them all
-        assert moved[vol][:2] == pytest.approx(c[:2]) and moved[vol][2] != pytest.approx(c[2])
+    for vol, c in before.items():  # only up and down
+        assert moved[vol][:2] == pytest.approx(c[:2])
+    # base, arm, forearm in order up Z: the arm (in the middle) stays, the others a step of the
+    # tallest (the arm, 50) out from it
+    assert moved[5000][2] == pytest.approx(before[5000][2])
+    assert moved[16000][2] == pytest.approx(before[16000][2] - 50) and moved[3000][2] == pytest.approx(before[3000][2] + 50)
     assert exploded_shape(doc.part, 0.0) is doc.part
+    # a pin in its hole: their middles are close, yet along Z it comes right out
+    pinned = plate_and_pin()
+    add(pinned, Feature("joint", ref_sigs=[refs.body_signature(pin(pinned)), round_face(pinned, 60, 10),
+                                           round_face(pinned, 0, 0)], joint={"type": "mate", "on": "axis"}))
+    apart = sorted(exploded_solids(pinned.part, 0.5, "z"), key=lambda s: s.volume)
+    assert apart[0].bounding_box().min.Z > apart[1].bounding_box().max.Z  # the pin above the plate
     doc.exploded, doc.explode_along = 0.5, "z"
     path = str(tmp_path / "arm.rcad")
     doc.save(path)
@@ -433,3 +443,121 @@ def test_exploding_is_saved_opened_kept_by_undo_and_drawn_on_a_sheet(w, tmp_path
     assert dlg.exploded.isChecked() and "isn't exploded" in dlg.status.text()
     assert dlg.shape.bounding_box().size.Z == pytest.approx(plain)
     dlg.close()
+
+
+def plate_and_pin():
+    from build123d import Cylinder
+    plate = BASE - Cylinder(5, 10, align=A)
+    pin = Pos(60, 10, 5) * Cylinder(4.9, 30, align=A)  # standing beside it, partly up
+    doc = Document([comp("plate", plate), comp("pin", pin)])
+    doc.rebuild()
+    assert not doc.errors, doc.errors
+    return doc
+
+
+def round_face(doc, x, y):
+    f = min((g for g in doc.part.faces() if g.geom_type.name == "CYLINDER"),
+            key=lambda g: np.linalg.norm(np.subtract(tuple(g.center())[:2], (x, y))))
+    return refs.face_signature(Topology(doc.part), f)
+
+
+def circle_at(doc, x, y, z):
+    e = min((g for g in doc.part.edges() if g.geom_type.name == "CIRCLE"),
+            key=lambda g: np.linalg.norm(np.subtract(tuple(g.arc_center), (x, y, z))))
+    return edge_signature(Topology(doc.part), e)
+
+
+def pin(doc):
+    return next(s for s in doc.part.solids() if s.volume < 3000)
+
+
+def test_a_pin_in_a_hole_by_their_round_faces_and_by_their_rims():
+    doc = plate_and_pin()
+    f = add(doc, Feature("joint", ref_sigs=[refs.body_signature(pin(doc)), round_face(doc, 60, 10),
+                                            round_face(doc, 0, 0)],
+                         joint={"type": "mate", "on": "axis", "facing": "same"}))
+    box = pin(doc).bounding_box()  # on the hole's axis; as high as it was
+    assert (box.center().X, box.center().Y) == pytest.approx((0, 0), abs=1e-6)
+    assert (box.min.Z, box.max.Z) == pytest.approx((5, 35))
+    assert f.label().startswith("Joint: Mate on an axis")
+    f.value, f.version = 3.0, f.version + 1  # slid along the axis
+    doc.rebuild()
+    assert pin(doc).bounding_box().min.Z == pytest.approx(8)
+    # by the rims: the pin's bottom circle on the hole's top one, then 10 mm down into it
+    doc = plate_and_pin()
+    f = add(doc, Feature("joint", ref_sigs=[refs.body_signature(pin(doc)), circle_at(doc, 60, 10, 5),
+                                            circle_at(doc, 0, 0, 10)],
+                         joint={"type": "mate", "on": "axis", "facing": "same"}))
+    assert pin(doc).bounding_box().min.Z == pytest.approx(10)
+    f.value, f.version = -10.0, f.version + 1
+    doc.rebuild()
+    box = pin(doc).bounding_box()
+    assert (box.center().X, box.center().Y, box.min.Z) == pytest.approx((0, 0, 0), abs=1e-6)
+    # turned round: it points down from the rim instead
+    f.value, f.joint["facing"], f.version = 0.0, "opposite", f.version + 1
+    doc.rebuild()
+    box = pin(doc).bounding_box()
+    assert (box.min.Z, box.max.Z) == pytest.approx((-20, 10))
+    # the pin goes with the plate when the plate is moved after
+    plate = next(s for s in doc.part.solids() if s.volume > 3000)
+    doc.features[0].offset, doc.features[0].version = (0.0, 0.0, 7.0), doc.features[0].version + 1
+    doc.rebuild()
+    assert not doc.errors and pin(doc).bounding_box().max.Z == pytest.approx(17)
+    assert plate.volume > 3000
+
+
+def test_an_axis_mate_needs_round_or_straight_things_on_two_bodies():
+    doc = plate_and_pin()
+    top = refs.face_signature(Topology(doc.part), max(doc.part.faces(), key=lambda g: g.center().Z))
+    doc.features.append(Feature("joint", ref_sigs=[refs.body_signature(pin(doc)), top, round_face(doc, 0, 0)],
+                                joint={"type": "mate", "on": "axis"}))
+    doc.rebuild()
+    assert 1 in doc.errors or 2 in doc.errors
+    msg = doc.errors.get(2, "")
+    assert "round" in msg or "isn't on the body" in msg
+
+
+def test_the_mate_tool_lines_up_a_pin_and_a_hole(w):
+    w.doc = plate_and_pin()
+    w.rebuild()
+    m = w.doc.mesh
+    shapes = m._face_shapes
+    round_faces = [k for k in range(len(shapes)) if shapes[k].geom_type.name == "CYLINDER"]
+    w.view.sel_faces = set(round_faces)
+    assert w.mate_kind() == "axis"
+    labels = [label for label, _f, _t in w._quick_spec()[3]]
+    assert "⧉ Mate" in labels
+    w.mate()
+    bar = w.tool_bar
+    assert bar.active and bar.values()["facing"] in ("same", "opposite")
+    bar.finish()
+    f = w.doc.features[-1]
+    assert f.joint["on"] == "axis" and not w.doc.errors
+    box = pin(w.doc).bounding_box()
+    assert (box.center().X, box.center().Y) == pytest.approx((0, 0), abs=1e-6)
+    # edit it: slide it 2 along
+    w.edit_feature(w.features.item(len(w.doc.features) - 1))
+    w.tool_bar.set_values({"gap": 2.0})
+    w.tool_bar.finish()
+    assert not w.doc.errors and abs(pin(w.doc).bounding_box().min.Z - 5) == pytest.approx(2)
+    # two rims picked as edges
+    w.doc = plate_and_pin()
+    w.rebuild()
+    m = w.doc.mesh
+    rims = [k for k, e in enumerate(m._edge_shapes) if e.geom_type.name == "CIRCLE"
+            and (np.allclose(tuple(e.arc_center), (0, 0, 10), atol=1e-6)
+                 or np.allclose(tuple(e.arc_center), (60, 10, 5), atol=1e-6))]
+    assert len(rims) == 2
+    w.view.sel_faces.clear()
+    w.view.sel_edges = set(rims)
+    labels = [label for label, _f, _t in w._quick_spec()[3]]
+    assert "⧉ Mate" in labels
+    w.mate()
+    w.tool_bar.finish()
+    assert not w.doc.errors and pin(w.doc).bounding_box().min.Z == pytest.approx(10)
+    # two flat faces still make a face mate; a flat face and a round one make nothing
+    w.view.sel_edges.clear()
+    flat = next(k for k in range(len(m._face_shapes)) if m._face_shapes[k].geom_type.name == "PLANE")
+    w.view.sel_faces = {flat, next(k for k in range(len(m._face_shapes))
+                                   if m._face_shapes[k].geom_type.name == "CYLINDER" and m.face_body[k] != m.face_body[flat])}
+    assert w.mate_kind() is None

@@ -11,7 +11,9 @@
 - A hinge or slider can have limits (Turns or Slides "-90 to 90"): it won't go past them, and
   dragging stops there.
 - ⧉ Mate puts a flat face of one body onto a flat face of another, face to face or flush, a gap
-  apart and turned about the face's normal; the body then hangs on the other.
+  apart and turned about the face's normal; or lines up a round face or edge (or a straight edge) of
+  one body with one of another, a pin in a hole, slid along and turned about that axis. The body
+  then hangs on the other.
 - ⚠ Interference lists the bodies that overlap, and how much, and selects them.
 - 💥 Explode spreads the bodies out from the middle of the model (or only along X, Y or Z) to see how
   it goes together; display only (the model and its exports don't change), and everything can still
@@ -22,6 +24,7 @@ from __future__ import annotations
 import os
 
 import numpy as np
+from build123d import Face
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 
 from . import imports, refs
@@ -275,55 +278,94 @@ class AssemblyMixin:
         return p + a * float((c - p) @ a), a
 
     # -- mates
-    def mate_faces(self):
-        """Put the body of one selected flat face onto the other selected flat face (of another body)."""
+    def _mate_picks(self) -> list[tuple]:
+        """The selected faces and edges as (shape, body)."""
         m = self.doc.mesh
-        faces = sorted(k for k in self.view.sel_faces if m is not None and 0 <= k < len(m._face_shapes))
-        flat = [k for k in faces if m._face_shapes[k].geom_type.name == "PLANE"]
-        if len(faces) != 2 or len(flat) != 2 or m.face_body[flat[0]] == m.face_body[flat[1]]:
-            QMessageBox.information(self, "Mate", "Select two flat faces on two bodies: the body of the first "
-                                                  "goes onto the second (Moves swaps them).")
+        if m is None:
+            return []
+        v = self.view
+        faces = sorted(k for k in v.sel_faces if 0 <= k < len(m._face_shapes))
+        edges = sorted(k for k in v.sel_edges if 0 <= k < len(m._edge_shapes) and k < len(m.edge_body))
+        return [(m._face_shapes[k], m.face_body[k]) for k in faces] + [(m._edge_shapes[k], m.edge_body[k])
+                                                                         for k in edges]
+
+    def mate_kind(self) -> str | None:
+        """"face" when two flat faces on two bodies are selected, "axis" for two round faces or edges
+        (straight or round) on two bodies, else None."""
+        picks = self._mate_picks()
+        if len(picks) != 2 or picks[0][1] == picks[1][1]:
+            return None
+        if all(isinstance(g, Face) and g.geom_type.name == "PLANE" for g, _b in picks):
+            return "face"
+        try:
+            for g, _b in picks:
+                Document.mate_axis_of(g)
+        except ValueError:
+            return None
+        return "axis"
+
+    def mate_faces(self):
+        """⧉ Mate: put the body of the first selected flat face onto the second (of another body), or line
+        up a round face or edge of one body with one of another (a pin in a hole)."""
+        kind = self.mate_kind()
+        if kind is None:
+            QMessageBox.information(self, "Mate", "Select two flat faces on two bodies (one goes onto the other), "
+                                                  "or two round faces or edges on two bodies (a pin in a hole).")
             return
+        (a, ba), (b, bb) = self._mate_picks()
         solids = self.doc.part.solids()
         topo = refs.Topology(self.doc.part)
-        a, b = flat
-        if solids[m.face_body[a]].volume > solids[m.face_body[b]].volume:  # the smaller one moves at first
-            a, b = b, a
-        f = Feature("joint", ref_sigs=[refs.body_signature(solids[m.face_body[a]]),
-                                       refs.face_signature(topo, m._face_shapes[a]),
-                                       refs.face_signature(topo, m._face_shapes[b])],
-                    joint={"type": "mate", "facing": "against"})
+        if solids[ba].volume > solids[bb].volume:  # the smaller one moves at first
+            (a, ba), (b, bb) = (b, bb), (a, ba)
+
+        def sig(g):
+            return refs.face_signature(topo, g) if isinstance(g, Face) else refs.edge_signature(topo, g)
+
+        joint = {"type": "mate", "facing": "against"}
+        if kind == "axis":  # pointing whichever way needs the least turn
+            n1, n2 = Document.mate_axis_of(a)[1], Document.mate_axis_of(b)[1]
+            joint = {"type": "mate", "on": "axis", "facing": "same" if n1 @ n2 >= 0 else "opposite"}
+        f = Feature("joint", ref_sigs=[refs.body_signature(solids[ba]), sig(a), sig(b)], joint=joint)
         self._clear_model_selection()
         self._mate_session(f, "Mate", new=True)
 
+    mate = mate_faces
+
     def _mate_session(self, f: Feature, title: str, new: bool):
-        """Which body moves, face to face or flush, the gap, and a turn about the faces' normal."""
+        """Which body moves, which way it faces (face to face or flush; an axis the same way or turned
+        round), how far apart (along the axis), and a turn about the normal (the axis)."""
         first = list(f.ref_sigs)
+        on_axis = f.joint.get("on") == "axis"
         pos = self._step_position(f, new)
         before = self.doc.step_shapes(pos)[0] if not new else self.doc.part
         topo = refs.Topology(before)
         try:
-            faces = [refs.resolve_any_face(topo, sig) for sig in first[1:3]]
-            bodies = [Document._body_of(before, g)[1] for g in faces]
+            found = [refs.resolve_edge(topo, sig) if sig.get("kind") == "edge" else refs.resolve_any_face(topo, sig)
+                     for sig in first[1:3]]
+            bodies = [Document._body_holding(before, g) for g in found]
             names = dict(self.body_names())
             moves = [("0", names.get(str(bodies[0]), "Body")), ("1", names.get(str(bodies[1]), "Body"))]
         except Exception:
-            faces, bodies, moves = None, None, [("0", "This body")]
-        items = [Choice("which", "Moves", moves, "0"),
-                 Choice("facing", "Faces", [("against", "Face to face"), ("flush", "Flush")],
-                        f.joint.get("facing", "against")),
-                 Number("gap", "Gap", f.value, lo=-1e5, hi=1e5),
+            found, bodies, moves = None, None, [("0", "This body")]
+        if on_axis:
+            facing = Choice("facing", "Points", [("same", "The same way"), ("opposite", "Turned round")],
+                            f.joint.get("facing", "same"))
+        else:
+            facing = Choice("facing", "Faces", [("against", "Face to face"), ("flush", "Flush")],
+                            f.joint.get("facing", "against"))
+        items = [Choice("which", "Moves", moves, "0"), facing,
+                 Number("gap", "Along" if on_axis else "Gap", f.value, lo=-1e5, hi=1e5),
                  Number("angle", "Turn", f.angle, "angle", lo=-360.0, hi=360.0)]
 
         def apply(f, v):
             f.joint = {**f.joint, "facing": v["facing"]}
             f.value, f.angle = v["gap"], v["angle"]
-            if v["which"] == "1" and faces is not None:
+            if v["which"] == "1" and found is not None:
                 solids = before.solids()
                 f.ref_sigs = [refs.body_signature(solids[bodies[1]]), first[2], first[1]]
             else:
                 f.ref_sigs = list(first)
-            f.joint["parent"] = None  # (the other face's body: found when it is built)
+            f.joint["parent"] = None  # (the other one's body: found when it is built)
 
         self._begin_session(title, items, f, new, apply)
 

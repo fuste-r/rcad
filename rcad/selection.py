@@ -166,6 +166,9 @@ class SelectionMixin:
             more = []
             if len(edges) == 1 and refs._line_dir(mesh._edge_shapes[edges[0]]) is not None:
                 more.append(("▱ Plane", self.construct_plane, "A construction plane turned about this edge"))
+            if len(edges) == 2 and self.mate_kind() == "axis":
+                more.append(("⧉ Mate", self.mate, "Line one body's edge up with the other's (a pin in a hole); "
+                             "it then moves with the other body"))
             if len(edges) <= 2:
                 more.append(("⟋ Axis", self.construct_axis, "A construction axis along this edge, of this round "
                              "edge, or through the centres of two round edges"))
@@ -217,6 +220,9 @@ class SelectionMixin:
                     if mesh.face_body[faces[0]] != mesh.face_body[faces[1]]:
                         more.insert(1, ("⧉ Mate", self.mate_faces, "Put one body's face onto the other's: face "
                                         "to face or flush, a gap apart; it then moves with the other body"))
+                elif len(faces) == 2 and self.mate_kind() == "axis":
+                    more = [("⧉ Mate", self.mate, "Line one body's round face up with the other's (a pin in a "
+                             "hole): slid along and turned about it; it then moves with the other body")]
                 more.append(remove)
                 return ("faces", tuple(faces)), np.asarray(mesh.faces[faces[0]].center, float), shell, more, None
         feats = self.doc.features

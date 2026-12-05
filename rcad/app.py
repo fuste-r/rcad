@@ -383,7 +383,8 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
             act("⚙ Joint", self.add_joint, "Join the selected body to another: a hinge or slider on a "
                 "construction axis (or fixed); it moves with the body it hangs on"),
             act("⧉ Mate", self.mate_faces, "Put the body of one selected flat face onto the other selected "
-                "flat face: face to face or flush, a gap apart"),
+                "flat face (face to face or flush, a gap apart), or line up two round faces or edges (a pin "
+                "in a hole)"),
             act("⟳ Update components", lambda: self.update_components(), "Read the components' files again"),
             act("⚠ Interference", lambda: self.check_interference(), "Which bodies overlap, and by how much"),
             act("💥 Explode", self.explode, "Spread the bodies out to see how they go together (display only)"),

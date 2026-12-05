@@ -10,7 +10,7 @@ import tempfile
 from dataclasses import dataclass, field
 
 import numpy as np
-from build123d import (Axis, Compound, Edge, GeomType, Helix, Keep, Kind, Location, Plane, Shape, Solid, Vector, Wire,
+from build123d import (Axis, Compound, Edge, Face, GeomType, Helix, Keep, Kind, Location, Plane, Shape, Solid, Vector, Wire,
                        export_step,
                        export_stl, loft, offset)
 
@@ -77,8 +77,9 @@ class Feature:
     exprs: dict = field(default_factory=dict)
     hidden: bool = False  # plane/axis: not shown in the view (it still applies; `visible` switches it off)
     # joint: {"type": a JOINTS key, "parent": body signature or None, limits "lo_angle", "hi_angle",
-    # "lo_value", "hi_value" (each None: free), mate: "facing": "against" | "flush"}; its body is
-    # ref_sigs[0] (a mate: then its face and the face it goes on), its axis construction axis
+    # "lo_value", "hi_value" (each None: free), mate: "on": "face" | "axis" and "facing": "against" |
+    # "flush" (faces) or "same" | "opposite" (axes)}; its body is ref_sigs[0] (a mate: then its face
+    # or axis (a round face or an edge) and the one it goes on), its axis construction axis
     # datum_ref; it turns `angle` and slides `value` (a mate: spins `angle` and stands `value` off)
     joint: dict | None = None
 
@@ -125,7 +126,13 @@ class Feature:
                 parts.append(f"{self.angle:g} deg")
             if kind in ("slider", "cylindrical"):
                 parts.append(unit.fmt(self.value))
-            if kind == "mate":
+            if kind == "mate" and self.joint.get("on") == "axis":
+                parts.append("on an axis" + (", turned round" if self.joint.get("facing") == "opposite" else ""))
+                if self.value:
+                    parts.append(f"{unit.fmt(self.value)} along")
+                if self.angle:
+                    parts.append(f"turned {self.angle:g} deg")
+            elif kind == "mate":
                 parts.append("flush" if self.joint.get("facing") == "flush" else "face to face")
                 if self.value:
                     parts.append(f"{unit.fmt(self.value)} apart")
@@ -703,17 +710,25 @@ EXPLODE_ALONG = {"out": "Out from the middle", "x": "Along X", "y": "Along Y", "
 
 
 def exploded_solids(part, spread: float, along: str = "out") -> list:
-    """The bodies of `part` moved apart for an exploded view: each goes `spread` times its distance from the
-    middle of them all, out from it (or only along X, Y or Z). The order of the bodies is kept."""
+    """The bodies of `part` moved apart for an exploded view. Out: each goes `spread` times its distance
+    from the middle of them all. Along X, Y or Z: they are put in order along it (by their middles)
+    and spaced out from the middle one in steps of `spread` times the tallest body's size that way,
+    so a pin in a hole or a stack comes apart even when their middles are close. The order of the
+    bodies is kept."""
     solids = part.solids() if part is not None else []
     if spread <= 0 or len(solids) < 2:
         return list(solids)
     centres = np.array([tuple(s.center()) for s in solids], float)
-    away = (centres - centres.mean(axis=0)) * spread
     if along in ("x", "y", "z"):
-        keep = np.zeros(3)
-        keep["xyz".index(along)] = 1.0
-        away = away * keep
+        a = "xyz".index(along)
+        rank = np.empty(len(solids))
+        rank[np.argsort(centres[:, a], kind="stable")] = np.arange(len(solids))
+        boxes = [s.bounding_box() for s in solids]
+        size = max(float((b.max.X, b.max.Y, b.max.Z)[a] - (b.min.X, b.min.Y, b.min.Z)[a]) for b in boxes)
+        away = np.zeros_like(centres)
+        away[:, a] = (rank - (len(solids) - 1) / 2) * spread * size
+    else:
+        away = (centres - centres.mean(axis=0)) * spread
     from build123d import Vector
     return [s.translate(Vector(*map(float, d))) if np.any(d) else s for s, d in zip(solids, away)]
 
@@ -2166,12 +2181,14 @@ class Document:
             raise ValueError("no body picked")
         child = refs.resolve_body(solids, f.ref_sigs[0], scale, "its body")
         parent = None
-        if j.get("parent"):
+        if j.get("parent") and kind != "mate":  # (a mate's is the body of what it goes on)
             parent = refs.resolve_body(solids, j["parent"], scale, "the body it hangs on")
             if parent == child:
                 raise ValueError("a body can't hang on itself")
-        mate_faces = None
-        if kind == "mate":  # it hangs on the body of the face it goes on
+        mate_faces = mate_axes = None
+        if kind == "mate" and j.get("on") == "axis":  # it hangs on the body of the axis it goes on
+            mate_axes, parent = self._mate_axes(part, f, child)
+        elif kind == "mate":  # it hangs on the body of the face it goes on
             mate_faces = self._mate_faces(part, f, child)
             parent = Document._body_of(part, mate_faces[1])[1]
         pairs, moved = self._hang_state(solids, scale)
@@ -2191,7 +2208,9 @@ class Document:
         if parent is not None and (child, parent) not in pairs:
             catch_up = moved.get(parent, eye) @ np.linalg.inv(moved.get(child, eye))
         motion = eye
-        if kind == "mate":
+        if mate_axes is not None:
+            motion = self._mate_on_axis(f, mate_axes, catch_up)
+        elif kind == "mate":
             motion = self._mate(f, mate_faces, catch_up)
         elif kind != "fixed":
             p, a = self.joint_axis(f)
@@ -2237,19 +2256,91 @@ class Document:
         c2 = np.asarray(_vec(faces[1].center()), float)
         n2 = _unit(np.asarray(_vec(faces[1].normal_at(faces[1].center())), float))
         want = n2 if (f.joint or {}).get("facing") == "flush" else -n2
-        axis = np.cross(n1, want)
-        if np.linalg.norm(axis) < 1e-9:  # already that way, or the opposite way round
-            if n1 @ want > 0:
-                align = np.eye(4)
-            else:
-                helper = np.array([1.0, 0, 0]) if abs(n1[0]) < 0.9 else np.array([0, 1.0, 0])
-                align = self._turn_matrix(c1, _unit(np.cross(n1, helper)), 180.0, 0.0)
-        else:
-            degrees = math.degrees(math.atan2(np.linalg.norm(axis), float(n1 @ want)))
-            align = self._turn_matrix(c1, _unit(axis), degrees, 0.0)
+        align = self._align_matrix(c1, n1, want)
         spin = self._turn_matrix(c1, _unit(want), f.angle, 0.0)
         move = np.eye(4)
         move[:3, 3] = n2 * (float(f.value) - float((c1 - c2) @ n2))
+        return move @ spin @ align
+
+    def _align_matrix(self, c, n, want) -> np.ndarray:
+        """The turn about point c that takes unit direction n to unit direction want (the least turn)."""
+        axis = np.cross(n, want)
+        if np.linalg.norm(axis) < 1e-9:  # already that way, or the opposite way round
+            if n @ want > 0:
+                return np.eye(4)
+            helper = np.array([1.0, 0, 0]) if abs(n[0]) < 0.9 else np.array([0, 1.0, 0])
+            return self._turn_matrix(c, _unit(np.cross(n, helper)), 180.0, 0.0)
+        degrees = math.degrees(math.atan2(np.linalg.norm(axis), float(n @ want)))
+        return self._turn_matrix(c, _unit(axis), degrees, 0.0)
+
+    @staticmethod
+    def mate_axis_of(shape) -> tuple[np.ndarray, np.ndarray, bool]:
+        """(point, unit direction, whether the point is a definite place along it) of what an axis mate
+        lines up: a round face's axis, a circular edge's axis through its centre (a definite place), or
+        a straight edge. Raises ValueError for anything else."""
+        if isinstance(shape, Face):
+            if shape.geom_type not in (GeomType.CYLINDER, GeomType.CONE):
+                raise ValueError("a face to line up must be round (a pin or a hole)")
+            p, d = construction._round_axis(shape)
+            return np.asarray(p, float), _unit(d), False
+        circle = refs._circle(shape)
+        if circle is not None:
+            return np.asarray(circle[0], float), _unit(circle[1]), True
+        d = refs._line_dir(shape)
+        if d is None:
+            raise ValueError("an edge to line up must be straight or round")
+        return np.asarray(_vec(shape @ 0.5), float), _unit(d), False
+
+    @staticmethod
+    def _body_holding(part, shape) -> int:
+        """Which body of part a face or an edge is on."""
+        solids = part.solids()
+        pieces = (lambda s: s.faces()) if isinstance(shape, Face) else (lambda s: s.edges())
+        k = next((k for k, s in enumerate(solids) if any(shape.wrapped.IsSame(g.wrapped) for g in pieces(s))), None)
+        if k is None:
+            raise ValueError("what it lines up is on no body")
+        return k
+
+    def _mate_axes(self, part, f: Feature, child: int) -> tuple[list, int]:
+        """An axis mate's two axes (mate_axis_of): its body's (ref_sigs[1]) and the one it goes on
+        (ref_sigs[2], each a round face or an edge), and the body that one is on."""
+        if len(f.ref_sigs) < 3:
+            raise ValueError("pick a round face or an edge on each of two bodies")
+        topo = refs.Topology(part)
+        found, axes, bodies = [], [], []
+        for k, what in ((1, "what it lines up"), (2, "what it goes on")):
+            sig = f.ref_sigs[k]
+            if sig.get("kind") == "edge":
+                g = refs.resolve_edge(topo, sig, what)
+                found.append(refs.edge_signature(topo, g))
+            else:
+                g = refs.resolve_any_face(topo, sig, what)
+                found.append(refs.face_signature(topo, g))
+            axes.append(self.mate_axis_of(g))
+            bodies.append(self._body_holding(part, g))
+        f.ref_sigs[1:3] = found  # follow them
+        if bodies[0] != child:
+            raise ValueError("what it lines up isn't on the body that moves")
+        if bodies[1] == child:
+            raise ValueError("the two are on the same body")
+        return axes, bodies[1]
+
+    def _mate_on_axis(self, f: Feature, axes: list, catch_up: np.ndarray) -> np.ndarray:
+        """An axis mate's motion (a pin in a hole): the body's axis turned onto the other one, pointing
+        the same way or the opposite way ("facing": "same" | "opposite"), spun `angle` about it and
+        slid `value` along it. When both are circular edges their centres meet; otherwise the body
+        stays where it was along the axis."""
+        (c1, n1, at1), (c2, n2, at2) = axes
+        c1 = (catch_up @ np.append(c1, 1.0))[:3]
+        n1 = _unit(catch_up[:3, :3] @ n1)
+        want = -n2 if (f.joint or {}).get("facing") == "opposite" else n2
+        align = self._align_matrix(c1, n1, want)
+        spin = self._turn_matrix(c1, want, f.angle, 0.0)
+        gap = c2 - c1
+        if not (at1 and at2):
+            gap = gap - n2 * float(gap @ n2)  # onto the line, no further along it
+        move = np.eye(4)
+        move[:3, 3] = gap + n2 * float(f.value)
         return move @ spin @ align
 
     def hangs(self) -> list[tuple[int, int]]:
