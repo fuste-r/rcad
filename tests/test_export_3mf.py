@@ -42,3 +42,14 @@ def test_curved_bodies_come_out_closed(tmp_path):
     doc.export(str(tmp_path / "plate.3mf"))
     (part,) = read(tmp_path / "plate.3mf")
     assert part.is_valid and part.volume == pytest.approx(40 * 30 * 10 - math.pi * 1.7 ** 2 * 10, rel=1e-3)
+
+
+def test_exporting_leaves_the_locale_as_it_was(tmp_path):
+    """lib3mf sets the locale to "C" (then text read without an encoding fails): it is put back."""
+    import locale
+    from test_holes import drill, plate
+    doc = plate()
+    drill(doc)
+    was = locale.setlocale(locale.LC_ALL)
+    doc.export(str(tmp_path / "plate.3mf"))
+    assert locale.setlocale(locale.LC_ALL) == was

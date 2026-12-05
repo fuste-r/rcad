@@ -2485,7 +2485,17 @@ class Document:
 
     def _export_3mf(self, path: str) -> None:
         """Each body as its own object, named "Body N" (as the selection names it) with its colour,
-        in millimetres: slicers keep the parts apart and can print them in their colours."""
+        in millimetres: slicers keep the parts apart and can print them in their colours. (lib3mf sets
+        the whole program's locale to "C" and leaves it so, after which text files read without an
+        encoding fail: it is put back.)"""
+        import locale
+        was = locale.setlocale(locale.LC_ALL)
+        try:
+            self._write_3mf(path)
+        finally:
+            locale.setlocale(locale.LC_ALL, was)
+
+    def _write_3mf(self, path: str) -> None:
         import copy
         import warnings
         from build123d import Color, Mesher
