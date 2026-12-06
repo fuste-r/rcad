@@ -203,6 +203,7 @@ class Viewport(TouchMixin, QOpenGLWidget):
         self.nav = navigation.Settings()  # which mouse buttons orbit, pan and zoom (see navigation)
         self.pivot = None  # a world point orbits turn about instead of the target (set with O)
         self.cog = None  # a centre of gravity to mark (⚖ Mass), or None
+        self.analysis = None  # (m, 3) RGB per triangle colouring the faces (draft or overhang), or None
         self.style, self.smooth = display.load()  # how the model is drawn (see display.STYLES)
         self.capturing = False  # drawing for a saved image: no view cube, axes or pivot
         self.gpu = Buffers()  # the model on the graphics card (see gl_buffers)
@@ -329,7 +330,7 @@ class Viewport(TouchMixin, QOpenGLWidget):
     def _look_arrays(self):
         """(per-vertex RGBA, opaque vertex ids, see-through vertex ids), remade when the looks or the
         theme change."""
-        key = (self.theme.model, id(self.mesh), repr(sorted(self.materials.items())))
+        key = (self.theme.model, id(self.mesh), repr(sorted(self.materials.items())), id(self.analysis))
         if self._looks is not None and self._looks[0] == key:
             return self._looks[1:4]
         n = len(self._tri_body)
@@ -344,6 +345,8 @@ class Viewport(TouchMixin, QOpenGLWidget):
                 rgba[on, :3] = colour
             rgba[on, 3] = min(look.get("alpha", 1.0), mat_alpha)
             mats[on] = look.get("material") or rendering.DEFAULT
+        if self.analysis is not None and len(self.analysis) == n:  # draft or overhang: its colours, solid
+            rgba[:, :3], rgba[:, 3] = self.analysis, 1.0
         shown = ~np.isin(self._tri_body, np.array(sorted(self.hidden_bodies), int))
         clear = shown & (rgba[:, 3] < 1.0)
         ids = lambda tris: (tris[:, None] * 3 + np.arange(3)).reshape(-1).astype(np.uint32)

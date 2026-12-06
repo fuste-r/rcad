@@ -65,7 +65,16 @@ class DisplayMixin:
         self.save_image_action.setToolTip("Save the view as a picture (PNG or JPEG), without the view cube and axes; "
                                           "Rendered style makes it look its best")
         self.save_image_action.triggered.connect(lambda: self.save_view_image())
-        out += [None, self.smooth_action, self.var_tags_action, None, self.save_image_action]
+        self.draft_action = QAction("📐 Draft analysis…", self)
+        self.draft_action.setToolTip("Colour the faces by their draft to a pull direction (for moulding): enough, "
+                                     "needing more, or undercut")
+        self.draft_action.triggered.connect(lambda: self.analyse("draft"))
+        self.overhang_action = QAction("🖨 Overhang analysis…", self)
+        self.overhang_action.setToolTip("Colour the faces that would need support when 3D printed, and the ones on "
+                                        "the build plate")
+        self.overhang_action.triggered.connect(lambda: self.analyse("overhang"))
+        out += [None, self.smooth_action, self.var_tags_action, None, self.draft_action, self.overhang_action,
+                None, self.save_image_action]
         self._sync_display_menu()
         return out
 

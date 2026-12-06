@@ -47,6 +47,7 @@ from .drive_tool import DriveTool
 from .variants_dialog import VariantsTool
 from .about import show_about
 from .materials_dialog import MaterialsTool
+from .analysis_tool import AnalysisTool
 from .saved_views import SavedViewsMixin
 from .onboarding import OnboardingMixin
 from .navigation import NavigationMixin
@@ -129,6 +130,9 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
     def mass_properties(self):
         return self.mass_tool.show()
 
+    def analyse(self, kind: str = "draft") -> bool:
+        return self.analysis_tool.start(kind)
+
     # the assembly's commands (see assembly.Assembly, `self.assembly`)
     def insert_component(self, path: str | None = None) -> bool:
         return self.assembly.insert_component(path)
@@ -190,6 +194,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
         self.materials_tool = MaterialsTool(self)  # the project's own materials (see materials_dialog)
         self.drive_tool = DriveTool(self)  # ▶ Drive: moving a joint through its range (see drive_tool)
         self.variants_tool = VariantsTool(self)  # the part's variants (see variants_dialog)
+        self.analysis_tool = AnalysisTool(self)  # draft and overhang colouring (see analysis_tool)
         self.doc = Document()
         self._init_rebuilding()
         self.path: str | None = None

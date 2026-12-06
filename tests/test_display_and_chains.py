@@ -95,7 +95,8 @@ def w(monkeypatch):
 def test_the_display_menu(w):
     v = w.view
     labels = [a.text() for a in w.tool_line.groups[("model", "◩ Display")].menu().actions() if a.text()]
-    assert labels == list(display.STYLES.values()) + ["Smooth shading", "Variable tags", "📷 Save image…"]
+    assert labels == list(display.STYLES.values()) + ["Smooth shading", "Variable tags", "📐 Draft analysis…",
+                                                     "🖨 Overhang analysis…", "📷 Save image…"]
     w.display_style_actions["hidden_lines"].trigger()
     assert v.style == "hidden_lines" and w.display_style_actions["hidden_lines"].isChecked()
     w.smooth_action.trigger()

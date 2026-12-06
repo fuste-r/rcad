@@ -1,0 +1,97 @@
+"""◩ Display → 📐 Draft analysis / 🖨 Overhang analysis: the faces coloured by their angle to a
+direction (see analysis.py) while the settings bar is open, with a key in the corner of the view and
+how many faces need work. The direction and angle are set in the bar and remembered for next time;
+✓ or ✕ puts the model's own colours back. Nothing in the project changes."""
+from __future__ import annotations
+
+from PySide6.QtWidgets import QLabel
+
+from . import analysis
+from .tool_bar import Choice, Number
+
+DEFAULTS = {"draft": ("+z", 1.0), "overhang": ("+z", 45.0)}
+
+
+class AnalysisTool:
+    """The draft and overhang colouring of one main window (`win.analysis_tool`)."""
+
+    def __init__(self, win):
+        self.win = win
+        self.kind: str | None = None  # shown now ("draft" / "overhang"), or None
+        self.settings = dict(DEFAULTS)  # {kind: (direction, angle)} as last used
+        self.classes = None  # each triangle's class, while shown
+        self.report: dict = {}
+        self.key: QLabel | None = None
+        self._style = None  # the display style to go back to
+
+    def start(self, kind: str) -> bool:
+        win = self.win
+        win._settle_session()
+        mesh = win.view.mesh
+        if mesh is None or not len(mesh.tris):
+            win.statusBar().showMessage("Make a body first: the analysis colours the model's faces.", 4000)
+            return False
+        self.kind = kind
+        way, angle = self.settings[kind]
+        if kind == "draft":
+            items = [Choice("dir", "Pull", analysis.DIRECTIONS, way),
+                     Number("angle", "Draft", angle, "angle", lo=0.0, hi=45.0)]
+        else:
+            items = [Choice("dir", "Up", analysis.DIRECTIONS, way),
+                     Number("angle", "Steepest", angle, "angle", lo=0.0, hi=89.0)]
+        view = win.view
+        if view.style in ("hidden_lines", "wireframe"):  # (they don't show the faces' colours)
+            self._style = view.style
+            win.set_display("shaded_edges", save=False)
+        win._open_session(f"{analysis.KINDS[kind]} analysis", items, self._preview, lambda: None,
+                          self._finish, self._finish)
+        return True
+
+    def _preview(self, values: dict):
+        win, kind = self.win, self.kind
+        way, angle = values["dir"], float(values["angle"])
+        self.settings[kind] = (way, angle)
+        mesh = win.view.mesh
+        if mesh is None or not len(mesh.tris):
+            return "There is no model to colour"
+        self.classes = analysis.classify(kind, mesh.verts, mesh.tris, analysis.direction(way), angle)
+        self.report = analysis.face_report(self.classes, mesh.tri_face, analysis.tri_areas(mesh.verts, mesh.tris),
+                                           kind)
+        win.view.analysis = analysis.colours(self.classes)
+        win.view.update()
+        self._show_key()
+        win.statusBar().showMessage(analysis.summary(kind, self.report), 0)
+        return None
+
+    def _show_key(self):
+        view = self.win.view
+        if self.key is None:
+            self.key = QLabel(view)
+            self.key.setStyleSheet("QLabel { background: rgba(255,255,255,215); color: #222; border-radius: 4px;"
+                                   " padding: 5px 8px; }")
+        rows = []
+        faces, area = self.report.get("faces", {}), self.report.get("area", {})
+        whole = sum(area.values()) or 1.0
+        for k, word in analysis.WORDS[self.kind]:
+            r, g, b = (int(c * 255) for c in analysis.COLOURS[k])
+            rows.append(f"<span style='color: rgb({r},{g},{b})'>■</span> {word}: {faces.get(k, 0)} "
+                        f"<span style='color:#666'>({100 * area.get(k, 0) / whole:.0f}% of the area)</span>")
+        way, angle = self.settings[self.kind]
+        head = (f"Draft {angle:g}° pulled {dict(analysis.DIRECTIONS)[way]}" if self.kind == "draft"
+                else f"Overhang over {angle:g}° printed {dict(analysis.DIRECTIONS)[way]} up")
+        self.key.setText(f"<b>{head}</b><br>" + "<br>".join(rows))
+        self.key.adjustSize()
+        self.key.move(12, 12)  # (top left: the settings bar and tool line are along the bottom)
+        self.key.show()
+
+    def _finish(self):
+        win = self.win
+        self.kind, self.classes = None, None
+        win.view.analysis = None
+        if self.key is not None:
+            self.key.hide()
+        if self._style is not None:
+            win.set_display(self._style, save=False)
+            self._style = None
+        win.view.update()
+        win.statusBar().clearMessage()
