@@ -83,6 +83,8 @@ class FilesMixin:
         self._cancel_session()
         self.autosaver.clear()  # the document it copied is being replaced
         self.doc, self.path = doc, path
+        self.console.forget_trust()  # (its macros are asked about before they first run)
+        self.console._fill_macros()
         self.sketch_index = -1
         self._starter_sketch = None
         self._undo.clear()

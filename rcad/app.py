@@ -48,6 +48,7 @@ from .variants_dialog import VariantsTool
 from .about import show_about
 from .materials_dialog import MaterialsTool
 from .analysis_tool import AnalysisTool
+from .console import ConsoleTool
 from .saved_views import SavedViewsMixin
 from .onboarding import OnboardingMixin
 from .navigation import NavigationMixin
@@ -133,6 +134,12 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
     def analyse(self, kind: str = "draft") -> bool:
         return self.analysis_tool.start(kind)
 
+    def open_console(self):
+        return self.console.show()
+
+    def run_macro(self, name: str) -> bool:
+        return self.console.run_macro(name)
+
     # the assembly's commands (see assembly.Assembly, `self.assembly`)
     def insert_component(self, path: str | None = None) -> bool:
         return self.assembly.insert_component(path)
@@ -195,6 +202,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
         self.drive_tool = DriveTool(self)  # ▶ Drive: moving a joint through its range (see drive_tool)
         self.variants_tool = VariantsTool(self)  # the part's variants (see variants_dialog)
         self.analysis_tool = AnalysisTool(self)  # draft and overhang colouring (see analysis_tool)
+        self.console = ConsoleTool(self)  # 🐍 Python and the project's macros (see console, scripting)
         self.doc = Document()
         self._init_rebuilding()
         self.path: str | None = None
@@ -484,6 +492,8 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
         line.add_group("model", "◩ Display", self.display_actions())
         line.add_action("model", act("◧ Section", self.section_view, "Cut the model open on screen along a "
                                      "plane (the selected plane or flat face, or XY, XZ, YZ); display only"))
+        line.add_action("model", act("🐍 Console", lambda: self.open_console(), "Python with the model at hand, "
+                                     "and the project's macros: scripts kept with it, run in one undo step"))
         line.add_action("model", act("⌨ Keys", lambda: self.cheat_sheet.show_for(self.mode),
                                      "The keyboard shortcuts (? or F1)"))
         line.add_action("model", act("🎓 Tutorial", self.start_tutorial, "A short walk through a first part, "
@@ -778,8 +788,8 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
 
     def _restore_doc(self, d: dict):
         """The document as undo or redo left it. Saved views, drawing sheets and the exploded view aren't
-        steps to undo: they stay as they are."""
-        views, drawings = self.doc.views, self.doc.drawings
+        steps to undo: they stay as they are (and so do the macros)."""
+        views, drawings, macros = self.doc.views, self.doc.drawings, self.doc.macros
         exploded = self.doc.exploded, self.doc.explode_along
         self.doc = Document([Feature.from_dict(f) for f in d["features"]], units=d.get("units", "mm"))
         self.doc.variables = d.get("variables", {})
@@ -788,7 +798,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
         self.doc.looks = [dict(lk) for lk in d.get("looks", [])]
         self.doc.set_rollback(d.get("rollback"))
         self.doc.set_folders(d.get("folders"))
-        self.doc.views, self.doc.drawings = views, drawings
+        self.doc.views, self.doc.drawings, self.doc.macros = views, drawings, macros
         self.doc.exploded, self.doc.explode_along = exploded
 
     def redo(self):

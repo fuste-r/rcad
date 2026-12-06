@@ -122,7 +122,10 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 - [x] Draft and overhang analysis: faces coloured by their angle to a pull or build direction, with a key counting them.
 - [x] Coupled joints: gears, rack and pinion, and screws, moving with the joint they follow (and driven with it).
 - [x] Drawings: tolerances on dimensions (±, deviations, limits, fits) and symbols (surface finish, datums, geometric tolerance frames).
+- [x] A Python console with the model at hand, and macros kept with the project (asked about before one from a file first runs).
 - [x] Pen and touch input: pinch zoom, two-finger pan and roll, touchpad gestures, long press for right-click.
+
+- [ ] Macros as history steps: a script that builds its shape again on every rebuild, with the variables at hand.
 
 ## Foundations and release readiness
 

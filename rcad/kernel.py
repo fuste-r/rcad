@@ -789,6 +789,7 @@ class Document:
     folders: dict = field(default_factory=dict)
     views: dict = field(default_factory=dict)  # saved views: name -> Camera.state()
     drawings: list = field(default_factory=list)  # 2D drawing sheets: their settings (drawing_dialog.SHEET)
+    macros: dict = field(default_factory=dict)  # Python macros kept with the project: {name: code} (see console)
     exploded: float = 0.0  # 💥 Explode's spread, kept with the project (0: the bodies where they are)
     explode_along: str = "out"  # which way they spread (EXPLODE_ALONG)
     variants: dict = field(default_factory=dict)  # variants of the part: name -> {variable: value (mm)}
@@ -2490,6 +2491,7 @@ class Document:
                 **({"looks": [dict(lk) for lk in self.looks]} if self.looks else {}),
                 **({"views": {k: dict(v) for k, v in self.views.items()}} if self.views else {}),
                 **({"drawings": [dict(s) for s in self.drawings]} if self.drawings else {}),
+                **({"macros": dict(self.macros)} if self.macros else {}),
                 **({"exploded": {"spread": self.exploded, "along": self.explode_along}} if self.exploded else {}),
                 **({"variants": {k: dict(v) for k, v in self.variants.items()}, "variant": self.variant}
                    if self.variants else {}),
@@ -2521,6 +2523,8 @@ class Document:
             if isinstance(views, dict) else {}
         sheets = d.get("drawings", [])
         doc.drawings = [dict(s) for s in sheets if isinstance(s, dict)] if isinstance(sheets, list) else []
+        macros = d.get("macros", {})
+        doc.macros = {str(k): v for k, v in macros.items() if isinstance(v, str)} if isinstance(macros, dict) else {}
         ex = d.get("exploded")
         if isinstance(ex, dict):
             try:
