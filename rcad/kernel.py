@@ -31,6 +31,8 @@ KINDS = ("sketch", "extrude", "revolve", "sweep", "loft", "pushpull", "fillet", 
          "hole", "shell", "thicken", "offset_face", "thread", "delete_face", "pattern", "plane", "axis", "import",
          "tilt_face", "flush_face", "slide_face", "curve_face", "component", "joint")
 JOINTS = {"fixed": "Fixed", "hinge": "Hinge", "slider": "Slider", "cylindrical": "Cylindrical", "mate": "Mate"}
+# a joint that follows another (joint["couple"]): its turn or slide worked out from the other's
+COUPLINGS = {"gear": "Geared to", "rack": "Rack and pinion with", "screw": "Screw"}
 
 
 @dataclass
@@ -80,7 +82,10 @@ class Feature:
     # "lo_value", "hi_value" (each None: free), mate: "on": "face" | "axis" and "facing": "against" |
     # "flush" (faces) or "same" | "opposite" (axes)}; its body is ref_sigs[0] (a mate: then its face
     # or axis (a round face or an edge) and the one it goes on), its axis construction axis
-    # datum_ref; it turns `angle` and slides `value` (a mate: spins `angle` and stands `value` off)
+    # datum_ref; it turns `angle` and slides `value` (a mate: spins `angle` and stands `value` off).
+    # Coupled ("couple": a COUPLINGS key, "follows": the joint step it follows, "ratio"): "gear" turns
+    # ratio × that joint's turn (−: the other way); "rack" slides ratio mm for each turn of it (or turns
+    # once for each ratio mm it slides); "screw" (cylindrical, follows nothing) slides ratio mm a turn
     joint: dict | None = None
 
     def label(self, unit: Unit = MM) -> str:
@@ -126,6 +131,14 @@ class Feature:
                 parts.append(f"{self.angle:g} deg")
             if kind in ("slider", "cylindrical"):
                 parts.append(unit.fmt(self.value))
+            couple = self.joint.get("couple")
+            if couple in COUPLINGS:
+                ratio = float(self.joint.get("ratio", 1.0))
+                if couple == "screw":
+                    parts.append(f"screw, {unit.fmt(ratio)} a turn")
+                else:
+                    how = f"× {ratio:g}" if couple == "gear" else f"{unit.fmt(ratio)} a turn"
+                    parts.append(f"{COUPLINGS[couple].lower()} #{self.joint.get('follows')} ({how})")
             if kind == "mate" and self.joint.get("on") == "axis":
                 parts.append("on an axis" + (", turned round" if self.joint.get("facing") == "opposite" else ""))
                 if self.value:
@@ -904,6 +917,8 @@ class Document:
         if g.kind == "sketch":
             return [g.datum_ref] if 0 <= g.datum_ref < len(self.features) else []
         refs = [g.sketch_ref, g.path_ref, g.datum_ref] + list(g.section_refs)
+        if g.kind == "joint" and g.joint and isinstance(g.joint.get("follows"), int):
+            refs.append(g.joint["follows"])  # (the joint it is coupled to)
         return sorted({r for r in refs if 0 <= r < len(self.features)})
 
     def users(self, i: int) -> list[int]:
@@ -952,6 +967,8 @@ class Document:
             if g.datum_ref >= 0:
                 g.datum_ref = new.get(g.datum_ref, -1)
             g.section_refs = [new[r] for r in g.section_refs if r in new]
+            if g.kind == "joint" and g.joint and isinstance(g.joint.get("follows"), int):
+                g.joint["follows"] = new.get(g.joint["follows"], -1)
 
     def delete(self, i: int) -> None:
         """Remove a feature; deleting a sketch also removes the steps whose profile or path it is
@@ -2256,6 +2273,7 @@ class Document:
         subtree = self.hanging(pairs, child)
         if parent is not None and parent in subtree:
             raise ValueError("the body it would hang on already hangs on it")
+        self._couple(f, kind)
         turn = f.angle if kind in ("hinge", "cylindrical") else 0.0
         slide = f.value if kind in ("slider", "cylindrical") else 0.0
         for what, v in (("angle", turn), ("value", slide)):
@@ -2287,6 +2305,44 @@ class Document:
         pairs = [(c, q) for c, q in pairs if c != child] + ([(child, parent)] if parent is not None else [])
         self._keep_hangs(out, pairs, moved)
         return self._bodies(out)
+
+    def _couple(self, f: Feature, kind: str) -> None:
+        """A coupled joint's turn or slide from the joint it follows (or, a screw, from its own turn);
+        written into the step so it shows and drives like the rest. See Feature.joint."""
+        j = f.joint or {}
+        couple = j.get("couple")
+        if not couple:
+            return
+        if couple not in COUPLINGS:
+            raise ValueError(f"unknown coupling {couple!r}")
+        ratio = float(j.get("ratio", 1.0))
+        turns, slides = kind in ("hinge", "cylindrical"), kind in ("slider", "cylindrical")
+        if couple == "screw":
+            if kind != "cylindrical":
+                raise ValueError("a screw is a cylindrical joint (it turns and slides)")
+            f.value = f.angle / 360.0 * ratio
+            return
+        k = j.get("follows")
+        mine = next((i for i, g in enumerate(self.features) if g is f), None)
+        if not isinstance(k, int) or not 0 <= k < len(self.features) or mine is None or k >= mine:
+            raise ValueError("the joint it follows is gone (or comes after it)")
+        lead = self.features[k]
+        lk = (lead.joint or {}).get("type") if lead.kind == "joint" else None
+        if k in self.errors:
+            raise ValueError(f"the joint it follows (step {k}) failed")
+        l_turns, l_slides = lk in ("hinge", "cylindrical"), lk in ("slider", "cylindrical")
+        if couple == "gear":
+            if not (turns and l_turns):
+                raise ValueError("gears turn: both joints must be hinges (or cylindrical)")
+            f.angle = ratio * lead.angle
+        elif turns and not slides and l_slides:  # a rack that slides turns the pinion (a hinge)
+            if abs(ratio) < 1e-12:
+                raise ValueError("the rack's travel for a turn can't be 0")
+            f.angle = lead.value / ratio * 360.0
+        elif slides and l_turns:  # a pinion that turns slides the rack
+            f.value = lead.angle / 360.0 * ratio
+        else:
+            raise ValueError("a rack and pinion couples a turning joint and a sliding one")
 
     def _mate_faces(self, part, f: Feature, child: int) -> list:
         """A mate's two flat faces: its body's (ref_sigs[1]) and the one it goes on (ref_sigs[2])."""

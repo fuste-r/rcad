@@ -27,9 +27,9 @@ import numpy as np
 from build123d import Face
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 
+from . import drive, imports, refs
+from .kernel import COUPLINGS, EXPLODE_ALONG, JOINTS, Document, Feature, build_mesh, exploded_shape, interference
 from .model_tools import ModelTools
-from . import imports, refs
-from .kernel import EXPLODE_ALONG, JOINTS, Document, Feature, build_mesh, exploded_shape, interference
 from .tool_bar import Choice, Number, Words
 
 FILTER = "Parts (*.rcad *.step *.stp *.iges *.igs *.brep *.brp *.stl);;rCad projects (*.rcad);;All files (*)"
@@ -241,6 +241,17 @@ class Assembly:
                          str(parent) if parent is not None else "", menu=len(bodies) > 2),
                   Words("turns", "Turns", limits_text(f.joint.get("lo_angle"), f.joint.get("hi_angle")), 90),
                   Words("slides", "Slides", limits_text(f.joint.get("lo_value"), f.joint.get("hi_value")), 90)]
+        # coupled to a joint before it: gears, a rack and pinion; or a screw
+        doc = self.win.doc
+        leaders = [(str(k), doc.features[k].name or f"{JOINTS[doc.features[k].joint['type']]} (step {k})")
+                   for k in range(min(pos, len(doc.features))) if doc.features[k] is not f
+                   and doc.features[k].kind == "joint" and (doc.features[k].joint or {}).get("type") in drive.DOFS]
+        follows = f.joint.get("follows")
+        items += [Choice("couple", "Moves", [("", "By itself")] + list(COUPLINGS.items()), f.joint.get("couple") or ""),
+                  Choice("follows", "With", leaders or [("", "—")],
+                         str(follows) if isinstance(follows, int) and str(follows) in dict(leaders)
+                         else (leaders[-1][0] if leaders else ""), menu=len(leaders) > 2),
+                  Number("ratio", "Ratio", float(f.joint.get("ratio", 1.0)), "ratio", lo=-1e4, hi=1e4)]
 
         def apply(f, v):
             f.joint = {**(f.joint or {}), "type": v["type"]}
@@ -254,6 +265,20 @@ class Assembly:
                     f.joint[f"lo_{what}"], f.joint[f"hi_{what}"] = parse_limits(v[key])
                 except ValueError:
                     pass  # (validate says what is wrong)
+            couple = v.get("couple") or None
+            for key in ("couple", "follows", "ratio"):
+                f.joint.pop(key, None)
+            if couple:
+                f.joint["couple"], f.joint["ratio"] = couple, float(v["ratio"])
+                if couple != "screw" and v.get("follows"):
+                    f.joint["follows"] = int(v["follows"])
+            bar = self.win.tool_bar  # (what follows from the coupling isn't typed)
+            gone = drive.derived(f)
+            bar.show_item("angle", v["type"] in ("hinge", "cylindrical") and "turn" not in gone)
+            bar.show_item("slide", v["type"] in ("slider", "cylindrical") and "slide" not in gone)
+            bar.show_item("couple", v["type"] != "fixed")
+            bar.show_item("follows", bool(couple) and couple != "screw")
+            bar.show_item("ratio", bool(couple))
             g = self.win._gimbal
             if g is not None and g["feature"] is f:
                 g["frame"] = self._joint_frame(f, solids, me)
@@ -261,6 +286,15 @@ class Assembly:
         def validate(v):
             if v["type"] != "fixed" and "axis" not in v:
                 return "Make a construction axis to turn or slide on"
+            couple = v.get("couple")
+            if couple and v["type"] == "fixed":
+                return "A fixed joint doesn't move with another"
+            if couple == "screw" and v["type"] != "cylindrical":
+                return "A screw is a cylindrical joint: it turns and slides"
+            if couple in ("gear", "rack") and not leaders:
+                return "There is no joint before this one to move with"
+            if couple == "rack" and abs(v["ratio"]) < 1e-9:
+                return "Ratio: how far the rack goes for one turn (mm), not 0"
             for key in ("turns", "slides"):
                 try:
                     parse_limits(v[key])

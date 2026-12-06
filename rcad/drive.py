@@ -18,11 +18,42 @@ STEPS = 36  # positions a sweep looks at, between the two ends (so 37 in all)
 def movable_joints(doc: Document) -> list[int]:
     """The steps that are joints which turn or slide, applied and working."""
     return [i for i, f in enumerate(doc.features[:doc.applied])
-            if f.kind == "joint" and (f.joint or {}).get("type") in DOFS and i not in doc.errors]
+            if f.kind == "joint" and (f.joint or {}).get("type") in DOFS and i not in doc.errors and dofs(f)]
 
 
 def dofs(f) -> list[str]:
-    return DOFS.get((f.joint or {}).get("type"), [])
+    """What can be driven of joint step f: its turn and slide, less any worked out from another
+    joint (coupled: see kernel.COUPLINGS) or, a screw's slide, from its own turn."""
+    j = f.joint or {}
+    out = DOFS.get(j.get("type"), [])
+    return [d for d in out if d not in derived(f)]
+
+
+def derived(f) -> set[str]:
+    """The turn or slide of joint step f that follows from something else (see kernel._couple)."""
+    j = f.joint or {}
+    kind, couple = j.get("type"), j.get("couple")
+    if not couple:
+        return set()
+    if couple == "screw":
+        return {"slide"}
+    if couple == "gear":
+        return {"turn"}
+    # a rack and pinion: whichever of its own it has (a cylindrical one: the slide, from a turn)
+    return {"turn"} if kind == "hinge" else {"slide"}
+
+
+def followers(doc: Document, i: int) -> list[int]:
+    """The joints coupled to joint step i, and to them in turn (they move when it is driven)."""
+    out, todo = [], [i]
+    while todo:
+        k = todo.pop()
+        for j, g in enumerate(doc.features):
+            if g.kind == "joint" and (g.joint or {}).get("follows") == k and (g.joint or {}).get("couple") \
+                    and j not in out:
+                out.append(j)
+                todo.append(j)
+    return sorted(out)
 
 
 def joint_body(doc: Document, i: int) -> int | None:
