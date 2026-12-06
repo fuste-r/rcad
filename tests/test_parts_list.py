@@ -90,7 +90,7 @@ def test_the_drawing_window_keeps_a_parts_list_with_the_sheet(w):
     w.doc = plate_with_pins()
     w.rebuild()
     for f in w.doc.features:  # (named after their components, as ⊕ Component… does)
-        w._name_component_bodies(f)
+        w.assembly._name_component_bodies(f)
     assert [n for _b, n in w.body_names()] == ["plate", "pin", "pin"]
     w.select_bodies([1, 2])
     w.set_body_material("brass")

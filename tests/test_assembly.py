@@ -561,3 +561,15 @@ def test_the_mate_tool_lines_up_a_pin_and_a_hole(w):
     w.view.sel_faces = {flat, next(k for k in range(len(m._face_shapes))
                                    if m._face_shapes[k].geom_type.name == "CYLINDER" and m.face_body[k] != m.face_body[flat])}
     assert w.mate_kind() is None
+
+
+def test_the_assembly_is_an_object_of_its_own(w):
+    from rcad.assembly import Assembly
+    assert isinstance(w.assembly, Assembly) and w.assembly.win is w
+    assert not any(c.__name__ == "AssemblyMixin" for c in type(w).__mro__)
+    w.doc = arm_doc()
+    w.rebuild()
+    assert w.body_names() == w.assembly.body_names() and len(w.body_names()) == 3
+    w.exploded = 0.5  # (the window's exploded view is the project's)
+    assert w.doc.exploded == 0.5 and w.assembly.exploded == 0.5
+    assert w.unexplode() and w.exploded == 0.0

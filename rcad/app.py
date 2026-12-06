@@ -58,7 +58,7 @@ from .items_panel import ItemsPanelMixin
 from .sketch_text import SketchTextMixin
 from .reference_images import ReferenceImagesMixin
 from .drawing_dialog import DrawingMixin
-from .assembly import AssemblyMixin
+from .assembly import Assembly
 from .history_panel import HistoryPanelMixin
 from .section_view import SectionMixin
 from .sketch_transform_tools import SketchTransformMixin
@@ -72,7 +72,7 @@ __all__ = ['MainWindow', 'main', 'Document', 'VariablesDialog']
 class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin, ModelToolsMixin, SessionsMixin,
                  ConstructionMixin, ShortcutsMixin, LooksMixin, RebuildMixin, HistoryPanelMixin, SavedViewsMixin, OnboardingMixin, NavigationMixin, DisplayMixin,
                  HoverPreviewMixin, VariableTagsMixin, TutorialMixin, GimbalMixin, ItemsPanelMixin, SketchTextMixin,
-                 ReferenceImagesMixin, DrawingMixin, AssemblyMixin, QMainWindow):
+                 ReferenceImagesMixin, DrawingMixin, QMainWindow):
     # the sketch editor's tool and first click: the other tools look at them too
     tool = property(lambda self: self.sketcher.tool, lambda self, v: setattr(self.sketcher, "tool", v))
     pending = property(lambda self: self.sketcher.pending, lambda self, v: setattr(self.sketcher, "pending", v))
@@ -128,6 +128,49 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
     def mass_properties(self):
         return self.mass_tool.show()
 
+    # the assembly's commands (see assembly.Assembly, `self.assembly`)
+    def insert_component(self, path: str | None = None) -> bool:
+        return self.assembly.insert_component(path)
+
+    def update_components(self) -> list[str]:
+        return self.assembly.update_components()
+
+    def body_names(self) -> list[tuple[str, str]]:
+        return self.assembly.body_names()
+
+    def add_joint(self):
+        return self.assembly.add_joint()
+
+    def mate_kind(self) -> str | None:
+        return self.assembly.mate_kind()
+
+    def mate_faces(self):
+        return self.assembly.mate_faces()
+
+    mate = mate_faces
+
+    def explode(self):
+        return self.assembly.explode()
+
+    def unexplode(self) -> bool:
+        return self.assembly.unexplode()
+
+    def exploded_mesh(self, spread: float, along: str | None = None):
+        return self.assembly.exploded_mesh(spread, along)
+
+    def check_interference(self) -> list[tuple[int, int, float]]:
+        return self.assembly.check_interference()
+
+    @property
+    def exploded(self) -> float:
+        """💥 Explode's spread (kept with the project: doc.exploded), 0 when it isn't exploded."""
+        doc = getattr(self, "doc", None)
+        return doc.exploded if doc is not None else 0.0
+
+    @exploded.setter
+    def exploded(self, spread: float):
+        self.doc.exploded = float(spread)
+
     def drive_joint(self, i: int | None = None) -> bool:
         return self.drive_tool.start(i)
 
@@ -139,6 +182,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
         self.chamfer_tool = ChamferTool(self)  # bevelling sketch corners (see chamfer_tool)
         self.split_tool = SplitTool(self)  # splitting sketch curves (see split_tool)
         self.mass_tool = MassTool(self)  # the ⚖ Mass window (see mass_dialog)
+        self.assembly = Assembly(self)  # components, joints, mates, exploding (see assembly)
         self.drive_tool = DriveTool(self)  # ▶ Drive: moving a joint through its range (see drive_tool)
         self.variants_tool = VariantsTool(self)  # the part's variants (see variants_dialog)
         self.doc = Document()
@@ -1031,13 +1075,13 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
             self._flush_session(f, "Edit flush face", new=False)
             return
         if f.kind == "component":
-            self._component_session(f, "Edit component", new=False)
+            self.assembly._component_session(f, "Edit component", new=False)
             return
         if f.kind == "joint" and (f.joint or {}).get("type") == "mate":
-            self._mate_session(f, "Edit mate", new=False)
+            self.assembly._mate_session(f, "Edit mate", new=False)
             return
         if f.kind == "joint":
-            self._joint_session(f, "Edit joint", new=False)
+            self.assembly._joint_session(f, "Edit joint", new=False)
             return
         if f.kind == "slide_face":
             self._slide_session(f, "Edit slide face", new=False)

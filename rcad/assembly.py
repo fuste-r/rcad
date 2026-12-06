@@ -79,23 +79,27 @@ def parse_limits(text: str) -> tuple:
 EXPLODE_STEP = 0.1
 
 
-class AssemblyMixin:
-    """Mixed into MainWindow."""
+class Assembly:
+    """Components, joints, mates, the exploded view and the interference check of one main window
+    (`win.assembly`); it reaches the window (its document, view, settings bar) through `win`."""
+
+    def __init__(self, win):
+        self.win = win
 
     # -- components
     def insert_component(self, path: str | None = None) -> bool:
         if path is None:
-            folder = os.path.dirname(self.path) if getattr(self, "path", None) else ""
-            path, _ = QFileDialog.getOpenFileName(self, "Insert component", folder, FILTER)
+            folder = os.path.dirname(self.win.path) if getattr(self.win, "path", None) else ""
+            path, _ = QFileDialog.getOpenFileName(self.win, "Insert component", folder, FILTER)
             if not path:
                 return False
         try:
             data = read_component(path)
         except ValueError as e:
-            QMessageBox.warning(self, "Insert component", str(e))
+            QMessageBox.warning(self.win, "Insert component", str(e))
             return False
         f = Feature("component", os.path.splitext(data["name"])[0], imported=data)
-        part = self.doc.part
+        part = self.win.doc.part
         if part is not None:  # beside the model, not inside it
             here, it = part.bounding_box(), imports.unpack(data["brep"]).bounding_box()
             f.offset = (round(here.max.X + GAP - it.min.X, 3), 0.0, 0.0)
@@ -108,7 +112,7 @@ class AssemblyMixin:
         items = [Number("x", "X", dx, lo=-1e5, hi=1e5), Number("y", "Y", dy, lo=-1e5, hi=1e5),
                  Number("z", "Z", dz, lo=-1e5, hi=1e5),
                  Number("angle", "Turn", f.angle, "angle", lo=-360.0, hi=360.0),
-                 Choice("rot_axis", "About", self.ROT_AXES, f.rot_axis if f.rot_axis in ("x", "y", "z") else "z")]
+                 Choice("rot_axis", "About", self.win.ROT_AXES, f.rot_axis if f.rot_axis in ("x", "y", "z") else "z")]
 
         def apply(f, v):
             f.offset = (v["x"], v["y"], v["z"])
@@ -117,45 +121,45 @@ class AssemblyMixin:
         def done(f):
             self._name_component_bodies(f)
 
-        self._begin_session(title, items, f, new, apply, done)
+        self.win._begin_session(title, items, f, new, apply, done)
         try:
             middle = np.asarray(tuple(imports.unpack(f.imported["brep"]).center()), float)
         except Exception:
             middle = np.zeros(3)
-        self.gimbal_for(f, "component", middle=middle)
+        self.win.gimbal_for(f, "component", middle=middle)
 
     def _component_bodies(self, f: Feature) -> list[int]:
         """The bodies step f (a component) made, as they are in the model now."""
-        i = next((k for k, g in enumerate(self.doc.features) if g is f), None)
-        if i is None or i in self.doc.errors or self.doc.part is None:
+        i = next((k for k, g in enumerate(self.win.doc.features) if g is f), None)
+        if i is None or i in self.win.doc.errors or self.win.doc.part is None:
             return []
-        before = self.doc.step_shapes(i)[0]
-        made = self.doc._shapes[i] if i < len(self.doc._shapes) else None
+        before = self.win.doc.step_shapes(i)[0]
+        made = self.win.doc._shapes[i] if i < len(self.win.doc._shapes) else None
         if made is None:
             return []
         n = len(made.solids()) - (len(before.solids()) if before is not None else 0)
         new = made.solids()[-n:] if n > 0 else []
-        solids = self.doc.part.solids()
-        scale = max(float(self.doc.part.bounding_box().diagonal), 1e-6)
+        solids = self.win.doc.part.solids()
+        scale = max(float(self.win.doc.part.bounding_box().diagonal), 1e-6)
         out = []
         for s in new:
-            b = self.doc._find_body(solids, refs.body_signature(s), scale)
+            b = self.win.doc._find_body(solids, refs.body_signature(s), scale)
             if b is not None:
                 out.append(b)
         return out
 
     def _name_component_bodies(self, f: Feature):
         bodies = self._component_bodies(f)
-        looks = self.doc.body_looks()
+        looks = self.win.doc.body_looks()
         for k, b in enumerate(bodies):
             if not looks.get(b, {}).get("name"):
-                self.doc.set_look(b, name=f.name if len(bodies) == 1 else f"{f.name} {k + 1}")
-        self.refresh_items()
+                self.win.doc.set_look(b, name=f.name if len(bodies) == 1 else f"{f.name} {k + 1}")
+        self.win.refresh_items()
 
     def update_components(self) -> list[str]:
         """Read each component's file again; returns what happened to each (and says so)."""
         notes, changed = [], False
-        for f in self.doc.features:
+        for f in self.win.doc.features:
             if f.kind != "component" or not f.imported:
                 continue
             path = f.imported.get("path")
@@ -171,60 +175,60 @@ class AssemblyMixin:
                 notes.append(f"{f.name}: up to date")
                 continue
             if not changed:
-                self._push_undo()
+                self.win._push_undo()
             f.imported, f.version, changed = data, f.version + 1, True
             notes.append(f"{f.name}: updated")
         if changed:
-            self.rebuild()
-            self.mark_dirty()
+            self.win.rebuild()
+            self.win.mark_dirty()
         if not notes:
             notes = ["There are no components (⊕ Component… puts one in)."]
-        self.statusBar().showMessage("; ".join(notes), 8000)
+        self.win.statusBar().showMessage("; ".join(notes), 8000)
         return notes
 
     # -- joints
     def body_names(self) -> list[tuple[str, str]]:
         """(body index as text, name) of the model's bodies."""
-        solids = self.doc.part.solids() if self.doc.part is not None else []
-        looks = self.doc.body_looks()
+        solids = self.win.doc.part.solids() if self.win.doc.part is not None else []
+        looks = self.win.doc.body_looks()
         return [(str(b), looks.get(b, {}).get("name") or f"Body {b + 1}") for b in range(len(solids))]
 
     def add_joint(self):
         """Join the selected body to another: it turns or slides on a construction axis, and moves with
         the body it hangs on."""
-        bodies = self._selected_bodies()
+        bodies = self.win._selected_bodies()
         if not bodies or len(bodies) != 1:
-            QMessageBox.information(self, "Joint", "Select the body that moves (double-click it).")
+            QMessageBox.information(self.win, "Joint", "Select the body that moves (double-click it).")
             return
         b = bodies[0]
-        solids = self.doc.part.solids()
+        solids = self.win.doc.part.solids()
         if len(solids) < 2:
-            QMessageBox.information(self, "Joint", "A joint joins two bodies: put in another (⊕ Component…).")
+            QMessageBox.information(self.win, "Joint", "A joint joins two bodies: put in another (⊕ Component…).")
             return
-        axes = self.axis_steps(self.doc.applied)
+        axes = self.win.axis_steps(self.win.doc.applied)
         others = [k for k in range(len(solids)) if k != b]
-        hangs = dict(self.doc.hangs())
+        hangs = dict(self.win.doc.hangs())
         parent = hangs.get(b, others[0])
         f = Feature("joint", ref_sigs=[refs.body_signature(solids[b])],
                     joint={"type": "hinge" if axes else "fixed", "parent": refs.body_signature(solids[parent])},
                     datum_ref=axes[-1][0] if axes else -1)
-        self._clear_model_selection()
+        self.win._clear_model_selection()
         self._joint_session(f, "Joint", new=True)
         if not axes:
-            self.statusBar().showMessage("No construction axis yet, so only a fixed joint: make one with ⟋ Axis "
+            self.win.statusBar().showMessage("No construction axis yet, so only a fixed joint: make one with ⟋ Axis "
                                          "(of a round face, along an edge) to turn or slide on it.", 8000)
 
     def _joint_session(self, f: Feature, title: str, new: bool):
         """Its kind, the axis, how far it turns and slides, and the body it hangs on."""
-        pos = self._step_position(f, new)
-        axes = [(f"ref:{i}", name) for i, name in self.axis_steps(pos)]
-        before = self.doc.step_shapes(pos)[0] if not new else self.doc.part
+        pos = self.win._step_position(f, new)
+        axes = [(f"ref:{i}", name) for i, name in self.win.axis_steps(pos)]
+        before = self.win.doc.step_shapes(pos)[0] if not new else self.win.doc.part
         solids = before.solids() if before is not None else []
         scale = max(float(before.bounding_box().diagonal), 1e-6) if before is not None else 1.0
-        me = self.doc._find_body(solids, f.ref_sigs[0], scale) if solids else None
+        me = self.win.doc._find_body(solids, f.ref_sigs[0], scale) if solids else None
         names = dict(self.body_names())
         bodies = [(str(k), names.get(str(k), f"Body {k + 1}")) for k in range(len(solids)) if k != me]
-        parent = self.doc._find_body(solids, f.joint["parent"], scale) if f.joint.get("parent") and solids else None
+        parent = self.win.doc._find_body(solids, f.joint["parent"], scale) if f.joint.get("parent") and solids else None
         kinds = [(k, v) for k, v in JOINTS.items() if k != "mate" and (k == "fixed" or axes)]
         items = [Choice("type", "Joint", kinds, f.joint.get("type", "fixed"))]
         if axes:
@@ -249,7 +253,7 @@ class AssemblyMixin:
                     f.joint[f"lo_{what}"], f.joint[f"hi_{what}"] = parse_limits(v[key])
                 except ValueError:
                     pass  # (validate says what is wrong)
-            g = self._gimbal
+            g = self.win._gimbal
             if g is not None and g["feature"] is f:
                 g["frame"] = self._joint_frame(f, solids, me)
 
@@ -263,15 +267,15 @@ class AssemblyMixin:
                     return f"{key.title()}: {e}"
             return None
 
-        self._begin_session(title, items, f, new, apply, validate=validate)
-        self.gimbal_for(f, "joint", frame=self._joint_frame(f, solids, me))
+        self.win._begin_session(title, items, f, new, apply, validate=validate)
+        self.win.gimbal_for(f, "joint", frame=self._joint_frame(f, solids, me))
 
     def _joint_frame(self, f: Feature, solids, me) -> tuple | None:
         """(point on the axis nearest the body's middle, axis direction) for the joint's handles."""
         if f.joint.get("type", "fixed") == "fixed" or f.datum_ref < 0:
             return None
         try:
-            p, a = self.doc.joint_axis(f)
+            p, a = self.win.doc.joint_axis(f)
         except ValueError:
             return None
         c = np.asarray(tuple(solids[me].center()), float) if me is not None else p
@@ -280,10 +284,10 @@ class AssemblyMixin:
     # -- mates
     def _mate_picks(self) -> list[tuple]:
         """The selected faces and edges as (shape, body)."""
-        m = self.doc.mesh
+        m = self.win.doc.mesh
         if m is None:
             return []
-        v = self.view
+        v = self.win.view
         faces = sorted(k for k in v.sel_faces if 0 <= k < len(m._face_shapes))
         edges = sorted(k for k in v.sel_edges if 0 <= k < len(m._edge_shapes) and k < len(m.edge_body))
         return [(m._face_shapes[k], m.face_body[k]) for k in faces] + [(m._edge_shapes[k], m.edge_body[k])
@@ -309,12 +313,12 @@ class AssemblyMixin:
         up a round face or edge of one body with one of another (a pin in a hole)."""
         kind = self.mate_kind()
         if kind is None:
-            QMessageBox.information(self, "Mate", "Select two flat faces on two bodies (one goes onto the other), "
+            QMessageBox.information(self.win, "Mate", "Select two flat faces on two bodies (one goes onto the other), "
                                                   "or two round faces or edges on two bodies (a pin in a hole).")
             return
         (a, ba), (b, bb) = self._mate_picks()
-        solids = self.doc.part.solids()
-        topo = refs.Topology(self.doc.part)
+        solids = self.win.doc.part.solids()
+        topo = refs.Topology(self.win.doc.part)
         if solids[ba].volume > solids[bb].volume:  # the smaller one moves at first
             (a, ba), (b, bb) = (b, bb), (a, ba)
 
@@ -326,7 +330,7 @@ class AssemblyMixin:
             n1, n2 = Document.mate_axis_of(a)[1], Document.mate_axis_of(b)[1]
             joint = {"type": "mate", "on": "axis", "facing": "same" if n1 @ n2 >= 0 else "opposite"}
         f = Feature("joint", ref_sigs=[refs.body_signature(solids[ba]), sig(a), sig(b)], joint=joint)
-        self._clear_model_selection()
+        self.win._clear_model_selection()
         self._mate_session(f, "Mate", new=True)
 
     mate = mate_faces
@@ -336,8 +340,8 @@ class AssemblyMixin:
         round), how far apart (along the axis), and a turn about the normal (the axis)."""
         first = list(f.ref_sigs)
         on_axis = f.joint.get("on") == "axis"
-        pos = self._step_position(f, new)
-        before = self.doc.step_shapes(pos)[0] if not new else self.doc.part
+        pos = self.win._step_position(f, new)
+        before = self.win.doc.step_shapes(pos)[0] if not new else self.win.doc.part
         topo = refs.Topology(before)
         try:
             found = [refs.resolve_edge(topo, sig) if sig.get("kind") == "edge" else refs.resolve_any_face(topo, sig)
@@ -367,39 +371,39 @@ class AssemblyMixin:
                 f.ref_sigs = list(first)
             f.joint["parent"] = None  # (the other one's body: found when it is built)
 
-        self._begin_session(title, items, f, new, apply)
+        self.win._begin_session(title, items, f, new, apply)
 
     # -- exploded view (kept with the project: doc.exploded, doc.explode_along)
     @property
     def exploded(self) -> float:
-        doc = getattr(self, "doc", None)
+        doc = getattr(self.win, "doc", None)
         return doc.exploded if doc is not None else 0.0
 
     @exploded.setter
     def exploded(self, spread: float):
-        self.doc.exploded = float(spread)
+        self.win.doc.exploded = float(spread)
 
     def exploded_mesh(self, spread: float, along: str | None = None):
         """The model's mesh with each body moved out from the middle of them all by `spread` times its
         distance from it, or only along X, Y or Z (the faces and edges keep their numbers, so picking
         works as usual)."""
-        part = self.doc.part
+        part = self.win.doc.part
         if part is None or spread <= 0 or len(part.solids()) < 2:
-            return self.doc.mesh
-        return build_mesh(exploded_shape(part, spread, along or self.doc.explode_along))
+            return self.win.doc.mesh
+        return build_mesh(exploded_shape(part, spread, along or self.win.doc.explode_along))
 
     def _show_exploded(self):
-        self.view.set_mesh(self.exploded_mesh(self.exploded) if self.exploded else self.doc.mesh)
-        self.refresh_looks()
+        self.win.view.set_mesh(self.exploded_mesh(self.exploded) if self.exploded else self.win.doc.mesh)
+        self.win.refresh_looks()
 
     def explode(self):
         """💥 Explode: spread the bodies out (display only; kept with the project and shown on drawing
         sheets that ask for it); ✓ keeps it so, ✕ or Esc puts back how it was."""
-        if self.mode != "model" or self.doc.part is None or len(self.doc.part.solids()) < 2:
-            self.statusBar().showMessage("Exploding needs two or more bodies.", 4000)
+        if self.win.mode != "model" or self.win.doc.part is None or len(self.win.doc.part.solids()) < 2:
+            self.win.statusBar().showMessage("Exploding needs two or more bodies.", 4000)
             return
-        self._settle_session()
-        was = (self.doc.exploded, self.doc.explode_along)
+        self.win._settle_session()
+        was = (self.win.doc.exploded, self.win.doc.explode_along)
         cache = {}
 
         def preview(values):
@@ -410,23 +414,23 @@ class AssemblyMixin:
             if key not in cache:
                 cache.clear()
                 cache[key] = self.exploded_mesh(*key)
-            self.doc.exploded, self.doc.explode_along = key
-            self.view.set_mesh(cache[key])
-            self.refresh_looks()
+            self.win.doc.exploded, self.win.doc.explode_along = key
+            self.win.view.set_mesh(cache[key])
+            self.win.refresh_looks()
             return None
 
         def restore():
-            self.doc.exploded, self.doc.explode_along = was
+            self.win.doc.exploded, self.win.doc.explode_along = was
             self._show_exploded()
 
         def done():
-            if (self.doc.exploded, self.doc.explode_along) != was:
-                self.mark_dirty()
-            self.statusBar().showMessage("Exploded (kept with the project): 💥 Explode again to change it, Esc "
+            if (self.win.doc.exploded, self.win.doc.explode_along) != was:
+                self.win.mark_dirty()
+            self.win.statusBar().showMessage("Exploded (kept with the project): 💥 Explode again to change it, Esc "
                                          "with nothing selected to put it back together.", 5000)
 
-        self._open_session("Explode", [Number("spread", "Spread", self.exploded or 0.5, "ratio", lo=0.0, hi=10.0),
-                                       Choice("along", "Along", list(EXPLODE_ALONG.items()), self.doc.explode_along)],
+        self.win._open_session("Explode", [Number("spread", "Spread", self.exploded or 0.5, "ratio", lo=0.0, hi=10.0),
+                                       Choice("along", "Along", list(EXPLODE_ALONG.items()), self.win.doc.explode_along)],
                            preview, lambda: None, restore, done)
 
     def unexplode(self) -> bool:
@@ -434,24 +438,24 @@ class AssemblyMixin:
             return False
         self.exploded = 0.0
         self._show_exploded()
-        self.mark_dirty()
+        self.win.mark_dirty()
         return True
 
     # -- interference
     def check_interference(self) -> list[tuple[int, int, float]]:
         """Which bodies overlap (and by how much): said in a message, and the bodies are selected."""
-        found = interference(self.doc.part)
+        found = interference(self.win.doc.part)
         names = dict(self.body_names())
         if not found:
-            QMessageBox.information(self, "Interference", "No bodies overlap." if self.doc.part is not None
-                                    and len(self.doc.part.solids()) > 1 else "There's only one body.")
+            QMessageBox.information(self.win, "Interference", "No bodies overlap." if self.win.doc.part is not None
+                                    and len(self.win.doc.part.solids()) > 1 else "There's only one body.")
             return found
-        inch = getattr(self.unit, "name", "mm") == "in"
+        inch = getattr(self.win.unit, "name", "mm") == "in"
         lines = [f"{names[str(i)]} and {names[str(k)]}: "
                  + (f"{v / 25.4 ** 3:.4g} in³" if inch else f"{v:.4g} mm³") for i, k, v in found]
-        self._clear_model_selection()
-        self.view.sel_faces = set().union(*(self._body_faces(b) for i, k, _v in found for b in (i, k)))
-        self.view.update()
-        self._refresh_quick()
-        QMessageBox.information(self, "Interference", "These overlap:\n" + "\n".join(lines))
+        self.win._clear_model_selection()
+        self.win.view.sel_faces = set().union(*(self.win._body_faces(b) for i, k, _v in found for b in (i, k)))
+        self.win.view.update()
+        self.win._refresh_quick()
+        QMessageBox.information(self.win, "Interference", "These overlap:\n" + "\n".join(lines))
         return found
