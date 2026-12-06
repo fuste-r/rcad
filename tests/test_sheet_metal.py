@@ -15,8 +15,8 @@ from rcad.kernel import Document, Feature
 from rcad.sketch import Sketch, standard_plane
 
 
-def sheet(t=2.0, r=2.0, k=0.44, flanges=()):
-    return {"t": t, "r": r, "k": k, "flanges": [dict(f) for f in flanges]}
+def sheet(t=2.0, r=2.0, k=0.44, flanges=(), relief=None):
+    return {"t": t, "r": r, "k": k, "flanges": [dict(f) for f in flanges], **({"relief": relief} if relief else {})}
 
 
 def test_a_plate_with_a_flange_each_way():
@@ -127,7 +127,15 @@ def test_making_flanging_and_unfolding_in_the_window(w, tmp_path):
     assert len(f.sheet["flanges"]) == 3
     bar.cancel()
     assert len(w.doc.features[1].sheet["flanges"]) == 2
-    assert not w.add_flange([(40, 0, 0)]) and "no flange yet" in w.statusBar().currentMessage()
+    assert not w.add_flange([(40, 60, 9)]) and "Pick straight edges" in w.statusBar().currentMessage()
+    # an edge with a flange: that flange is changed (here given a hem, then put back with ✕)
+    assert w.add_flange([(40, 0, 0)]) and w.tool_bar.choices["then"][1].current == "none"
+    assert not w.tool_bar.fields["gap"].isVisibleTo(w.tool_bar)
+    w.tool_bar.set_values({"then": "hem", "gap": 1.0, "then_length": 6.0})
+    assert w.doc.features[1].sheet["flanges"][0]["more"] == [{"kind": "hem", "way": "same", "length": 6.0, "gap": 1.0}]
+    assert w.tool_bar.fields["gap"].isVisibleTo(w.tool_bar) and len(w.doc.features[1].sheet["flanges"]) == 2
+    w.tool_bar.cancel()
+    assert "more" not in w.doc.features[1].sheet["flanges"][0]
     # one undo step each
     w.undo()
     assert w.doc.features[1].sheet["flanges"] == []
@@ -139,3 +147,70 @@ def test_making_flanging_and_unfolding_in_the_window(w, tmp_path):
     bar.set_values({"t": 3.0})
     bar.finish()
     assert w.doc.features[1].sheet["t"] == 3.0 and len(w.doc.features[1].sheet["flanges"]) == 2
+
+
+def outline():
+    """An 80 × 50 plate from (0, 0)."""
+    return (Pos(40, 25) * Rectangle(80, 50)).faces()[0]
+
+
+def test_hems_jogs_and_flanges_on_a_flange():
+    face = outline()
+    t, rm = 2.0, 3.0  # (bend radius 2: its middle 3 from its axis)
+    hem = sheet(k=0.5, flanges=[{"at": [40, 0], "length": 20, "angle": 90, "up": True,
+                                 "more": [{"kind": "hem", "length": 8, "gap": 2, "way": "same"}]}])
+    b = sm.build(face, hem)
+    # the plate, the bend, the flange, the hem's half turn (radius 1, middle 2) and its 8
+    assert b.volume == pytest.approx(80 * 50 * t + 80 * t * (math.pi / 2 * rm + 20 + math.pi * 2 + 8), rel=1e-6)
+    flat = sm.flat_pattern(face, hem)
+    assert flat["size"][1] == pytest.approx(50 + math.pi / 2 * 3 + 20 + math.pi * 2 + 8)  # (K 0.5: the middle)
+    assert len(flat["bends"]) == 4 and [up for _a, _b, up, _ang in flat["bends"]] == [True] * 4
+    lip = sheet(flanges=[{"at": [40, 0], "length": 20, "angle": 90, "up": True,
+                          "more": [{"kind": "flange", "length": 10, "angle": 90, "way": "same"}]}])
+    bb = sm.build(face, lip).bounding_box()
+    assert bb.max.Z == pytest.approx(t + 2 + 20 + 2 + t)  # (a lip over the plate at the top of the wall)
+    jog = sheet(flanges=[{"at": [40, 0], "length": 15, "angle": 90, "up": False,
+                          "more": [{"kind": "jog", "offset": 10, "length": 10, "angle": 90, "way": "back"}]}])
+    b = sm.build(face, jog)
+    assert b.is_valid and len(b.solids()) == 1
+    with pytest.raises(ValueError, match="too small"):
+        sm.build(face, sheet(flanges=[{"at": [40, 0], "length": 5, "more": [{"kind": "jog", "offset": 1}]}]))
+    with pytest.raises(ValueError, match="gap above 0"):
+        sm.check(sheet(flanges=[{"at": [40, 0], "length": 5, "more": [{"kind": "hem", "gap": 0}]}]))
+
+
+def test_corner_reliefs_where_flanges_meet():
+    face = outline()
+    four = [{"at": at, "length": 15, "angle": 90, "up": True} for at in ([40, 0], [80, 25], [40, 50], [0, 25])]
+    plain = sm.build(face, sheet(flanges=four))
+    for shape in ("square", "round"):
+        s = sheet(flanges=four, relief={"shape": shape, "size": 0})
+        b = sm.build(face, s)
+        assert b.is_valid and len(b.solids()) == 1 and b.volume < plain.volume
+        flat = sm.flat_pattern(face, s)
+        assert len(flat["outline"]) == 1  # (one blank)
+    # square, as big as the bend (r + t = 4): the plate loses 4 × 4 at each corner and each flange 2 × 4 of its run
+    s = sheet(flanges=four, relief={"shape": "square", "size": 0})
+    middle = (math.pi / 2 * 3 + 15) * 2.0  # (a flange's section's area: its middle's length × t)
+    lost = 4 * (16 * 2.0) + 8 * 4 * middle
+    assert sm.build(face, s).volume == pytest.approx(plain.volume - lost, rel=1e-6)
+    with pytest.raises(ValueError, match="too big"):
+        sm.build(face, sheet(flanges=four, relief={"shape": "round", "size": 30}))
+
+
+def test_the_flat_pattern_on_a_drawing_sheet(w):
+    assert w.sheet_metal()
+    w.tool_bar.finish()
+    assert w.add_flange([(40, 0, 2)])
+    w.tool_bar.set_values({"length": 10.0})
+    w.tool_bar.finish()
+    dlg = w.open_drawing()
+    assert dlg.flat_box.isEnabled() and not dlg.flat_box.isChecked()
+    dlg.flat_box.setChecked(True)
+    assert dlg.working[dlg.current]["flat"] is True and w.doc.drawings
+    flat = next(v for v in dlg.sheet.views if v.name == "flat")
+    assert flat.label == "Flat pattern" and len(flat.hidden) == 2  # (one bend: its two lines)
+    assert any(t[2] == "UP 90°" for t in dlg.sheet.texts)
+    w_, h_ = w.doc.flat_pattern(1)["size"]
+    assert flat.box[2] - flat.box[0] == pytest.approx(w_) and flat.box[3] - flat.box[1] == pytest.approx(h_)
+    dlg.close()

@@ -28,7 +28,7 @@ VIEWS = {
     "bottom": ((0.0, 0.0, -1.0), (0.0, -1.0, 0.0)),
     "iso": ((1.0, -1.0, 1.0), (0.0, 0.0, 1.0)),
 }
-NAMES = {"front": "Front", "top": "Top", "right": "Right", "left": "Left", "bottom": "Bottom", "iso": "3D view"}
+NAMES = {"flat": "Flat pattern", "front": "Front", "top": "Top", "right": "Right", "left": "Left", "bottom": "Bottom", "iso": "3D view"}
 
 
 @dataclass
@@ -358,7 +358,7 @@ def layout_views(names: list[str], third_angle: bool = True) -> dict[str, tuple[
 def make_sheet(shape, names=("front", "top", "right", "iso"), paper: str = "A3", scale: float | None = None,
                hidden: bool = True, dimensions: bool = True, third_angle: bool = True, title: str = "",
                units: str = "mm", section: str | None = None, section_at: float = 0.0, details=(),
-               dims=(), section_along=None, parts=None, marks=()) -> Sheet:
+               dims=(), section_along=None, parts=None, marks=(), flat=None) -> Sheet:
     """A drawing sheet of `shape` (None or empty: a blank sheet with its border and title block).
     `section` names one of the views (not the 3D one) to draw cut (through the part's middle, or
     `section_at` mm from it toward the eye) and hatched, with its cutting line on a neighbouring view.
@@ -369,7 +369,9 @@ def make_sheet(shape, names=("front", "top", "right", "iso"), paper: str = "A3",
     "kind": "auto" | "h" | "v" | "aligned"}. `parts` (see parts_list) puts a parts list above the title
     block and a numbered balloon on the 3D view (or the first view) for each item. A dimension's "tol"
     adds a tolerance (see tolerance_text). `marks` are symbols placed by hand (see MARK_KINDS):
-    {"view", "kind", "to" (model point it points at), "at" (model point it sits at), "text"}."""
+    {"view", "kind", "to" (model point it points at), "at" (model point it sits at), "text"}. `flat` (a
+    sheet metal flat pattern, see sheet_metal.flat_pattern) adds the blank in the column on the right,
+    its bend lines dashed with the way and angle of each, and its overall size."""
     pw, ph = PAPERS[paper]
     table_h = PART_ROW * (len(parts) + 1) if parts else 0.0
     views = []
@@ -384,13 +386,16 @@ def make_sheet(shape, names=("front", "top", "right", "iso"), paper: str = "A3",
     if shape is not None and section == "plane" and section_along is not None:
         aux = project_section_along(shape, *section_along)
         views.append(aux)  # (laid out in the column on the right, below)
+    flat_view = flat_pattern_view(flat) if flat is not None and flat.get("outline") else None
+    if flat_view is not None:
+        views.append(flat_view)
     found = []
     for k, dt in enumerate(details or ()):
         parent = next((v for v in views if v.name == dt.get("view")), None)
         if parent is None or parent.name == "iso" or k >= len(DETAIL_LETTERS):
             continue
         found.append((k, dt, parent))
-    extra = len(found) + (aux is not None)
+    extra = len(found) + (aux is not None) + (flat_view is not None)
     if extra:  # their own column, right of the rest, from the top down
         right = max((c for c, _r in cells.values()), default=0) + 1
         top = max((r for _c, r in cells.values()), default=0)
@@ -401,7 +406,10 @@ def make_sheet(shape, names=("front", "top", "right", "iso"), paper: str = "A3",
     if aux is not None:
         sizes["section"] = (aux.box[2] - aux.box[0], aux.box[3] - aux.box[1])
         cells["section"] = (right, top)
-    for j, (k, dt, parent) in enumerate(found, start=aux is not None):
+    if flat_view is not None:
+        sizes["flat"] = (flat_view.box[2] - flat_view.box[0], flat_view.box[3] - flat_view.box[1])
+        cells["flat"] = (right, top - (aux is not None))
+    for j, (k, dt, parent) in enumerate(found, start=(aux is not None) + (flat_view is not None)):
         r = max(float(dt.get("r", 5.0)), 1e-3)
         zoom = float(dt.get("zoom", 2.0))
         det_cells[k] = (right, top - j)
@@ -468,6 +476,11 @@ def make_sheet(shape, names=("front", "top", "right", "iso"), paper: str = "A3",
             _holes(sheet, v, place, scale, units)
         elif dimensions and v.parent:
             _holes(sheet, v, place, k, units)
+    if flat_view is not None:  # each bend's way and angle, beside its lines
+        for a, b, up, angle in flat["bends"][1::2]:
+            mid = flat_view.paper([(np.asarray(a, float) + np.asarray(b, float)) / 2], scale)[0]
+            sheet.texts.append((float(mid[0]), float(mid[1]) + 1.0, f"{'UP' if up else 'DOWN'} {angle:g}°",
+                                TEXT * 0.7, "middle", 0.0))
     sheet.views = views
     topo = []  # (made once, if a dimension refers to the model's corners or edges)
 
@@ -495,6 +508,16 @@ def make_sheet(shape, names=("front", "top", "right", "iso"), paper: str = "A3",
             _balloons(sheet, on, parts, scale)
     _border(sheet, title, units, third_angle)
     return sheet
+
+
+def flat_pattern_view(flat: dict) -> View:
+    """A sheet metal part's flat pattern as a view: its outline, and its bend lines (hidden: dashed)."""
+    outline = [np.vstack([p, p[:1]]) for p in (np.asarray(q, float) for q in flat["outline"]) if len(p)]
+    bends = [np.array([np.asarray(a, float)[:2], np.asarray(b, float)[:2]]) for a, b, _up, _ang in flat["bends"]]
+    pts = np.concatenate(outline) if outline else np.zeros((1, 2))
+    lo, hi = pts.min(0), pts.max(0)
+    return View("flat", outline, bends, [], (float(lo[0]), float(lo[1]), float(hi[0]), float(hi[1])),
+                label="Flat pattern")
 
 
 # -- parts lists

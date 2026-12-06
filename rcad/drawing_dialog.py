@@ -46,7 +46,7 @@ class SheetPreview(QWidget):
 
 SHEET = {"title": "", "paper": "A3", "scale": None, "views": ["front", "top", "right", "iso"], "hidden": True,
          "dimensions": True, "third_angle": True, "section": None, "section_at": 0.0, "section_plane": None,
-         "details": [], "dims": [], "exploded": False, "parts_list": False, "marks": []}
+         "details": [], "dims": [], "exploded": False, "parts_list": False, "marks": [], "flat": False}
 DIM_KINDS = [("auto", "Auto"), ("h", "Across"), ("v", "Up"), ("aligned", "Along"), ("radius", "Radius"),
              ("diameter", "Diameter"), ("angle", "Angle")]
 ZOOMS = [2, 3, 4, 5, 10]
@@ -74,6 +74,7 @@ def sheet_settings(stored: dict | None, title: str) -> dict:
         out["section_plane"] = None
     out["exploded"] = out["exploded"] is True
     out["parts_list"] = out["parts_list"] is True
+    out["flat"] = out["flat"] is True
 
     def points(d, keys):
         return all(isinstance(d.get(k), (list, tuple)) and len(d[k]) == 3 for k in keys)
@@ -105,7 +106,8 @@ class DrawingDialog(QDialog):
     Changes go straight into the project (`changed()` is called so it is saved)."""
 
     def __init__(self, shape, title: str, units: str, parent=None, folder: str = "", sheets: list | None = None,
-                 changed=None, planes: dict | None = None, exploded=None, bodies: dict | None = None):
+                 changed=None, planes: dict | None = None, exploded=None, bodies: dict | None = None,
+                 flat=None):
         super().__init__(parent)
         self.setWindowTitle("2D drawing")
         self.units, self.folder = units, folder
@@ -113,6 +115,7 @@ class DrawingDialog(QDialog):
         # the bodies drawn, as it is and exploded: [{"name", "material", "mass", "solid"}] (for parts lists)
         self.bodies = bodies or {False: [], True: []}
         self._parts = {}  # parts_list(...) for each, made when a sheet first asks for it
+        self.flat = flat  # the sheet metal part's flat pattern (sheet_metal.flat_pattern), or None
         self.default_title = title
         self.sheets = sheets if sheets is not None else []  # (the project's own list)
         self.changed = changed or (lambda: None)
@@ -216,6 +219,10 @@ class DrawingDialog(QDialog):
         self.dims = QCheckBox("Dimensions and hole sizes")
         self.exploded = QCheckBox("Exploded (as 💥 Explode left it)")
         self.exploded.setToolTip("Draw the bodies spread apart the way the model's exploded view has them")
+        self.flat_box = QCheckBox("Flat pattern (sheet metal)")
+        self.flat_box.setToolTip("The sheet metal part unfolded, beside the views: its outline, the bend lines "
+                                 "dashed with each bend's way and angle, and its overall size")
+        self.flat_box.setEnabled(flat is not None)
         self.parts_box = QCheckBox("Parts list and balloons")
         self.parts_box.setToolTip("A table of the parts (item, name, quantity, material, mass) above the title "
                                   "block, and a numbered balloon on the 3D view for each")
@@ -258,6 +265,7 @@ class DrawingDialog(QDialog):
         side.addRow(self.dims)
         side.addRow(self.exploded)
         side.addRow(self.parts_box)
+        side.addRow(self.flat_box)
         self.status = QLabel("")
         self.status.setWordWrap(True)
         side.addRow(self.status)
@@ -282,7 +290,7 @@ class DrawingDialog(QDialog):
         for w in (self.paper, self.scale, self.projection, self.section, self.through):
             w.currentIndexChanged.connect(self._edited)
         self.section_at.valueChanged.connect(self._edited)
-        for box in list(self.view_boxes.values()) + [self.hidden, self.dims, self.exploded, self.parts_box]:
+        for box in list(self.view_boxes.values()) + [self.hidden, self.dims, self.exploded, self.parts_box, self.flat_box]:
             box.toggled.connect(self._edited)
         self.title_edit.textChanged.connect(self._edited)
         self.sheet_pick.currentIndexChanged.connect(self.show_sheet)
@@ -355,6 +363,7 @@ class DrawingDialog(QDialog):
             self.dims.setChecked(bool(s["dimensions"]))
             self.exploded.setChecked(s["exploded"])
             self.parts_box.setChecked(s["parts_list"])
+            self.flat_box.setChecked(s["flat"])
         finally:
             self._loading = False
         self.update_sheet()
@@ -368,7 +377,8 @@ class DrawingDialog(QDialog):
                  third_angle=bool(self.projection.currentData()), section=self.section.currentData(),
                  views=[k for k, b in self.view_boxes.items() if b.isChecked()], hidden=self.hidden.isChecked(),
                  dimensions=self.dims.isChecked(), exploded=self.exploded.isChecked(),
-                 parts_list=self.parts_box.isChecked(), section_at=self.section_at.value(),
+                 parts_list=self.parts_box.isChecked(), flat=self.flat_box.isChecked(),
+                 section_at=self.section_at.value(),
                  section_plane=self.through.currentData())
         self._loading = True
         try:
@@ -400,7 +410,7 @@ class DrawingDialog(QDialog):
                 "dimensions": s["dimensions"], "third_angle": s["third_angle"], "title": s["title"],
                 "units": self.units, "section": section, "section_at": at, "details": list(s["details"]),
                 "dims": list(s["dims"]), "section_along": along, "parts": self.parts() if s["parts_list"] else None,
-                "marks": list(s["marks"])}
+                "marks": list(s["marks"]), "flat": self.flat if s["flat"] else None}
 
     def parts(self) -> list[dict] | None:
         """The parts list of what the current sheet draws (None when it draws nothing)."""
@@ -727,6 +737,17 @@ class DrawingMixin:
                         "mass": mass.fmt_mass(grams, unit), "solid": s})
         return out
 
+    def drawing_flat(self):
+        """The flat pattern of the model's (last) sheet metal part, or None."""
+        steps = [i for i, f in enumerate(self.doc.features[:self.doc.applied])
+                 if f.kind == "sheet" and i not in self.doc.errors]
+        if not steps:
+            return None
+        try:
+            return self.doc.flat_pattern(steps[-1])
+        except ValueError:
+            return None
+
     def open_drawing(self):
         self._settle_session()
         if self.doc.part is None:
@@ -745,7 +766,8 @@ class DrawingMixin:
         dlg = DrawingDialog(self.drawing_shape(), name, units, self, os.path.dirname(self.path or ""),
                             sheets=self.doc.drawings, changed=self.mark_dirty, planes=planes,
                             exploded=self.drawing_shape(exploded=True),
-                            bodies={False: self.drawing_parts(), True: self.drawing_parts(exploded=True)})
+                            bodies={False: self.drawing_parts(), True: self.drawing_parts(exploded=True)},
+                            flat=self.drawing_flat())
         self.drawing_dialog = dlg
         dlg.setWindowModality(Qt.NonModal)
         dlg.show()
