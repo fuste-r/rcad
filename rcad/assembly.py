@@ -27,7 +27,7 @@ import numpy as np
 from build123d import Face
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 
-from . import drive, imports, refs
+from . import drive, imports, library, refs
 from .kernel import COUPLINGS, EXPLODE_ALONG, JOINTS, Document, Feature, build_mesh, exploded_shape, interference
 from .model_tools import ModelTools
 from .tool_bar import Choice, Number, Words
@@ -115,9 +115,24 @@ class Assembly:
                  Number("angle", "Turn", f.angle, "angle", lo=-360.0, hi=360.0),
                  Choice("rot_axis", "About", ModelTools.ROT_AXES, f.rot_axis if f.rot_axis in ("x", "y", "z") else "z")]
 
+        spec = (f.imported or {}).get("library")
+        if spec:  # a standard part: its size and length too
+            kind = spec["kind"]
+            items[:0] = [Choice("size", "Size", [(n, n) for n in library.sizes(kind)], spec["size"], menu=True)]
+            if library.lengths(kind, spec["size"]):
+                items[1:1] = [Number("length", "Length", spec["length"], lo=0.5, hi=1000.0)]
+
         def apply(f, v):
             f.offset = (v["x"], v["y"], v["z"])
             f.angle, f.rot_axis = v["angle"], v["rot_axis"]
+            if spec:
+                old = f.imported["library"]
+                new = library.new_part(old["kind"], v["size"], v.get("length", old["length"]))
+                new.update({k: old[k] for k in ("at", "dir") if k in old})
+                if new != old:
+                    f.imported = library.component_data(new)
+                    if f.name == library.describe(old):
+                        f.name = library.describe(new)
 
         def done(f):
             self._name_component_bodies(f)
@@ -161,8 +176,8 @@ class Assembly:
         """Read each component's file again; returns what happened to each (and says so)."""
         notes, changed = [], False
         for f in self.win.doc.features:
-            if f.kind != "component" or not f.imported:
-                continue
+            if f.kind != "component" or not f.imported or f.imported.get("format") == "library":
+                continue  # (a standard part has no file: it is made from its settings)
             path = f.imported.get("path")
             if not path or not os.path.exists(path):
                 notes.append(f"{f.name}: its file is gone ({path or 'not known'}); kept as it was")

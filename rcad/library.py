@@ -1,0 +1,225 @@
+"""Standard parts: ISO screws, nuts, washers, dowel pins and ball bearings, made to their standard
+sizes and put in as components (Create → Standard part…).
+
+Each is made along its own Z axis, the way it goes into a hole: what goes into the hole (a screw's
+shank, a pin's lower half, a bearing) is below z = 0 and what stays outside (a screw's head, a nut, a
+washer) above it. Put on a hole, z = 0 goes on the hole's rim and -Z down the hole.
+
+A part's settings ("kind", "size", "length", and where it was put: "at", "dir") are kept with the
+component, so changing its size or length makes it again in the same place. Threads aren't drawn
+(the Thread tool adds them to a screw's shank or a nut's hole)."""
+from __future__ import annotations
+
+import numpy as np
+
+from . import imports
+
+# ISO 4017 hex head screws and ISO 4032 nuts: across flats s, head height k, nut height m;
+# ISO 4762 socket head cap screws: head Ø dk, key size; ISO 7089 washers: hole d1, outside d2, h
+METRIC = {
+    "M2": {"d": 2.0, "s": 4.0, "k": 1.4, "m": 1.6, "dk": 3.8, "key": 1.5, "d1": 2.2, "d2": 5.0, "h": 0.3},
+    "M2.5": {"d": 2.5, "s": 5.0, "k": 1.7, "m": 2.0, "dk": 4.5, "key": 2.0, "d1": 2.7, "d2": 6.0, "h": 0.5},
+    "M3": {"d": 3.0, "s": 5.5, "k": 2.0, "m": 2.4, "dk": 5.5, "key": 2.5, "d1": 3.2, "d2": 7.0, "h": 0.5},
+    "M4": {"d": 4.0, "s": 7.0, "k": 2.8, "m": 3.2, "dk": 7.0, "key": 3.0, "d1": 4.3, "d2": 9.0, "h": 0.8},
+    "M5": {"d": 5.0, "s": 8.0, "k": 3.5, "m": 4.7, "dk": 8.5, "key": 4.0, "d1": 5.3, "d2": 10.0, "h": 1.0},
+    "M6": {"d": 6.0, "s": 10.0, "k": 4.0, "m": 5.2, "dk": 10.0, "key": 5.0, "d1": 6.4, "d2": 12.0, "h": 1.6},
+    "M8": {"d": 8.0, "s": 13.0, "k": 5.3, "m": 6.8, "dk": 13.0, "key": 6.0, "d1": 8.4, "d2": 16.0, "h": 1.6},
+    "M10": {"d": 10.0, "s": 16.0, "k": 6.4, "m": 8.4, "dk": 16.0, "key": 8.0, "d1": 10.5, "d2": 20.0, "h": 2.0},
+    "M12": {"d": 12.0, "s": 18.0, "k": 7.5, "m": 10.8, "dk": 18.0, "key": 10.0, "d1": 13.0, "d2": 24.0, "h": 2.5},
+    "M16": {"d": 16.0, "s": 24.0, "k": 10.0, "m": 14.8, "dk": 24.0, "key": 14.0, "d1": 17.0, "d2": 30.0, "h": 3.0},
+    "M20": {"d": 20.0, "s": 30.0, "k": 12.5, "m": 18.0, "dk": 30.0, "key": 17.0, "d1": 21.0, "d2": 37.0, "h": 3.0},
+}
+SCREW_LENGTHS = [4, 5, 6, 8, 10, 12, 16, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 80, 90, 100, 120]
+PIN_SIZES = {f"Ø{d:g}": float(d) for d in (1.5, 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 16)}
+PIN_LENGTHS = [4, 5, 6, 8, 10, 12, 14, 16, 18, 20, 24, 30, 35, 40, 45, 50, 60, 70, 80]
+# deep groove ball bearings: (bore d, outside D, width B)
+BEARINGS = {
+    "623": (3, 10, 4), "624": (4, 13, 5), "625": (5, 16, 5), "626": (6, 19, 6), "607": (7, 19, 6),
+    "608": (8, 22, 7), "609": (9, 24, 7), "6000": (10, 26, 8), "6001": (12, 28, 8), "6002": (15, 32, 9),
+    "6003": (17, 35, 10), "6004": (20, 42, 12), "6005": (25, 47, 12), "6200": (10, 30, 9), "6201": (12, 32, 10),
+    "6202": (15, 35, 11), "6203": (17, 40, 12), "6204": (20, 47, 14), "6205": (25, 52, 15), "6206": (30, 62, 16),
+}
+
+KINDS = {
+    "hex_screw": "Hex head screw (ISO 4017)",
+    "socket_screw": "Socket head cap screw (ISO 4762)",
+    "nut": "Hex nut (ISO 4032)",
+    "washer": "Washer (ISO 7089)",
+    "pin": "Dowel pin (ISO 8734)",
+    "bearing": "Ball bearing (deep groove)",
+}
+SHORT = {"hex_screw": "Hex screw", "socket_screw": "Socket screw", "nut": "Nut", "washer": "Washer",
+         "pin": "Dowel pin", "bearing": "Bearing"}
+
+
+def sizes(kind: str) -> list[str]:
+    if kind == "pin":
+        return list(PIN_SIZES)
+    if kind == "bearing":
+        return list(BEARINGS)
+    return list(METRIC)
+
+
+def lengths(kind: str, size: str) -> list[float]:
+    """The standard lengths of a screw or pin of that size (none for the rest)."""
+    if kind in ("hex_screw", "socket_screw"):
+        d = METRIC[size]["d"]
+        return [float(x) for x in SCREW_LENGTHS if 1.5 * d <= x <= 12 * d + 20]
+    if kind == "pin":
+        d = PIN_SIZES[size]
+        return [float(x) for x in PIN_LENGTHS if 2 * d <= x <= 10 * d]
+    return []
+
+
+def new_part(kind: str = "hex_screw", size: str = "M6", length: float | None = None) -> dict:
+    """A part's settings, its size and length made standard ones of that kind."""
+    if kind not in KINDS:
+        raise ValueError(f"unknown standard part {kind!r}")
+    if size not in sizes(kind):
+        size = {"pin": "Ø4", "bearing": "608"}.get(kind, "M6")
+    ls = lengths(kind, size)
+    if ls and (length is None or length <= 0):  # (a standard one about 3 diameters long)
+        want = 3 * (METRIC[size]["d"] if size in METRIC else PIN_SIZES[size])
+        length = min(ls, key=lambda x: (abs(x - want), -x))  # (the longer of two as near)
+    return {"kind": kind, "size": size, "length": float(length) if ls else 0.0}
+
+
+def describe(p: dict) -> str:
+    kind, size, length = p["kind"], p["size"], p.get("length", 0.0)
+    if kind in ("hex_screw", "socket_screw"):
+        return f"{SHORT[kind]} {size} × {length:g}"
+    if kind == "pin":
+        return f"Dowel pin {size} × {length:g}"
+    if kind == "bearing":
+        d, D, B = BEARINGS[size]
+        return f"Bearing {size} ({d}×{D}×{B})"
+    return f"{SHORT[kind]} {size}"
+
+
+# -- making them
+def _hex(s: float, height: float, chamfer_top: bool, chamfer_bottom: bool):
+    """A hexagon s across flats, height tall from z = 0, its corners turned off at 30° as nuts and
+    heads are."""
+    from build123d import Cone, Cylinder, Pos, RegularPolygon, extrude
+    hexagon = extrude(RegularPolygon(s / 2, 6, major_radius=False), height)
+    e = s / np.cos(np.radians(30))  # across corners
+    cut = (e - s * 0.95) / 2  # how far in the 30° turn starts, radially
+    rise = cut * np.tan(np.radians(30)) * 2
+    rise = min(rise, height * 0.45)
+    shape = hexagon
+    try:
+        if chamfer_top:
+            shape = shape & (Pos(0, 0, height / 2 - rise / 2) * Cylinder(e / 2, height - rise)
+                             + Pos(0, 0, height - rise / 2) * Cone(e / 2, s * 0.95 / 2, rise))
+        if chamfer_bottom:
+            shape = shape & (Pos(0, 0, height / 2 + rise / 2) * Cylinder(e / 2, height - rise)
+                             + Pos(0, 0, rise / 2) * Cone(s * 0.95 / 2, e / 2, rise))
+    except Exception:  # (a plain hexagon then)
+        shape = hexagon
+    return shape
+
+
+def _rod(d: float, length: float, end: float):
+    """A round rod d across from z = 0 down to -length, its far end chamfered by `end`."""
+    from build123d import Cylinder, Pos, chamfer
+    rod = Pos(0, 0, -length / 2) * Cylinder(d / 2, length)
+    if end > 0:
+        low = [e for e in rod.edges() if abs(e.center().Z + length) < 1e-6]
+        rod = chamfer(low, min(end, d / 2 * 0.9, length * 0.4))
+    return rod
+
+
+def make(p: dict):
+    """The part's solid, along Z as described above."""
+    from build123d import Cylinder, Pos, RegularPolygon, extrude, fillet
+    kind, size, length = p["kind"], p["size"], float(p.get("length", 0.0))
+    if kind in ("hex_screw", "socket_screw"):
+        m = METRIC[size]
+        d = m["d"]
+        shank = _rod(d, length, 0.1 * d)
+        if kind == "hex_screw":
+            head = _hex(m["s"], m["k"], True, False)
+        else:
+            head = Pos(0, 0, d / 2) * Cylinder(m["dk"] / 2, d)
+            try:
+                top = [e for e in head.edges() if abs(e.center().Z - d) < 1e-6]
+                head = fillet(top, 0.08 * d)
+            except Exception:
+                pass
+            socket = Pos(0, 0, d - 0.55 * d) * extrude(RegularPolygon(m["key"] / 2, 6, major_radius=False), 0.55 * d + 0.01)
+            head = head - socket
+        return (head + shank).clean()
+    if kind == "nut":
+        m = METRIC[size]
+        return _hex(m["s"], m["m"], True, True) - Pos(0, 0, m["m"] / 2) * Cylinder(m["d"] / 2, m["m"] * 2)
+    if kind == "washer":
+        m = METRIC[size]
+        return Pos(0, 0, m["h"] / 2) * (Cylinder(m["d2"] / 2, m["h"]) - Cylinder(m["d1"] / 2, m["h"] * 2))
+    if kind == "pin":
+        d = PIN_SIZES[size]
+        pin = Pos(0, 0, length / 2) * _rod(d, length, 0.15 * d)
+        top = [e for e in pin.edges() if abs(e.center().Z - length / 2) < 1e-6]
+        try:
+            from build123d import chamfer
+            pin = chamfer(top, min(0.15 * d, length * 0.2))
+        except Exception:
+            pass
+        return pin
+    if kind == "bearing":
+        d, D, B = (float(x) for x in BEARINGS[size])
+        ring = Pos(0, 0, -B / 2) * (Cylinder(D / 2, B) - Cylinder(d / 2, B * 2))
+        # the seals between the rings, set in a little from each side
+        gap = (D - d) / 2
+        inner, outer = d / 2 + 0.3 * gap, D / 2 - 0.3 * gap
+        depth = min(0.06 * B + 0.1, B * 0.2)
+        groove = Cylinder(outer, depth) - Cylinder(inner, depth * 2)
+        ring = ring - Pos(0, 0, -depth / 2) * groove - Pos(0, 0, -B + depth / 2) * groove
+        return ring
+    raise ValueError(f"unknown standard part {kind!r}")
+
+
+def placed(p: dict):
+    """The part made and put where its settings say: its z = 0 on "at", its -Z along "dir"."""
+    from build123d import Plane
+    shape = make(p)
+    at, way = p.get("at"), p.get("dir")
+    if at is None or way is None:
+        return shape
+    way = np.asarray(way, float)
+    way = way / np.linalg.norm(way)
+    return Plane(origin=tuple(map(float, at)), z_dir=tuple(map(float, -way))).location * shape
+
+
+def component_data(p: dict) -> dict:
+    """A component step's `imported` settings for the part."""
+    shape = placed(p)
+    return {"name": describe(p), "format": "library", "bodies": len(shape.solids()), "brep": imports.pack(shape),
+            "library": dict(p)}
+
+
+def on_hole(part, edge) -> tuple[list, list] | None:
+    """Where a part put on a round edge goes: (the circle's centre, the way down into the material
+    from it), or None if the edge isn't a circle on the model."""
+    from build123d import GeomType
+    if edge is None or edge.geom_type != GeomType.CIRCLE:
+        return None
+    centre = np.asarray(tuple(edge.arc_center), float)
+    r = float(edge.radius)
+    n = np.asarray(tuple(edge.normal()), float)
+    n = n / np.linalg.norm(n)
+    side = np.cross(n, [1.0, 0, 0] if abs(n[0]) < 0.9 else [0, 1.0, 0])
+    side = side / np.linalg.norm(side)
+    probe = max(0.25 * r, 0.05)
+    best = None
+    for sign in (1.0, -1.0):
+        inside = 0
+        for k in range(8):  # round the hole, a little way past its rim
+            a = k * np.pi / 4
+            radial = side * np.cos(a) + np.cross(n, side) * np.sin(a)
+            pt = centre + radial * (r + probe) + sign * n * probe
+            inside += part.is_inside(tuple(pt))
+        if best is None or inside > best[0]:
+            best = (inside, sign)
+    if not best or best[0] == 0:
+        return None
+    return centre.round(6).tolist(), (best[1] * n).round(9).tolist()

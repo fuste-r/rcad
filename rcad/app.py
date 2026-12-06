@@ -51,6 +51,7 @@ from .about import show_about
 from .materials_dialog import MaterialsTool
 from .analysis_tool import AnalysisTool
 from .console import ConsoleTool
+from .library_tool import LibraryTool
 from .script_tool import ScriptTool
 from .sheet_tool import SheetTool
 from .saved_views import SavedViewsMixin
@@ -218,6 +219,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
         self.console = ConsoleTool(self)  # 🐍 Python and the project's macros (see console, scripting)
         self.sheet_tool = SheetTool(self)  # sheet metal: plates, flanges, flat patterns (see sheet_tool)
         self.script_tool = ScriptTool(self)  # script steps: shapes a Python script makes (see script_tool)
+        self.library_tool = LibraryTool(self)  # standard parts: screws, nuts, washers, pins, bearings
         self.doc = Document()
         self._init_rebuilding()
         self.path: str | None = None
@@ -505,6 +507,8 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
             act("📄 Flat pattern…", lambda: self.save_flat_pattern(), "The sheet metal part unfolded, saved as DXF "
                 "to cut (with its bend lines)"),
             "Insert",
+            act("🔩 Standard part…", lambda: self.library_tool.open(), "An ISO screw, nut, washer, dowel pin or ball "
+                "bearing as a component (into the selected hole's round edge, if one is)"),
             act("⌨ Script step…", lambda: self.script_tool.open(), "A step whose shape a Python script makes, run "
                 "again whenever the model rebuilds (so it follows the variables it names)"),
         ])

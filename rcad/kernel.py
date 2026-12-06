@@ -124,6 +124,11 @@ class Feature:
             return threads.describe(self.thread, self.value, unit)
         if self.kind == "hole" and self.hole:
             return holes.describe(self.hole)
+        if self.kind == "component" and self.imported and self.imported.get("format") == "library":
+            from .library import KINDS as PARTS
+            spec = self.imported.get("library") or {}
+            moved = any(abs(v) > 1e-9 for v in self.offset) or abs(self.angle) > 1e-12
+            return PARTS.get(spec.get("kind"), "Standard part") + (", moved" if moved else "")
         if self.kind == "component" and self.imported:
             turn = f", {self.angle:g} deg about {self.rot_axis.upper()}" if self.angle else ""
             return f"Component {self.imported.get('name', '')} at {', '.join(unit.fmt(v) for v in self.offset)}{turn}"

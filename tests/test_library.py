@@ -1,0 +1,104 @@
+"""Standard parts: ISO screws, nuts, washers, dowel pins and ball bearings made to their sizes, put in
+as components (into a selected hole), and their size and length changed afterwards."""
+import os
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import math
+
+import numpy as np
+import pytest
+from build123d import Box, Cylinder, GeomType, Pos, Rot
+from PySide6.QtWidgets import QApplication, QMessageBox
+
+from rcad import imports, library
+from rcad.kernel import Document, Feature
+
+
+@pytest.mark.parametrize("kind", list(library.KINDS))
+def test_every_size_makes_one_good_solid(kind):
+    for size in library.sizes(kind):
+        p = library.new_part(kind, size)
+        s = library.make(p)
+        assert len(s.solids()) == 1 and s.is_valid, (kind, size)
+
+
+def test_the_sizes_are_the_standards():
+    screw = library.make(library.new_part("hex_screw", "M8", 30))
+    bb = screw.bounding_box()
+    assert (bb.min.Z, bb.max.Z) == pytest.approx((-30, 5.3))  # shank down, head (k 5.3) up
+    assert bb.max.Y - bb.min.Y == pytest.approx(13)  # 13 across flats
+    nut = library.make(library.new_part("nut", "M8")).bounding_box()
+    assert (nut.min.Z, nut.max.Z) == pytest.approx((0, 6.8))
+    washer = library.make(library.new_part("washer", "M8"))
+    assert washer.volume == pytest.approx(math.pi * (8 ** 2 - 4.2 ** 2) * 1.6, rel=1e-6)
+    bearing = library.make(library.new_part("bearing", "608")).bounding_box()
+    assert (bearing.max.X - bearing.min.X, bearing.min.Z, bearing.max.Z) == pytest.approx((22, -7, 0))
+    assert library.new_part("hex_screw", "M6")["length"] == 20  # (about 3 diameters: 18 → the standard 20)
+    assert library.new_part("pin", "Ø4", 13)["length"] == 13  # (any length typed is kept)
+    assert library.lengths("nut", "M6") == [] and 16 in library.lengths("socket_screw", "M4")
+    assert library.describe(library.new_part("socket_screw", "M4", 16)) == "Socket screw M4 × 16"
+
+
+def test_into_a_hole_along_any_axis():
+    block = Box(30, 30, 30) - Rot(0, 90, 0) * Cylinder(3.2, 40)  # a hole along X
+    rims = [e for e in block.edges() if e.geom_type == GeomType.CIRCLE]
+    right = next(e for e in rims if e.arc_center.X > 0)
+    at, way = library.on_hole(block, right)
+    assert at == pytest.approx([15, 0, 0]) and way == pytest.approx([-1, 0, 0])
+    p = library.new_part("hex_screw", "M6", 25)
+    p["at"], p["dir"] = at, way
+    bb = library.placed(p).bounding_box()
+    assert (bb.min.X, bb.max.X) == pytest.approx((15 - 25, 15 + 4))  # the shank in the hole, the head outside
+    assert library.on_hole(block, next(e for e in block.edges() if e.geom_type == GeomType.LINE)) is None
+
+
+@pytest.fixture
+def w(monkeypatch):
+    QApplication.instance() or QApplication([])
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: None)
+    from rcad.app import MainWindow
+    win = MainWindow()
+    win.view.resize(800, 600)
+    plate = Box(40, 40, 8) - Pos(10, 0, 0) * Cylinder(3.2, 20)
+    win.doc = Document([Feature("import", "Plate", imported={"name": "plate", "format": "step", "bodies": 1,
+                                                              "brep": imports.pack(plate)})])
+    win.rebuild()
+    return win
+
+
+def test_the_window_puts_a_screw_in_the_selected_hole_and_resizes_it(w):
+    tool = w.library_tool
+    rim = next(i for i, e in enumerate(w.doc.mesh._edge_shapes)
+               if e.geom_type == GeomType.CIRCLE and e.arc_center.Z > 3.9)
+    w.view.sel_edges = {rim}
+    dlg = tool.open()
+    assert "selected hole" in tool.where.text()
+    tool.kind.setCurrentIndex(list(library.KINDS).index("socket_screw"))
+    tool.size.setCurrentText("M6")
+    tool.length.setCurrentText("16")
+    tool._ok()
+    assert not dlg.isVisible() and w.tool_bar.active
+    w.tool_bar.finish()
+    f = w.doc.features[-1]
+    assert f.kind == "component" and f.name == "Socket screw M6 × 16" and f.imported["format"] == "library"
+    assert f.label() == "Socket head cap screw (ISO 4762)"
+    assert len(w.doc.part.solids()) == 2
+    screw = min(w.doc.part.solids(), key=lambda s: s.volume).bounding_box()
+    assert (screw.min.Z, screw.max.Z) == pytest.approx((4 - 16, 4 + 6))  # on the plate's top, down the hole
+    assert (screw.min.X + screw.max.X) / 2 == pytest.approx(10)
+    # changed afterwards: still in the hole
+    w.edit_feature(w.features.item(1))
+    w.tool_bar.set_values({"size": "M5", "length": 20.0})
+    w.tool_bar.finish()
+    assert f.name == "Socket screw M5 × 20" and f.imported["library"]["size"] == "M5"
+    screw = min(w.doc.part.solids(), key=lambda s: s.volume).bounding_box()
+    assert (screw.min.Z, screw.max.Z) == pytest.approx((4 - 20, 4 + 5))
+    assert any("Socket" in n for _b, n in w.assembly.body_names())
+    # without a hole picked: beside the model
+    w.view.sel_edges = set()
+    tool.insert("nut", "M6")
+    w.tool_bar.finish()
+    nut = w.doc.features[-1]
+    assert nut.offset[0] > 20 and nut.name == "Nut M6"
+    assert w.assembly.update_components() == []  or all("gone" not in n for n in w.assembly.update_components())

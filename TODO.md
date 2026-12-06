@@ -127,9 +127,11 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 - [x] Pen and touch input: pinch zoom, two-finger pan and roll, touchpad gestures, long press for right-click.
 
 - [x] Script steps: a Python script that builds its shape again on every rebuild, with the variables at hand (a project's scripts asked about before they run).
+- [x] Standard parts: ISO screws, nuts, washers, dowel pins and ball bearings as components, into a selected hole, their size and length changed afterwards.
 - [x] Wall thickness and clearance checks: faces coloured where a wall is too thin or a gap too narrow.
 
 - [ ] Sheet metal: corner reliefs where two flanges meet, flanges on a flange, hems and jogs, and the flat pattern on a drawing sheet.
+- [ ] Standard parts: threads drawn on them (as the Thread tool makes), and inch sizes.
 
 - [x] Rework the window: a ribbon of tabs along the top (every tool a labelled button with its icon, the sketch's own tabs while sketching), one set of drawn icons for light and dark, a History panel with each step's icon and the picked step's details, and a refreshed light and dark look.
 - [x] Icons for the selection's right-click menu and the settings bar's choices and buttons.
