@@ -46,7 +46,7 @@ class SheetPreview(QWidget):
 
 SHEET = {"title": "", "paper": "A3", "scale": None, "views": ["front", "top", "right", "iso"], "hidden": True,
          "dimensions": True, "third_angle": True, "section": None, "section_at": 0.0, "section_plane": None,
-         "details": [], "dims": [], "exploded": False, "parts_list": False}
+         "details": [], "dims": [], "exploded": False, "parts_list": False, "marks": []}
 DIM_KINDS = [("auto", "Auto"), ("h", "Across"), ("v", "Up"), ("aligned", "Along"), ("radius", "Radius"),
              ("diameter", "Diameter"), ("angle", "Angle")]
 ZOOMS = [2, 3, 4, 5, 10]
@@ -91,6 +91,12 @@ def sheet_settings(stored: dict | None, title: str) -> dict:
         return points(d, ("a", "b", "at"))
 
     out["dims"] = [dict(d) for d in (out["dims"] if isinstance(out["dims"], list) else []) if dim_ok(d)]
+    for d in out["dims"]:  # (a tolerance that can't be read is dropped)
+        if "tol" in d and not (isinstance(d["tol"], dict) and d["tol"].get("type") in dict(drawing.TOLERANCES)):
+            del d["tol"]
+    out["marks"] = [dict(m) for m in (out["marks"] if isinstance(out["marks"], list) else [])
+                    if isinstance(m, dict) and m.get("kind") in drawing.MARK_KINDS and isinstance(m.get("view"), str)
+                    and points(m, ("to", "at"))]
     return out
 
 
@@ -174,6 +180,29 @@ class DrawingDialog(QDialog):
             self.zoom.addItem(f"{z}:1", z)
         self.zoom.setToolTip("How much a detail is enlarged (the picked one, and new ones)")
         self.zoom.currentIndexChanged.connect(self._zoom_changed)
+        self.add_mark = QPushButton("✒ Symbol")
+        self.add_mark.setToolTip("Click the edge or point it marks on a view, then where the symbol goes")
+        self.add_mark.clicked.connect(lambda: self.start_picking("mark"))
+        self.mark_kind = QComboBox()
+        self.mark_kind.addItem("Surface finish", ("finish", None))
+        self.mark_kind.addItem("Datum", ("datum", None))
+        for key, (name, sign) in drawing.GDT.items():
+            self.mark_kind.addItem(f"{sign} {name}", ("fcf", key))
+        self.mark_kind.setToolTip("A surface finish sign, a datum letter, or a geometric tolerance frame")
+        self.mark_kind.currentIndexChanged.connect(self._mark_kind_changed)
+        self.mark_text = QLineEdit("Ra 1.6")
+        self.mark_text.setToolTip("Surface finish: its value (Ra 1.6). Datum: its letter. Geometric tolerance: "
+                                  "the tolerance, then any datums (0.05 A B)")
+        self.tol_kind = QComboBox()
+        for key, label in drawing.TOLERANCES:
+            self.tol_kind.addItem(label, key)
+        self.tol_kind.setToolTip("The picked dimension's tolerance")
+        self.tol_text = QLineEdit()
+        self.tol_text.setPlaceholderText("0.1")
+        self.tol_text.setToolTip("± equal: 0.1. Deviations or limits: the upper then the lower (+0.1 -0.05). "
+                                 "Fit: H7 (or H7/g6)")
+        self.tol_kind.currentIndexChanged.connect(self._tolerance_edited)
+        self.tol_text.editingFinished.connect(self._tolerance_edited)
         self.added = QListWidget()
         self.added.setMaximumHeight(90)
         self.added.currentRowChanged.connect(self._added_picked)
@@ -208,6 +237,15 @@ class DrawingDialog(QDialog):
         add_row.addWidget(self.add_dim)
         add_row.addWidget(self.dim_kind)
         side.addRow(add_row)
+        tol_row = QHBoxLayout()
+        tol_row.addWidget(self.tol_kind)
+        tol_row.addWidget(self.tol_text, 1)
+        side.addRow("Tolerance", tol_row)
+        mark_row = QHBoxLayout()
+        mark_row.addWidget(self.add_mark)
+        mark_row.addWidget(self.mark_kind, 1)
+        side.addRow(mark_row)
+        side.addRow("Symbol text", self.mark_text)
         det_row = QHBoxLayout()
         det_row.addWidget(self.add_detail)
         det_row.addWidget(self.zoom)
@@ -361,7 +399,8 @@ class DrawingDialog(QDialog):
         return {"names": list(s["views"]), "paper": s["paper"], "scale": s["scale"], "hidden": s["hidden"],
                 "dimensions": s["dimensions"], "third_angle": s["third_angle"], "title": s["title"],
                 "units": self.units, "section": section, "section_at": at, "details": list(s["details"]),
-                "dims": list(s["dims"]), "section_along": along, "parts": self.parts() if s["parts_list"] else None}
+                "dims": list(s["dims"]), "section_along": along, "parts": self.parts() if s["parts_list"] else None,
+                "marks": list(s["marks"])}
 
     def parts(self) -> list[dict] | None:
         """The parts list of what the current sheet draws (None when it draws nothing)."""
@@ -403,13 +442,19 @@ class DrawingDialog(QDialog):
             kind = dict(DIM_KINDS).get(d.get("kind", "auto"), "Auto")
             where = (d["view"].replace("detail:", "detail ") if d["view"].startswith("detail:")
                      else "section" if d["view"] == "section" else drawing.NAMES.get(d["view"], d["view"]))
-            self.added.addItem(f"Dimension {k + 1} ({where}, {kind.lower()})")
+            tol = drawing.tolerance_text("", 0.0, d.get("tol"), self.units).strip() if d.get("tol") else ""
+            self.added.addItem(f"Dimension {k + 1} ({where}, {kind.lower()})" + (f" {tol}" if tol else ""))
+        for d in s["marks"]:
+            what = (drawing.GDT.get(d.get("char"), ("Geometric tolerance", ""))[0] if d["kind"] == "fcf"
+                    else drawing.MARK_KINDS[d["kind"]])
+            self.added.addItem(f"{what}: {d.get('text', '')}")
 
     PROMPTS = {"dim": ["Click the first corner on a view.", "Click the second corner.",
                        "Click where the dimension line goes."],
                "radius": ["Click a circle or arc on a view.", "Click where the size goes."],
                "angle": ["Click a straight edge on a view.", "Click the other edge.",
                          "Click where the arc goes (in the corner to measure)."],
+               "mark": ["Click the edge or point the symbol marks on a view.", "Click where the symbol goes."],
                "detail": ["Click the middle of what to enlarge on a view.", "Click how far round it to take in."]}
 
     def start_picking(self, what: str):
@@ -445,6 +490,10 @@ class DrawingDialog(QDialog):
                 if near is None:
                     self.status.setText("Click on a corner (the end of a line or the middle of a circle).")
                     return
+                p = near
+        elif what == "mark" and n == 0:  # (onto a corner when one is near, else just where it was clicked)
+            near = drawing.snap(self.sheet, v, x, y, reach=1.5)
+            if near is not None:
                 p = near
         elif what in ("radius", "angle") and (n < 1 or (what == "angle" and n < 2)):
             kind = "circle" if what == "radius" else "line"
@@ -487,6 +536,14 @@ class DrawingDialog(QDialog):
             if corner is not None:
                 item["x"] = model(corner)
             self.add(v, item, "dims")
+        elif what == "mark":
+            (_n, to, _e), (_n2, at, _x) = self.picks
+            kind, char = self.mark_kind.currentData()
+            text = self.mark_text.text().strip() or {"finish": "Ra 1.6", "datum": "A"}.get(kind, "0.1")
+            item = {"view": v.name, "kind": kind, "to": model(to), "at": model(at), "text": text}
+            if char:
+                item["char"] = char
+            self.add(v, item, "marks")
         else:
             (_n, c, _e), (_n2, rim, _x) = self.picks
             r = float(np.linalg.norm(rim - c))
@@ -515,15 +572,57 @@ class DrawingDialog(QDialog):
             return "details", row
         if 0 <= row - len(s["details"]) < len(s["dims"]):
             return "dims", row - len(s["details"])
+        if 0 <= row - len(s["details"]) - len(s["dims"]) < len(s["marks"]):
+            return "marks", row - len(s["details"]) - len(s["dims"])
         return None
 
     def _added_picked(self, row: int):
         found = self._added_item(row)
+        dim = (self.working[self.current]["dims"][found[1]] if found and found[0] == "dims" else None)
+        takes = dim is not None and dim.get("kind") != "angle"
+        self.tol_kind.blockSignals(True)
+        kind, words = drawing.tolerance_words(dim.get("tol") if takes else None)
+        self.tol_kind.setCurrentIndex(max(self.tol_kind.findData(kind), 0))
+        self.tol_kind.blockSignals(False)
+        self.tol_text.setText(words)
+        for w in (self.tol_kind, self.tol_text):
+            w.setEnabled(takes)
         if found and found[0] == "details":
             z = self.working[self.current]["details"][found[1]].get("zoom", 2)
             self.zoom.blockSignals(True)
             self.zoom.setCurrentIndex(max(self.zoom.findData(z), 0))
             self.zoom.blockSignals(False)
+
+    def _mark_kind_changed(self, *_):
+        kind, _char = self.mark_kind.currentData()
+        examples = {"finish": "Ra 1.6", "datum": "A", "fcf": "0.05 A"}
+        if self.mark_text.text().strip() in examples.values() or not self.mark_text.text().strip():
+            self.mark_text.setText(examples[kind])
+
+    def _tolerance_edited(self, *_):
+        """The picked dimension takes the tolerance typed beside Tolerance (None takes it away)."""
+        found = self._added_item(self.added.currentRow())
+        if self._loading or not found or found[0] != "dims":
+            return
+        dim = self.working[self.current]["dims"][found[1]]
+        kind, words = self.tol_kind.currentData(), self.tol_text.text()
+        tol = drawing.parse_tolerance(kind, words)
+        if kind and words.strip() and tol is None:
+            self.status.setText("Type the tolerance as 0.1 (±), +0.1 -0.05 (deviations or limits) or H7 (a fit).")
+            return
+        if tol == dim.get("tol") or (tol is None and "tol" not in dim):
+            return
+        self._store()
+        dim = self.working[self.current]["dims"][found[1]]
+        if tol is None:
+            dim.pop("tol", None)
+        else:
+            dim["tol"] = tol
+        row = self.added.currentRow()
+        self.changed()
+        self._fill_added(self.working[self.current])
+        self.added.setCurrentRow(row)
+        self.update_sheet()
 
     def _zoom_changed(self, *_):
         found = self._added_item(self.added.currentRow())
@@ -540,7 +639,7 @@ class DrawingDialog(QDialog):
     def remove_added(self):
         found = self._added_item(self.added.currentRow())
         if not found:
-            self.status.setText("Pick a dimension or detail in the list to remove it.")
+            self.status.setText("Pick a dimension, symbol or detail in the list to remove it.")
             return
         self._store()
         del self.working[self.current][found[0]][found[1]]
@@ -553,7 +652,7 @@ class DrawingDialog(QDialog):
         try:
             self.sheet = drawing.make_sheet(self.shape, **o)
         except Exception as e:  # (a projection OpenCascade can't do, a section plane that misses)
-            self.sheet = drawing.make_sheet(None, **{**o, "names": [], "section": None, "details": [], "dims": [],
+            self.sheet = drawing.make_sheet(None, **{**o, "names": [], "section": None, "details": [], "dims": [], "marks": [],
                                                      "section_along": None, "parts": None})
             self.status.setText(f"Can't draw the views: {e}")
         else:

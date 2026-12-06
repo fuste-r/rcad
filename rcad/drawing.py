@@ -358,7 +358,7 @@ def layout_views(names: list[str], third_angle: bool = True) -> dict[str, tuple[
 def make_sheet(shape, names=("front", "top", "right", "iso"), paper: str = "A3", scale: float | None = None,
                hidden: bool = True, dimensions: bool = True, third_angle: bool = True, title: str = "",
                units: str = "mm", section: str | None = None, section_at: float = 0.0, details=(),
-               dims=(), section_along=None, parts=None) -> Sheet:
+               dims=(), section_along=None, parts=None, marks=()) -> Sheet:
     """A drawing sheet of `shape` (None or empty: a blank sheet with its border and title block).
     `section` names one of the views (not the 3D one) to draw cut (through the part's middle, or
     `section_at` mm from it toward the eye) and hatched, with its cutting line on a neighbouring view.
@@ -367,7 +367,9 @@ def make_sheet(shape, names=("front", "top", "right", "iso"), paper: str = "A3",
     `details` are {"view", "at" (model point), "r" (mm), "zoom"}: that part of the view enlarged, in the
     column to the right. `dims` are hand-placed dimensions {"view", "a", "b", "at" (model points),
     "kind": "auto" | "h" | "v" | "aligned"}. `parts` (see parts_list) puts a parts list above the title
-    block and a numbered balloon on the 3D view (or the first view) for each item."""
+    block and a numbered balloon on the 3D view (or the first view) for each item. A dimension's "tol"
+    adds a tolerance (see tolerance_text). `marks` are symbols placed by hand (see MARK_KINDS):
+    {"view", "kind", "to" (model point it points at), "at" (model point it sits at), "text"}."""
     pw, ph = PAPERS[paper]
     table_h = PART_ROW * (len(parts) + 1) if parts else 0.0
     views = []
@@ -479,6 +481,10 @@ def make_sheet(shape, names=("front", "top", "right", "iso"), paper: str = "A3",
         v = next((v for v in views if v.name == dm.get("view")), None)
         if v is not None and v.name != "iso":
             _hand_dimension(sheet, v, dm, scale, units, topology)
+    for mk in marks or ():
+        v = next((v for v in views if v.name == mk.get("view")), None)
+        if v is not None and v.name != "iso" and mk.get("kind") in MARK_KINDS:
+            _mark(sheet, v, mk, scale)
     cut = next((v for v in views if not v.parent and (v.cut_faces or v.label.startswith("Section"))), None)
     if cut is not None:
         _cut_line(sheet, cut, views, scale)
@@ -689,7 +695,7 @@ def _hand_dimension(sheet: Sheet, v: View, dm: dict, scale: float, units: str, t
         corners = v.corners()
         lost = any(not len(corners) or np.min(np.linalg.norm(corners - q, axis=1)) > 1e-3 for q in (a2, b2))
     v.dims_off += bool(lost)
-    text = _fmt(length, units) + (" ?" if lost else "")
+    text = tolerance_text(_fmt(length, units), length, dm.get("tol"), units) + (" ?" if lost else "")
     a, b, p = v.paper([a2, b2, p2], scale)
     _aligned(sheet, a, b, p, u, text)
 
@@ -731,7 +737,9 @@ def _radius_dimension(sheet: Sheet, v: View, dm: dict, scale: float, units: str,
     _arrow(sheet, RIM, out)
     if diameter:
         _arrow(sheet, FAR, -out)
-    text = ("Ø" + _fmt(2 * r, units) if diameter else "R" + _fmt(r, units)) + (" ?" if lost else "")
+    size = 2 * r if diameter else r
+    text = tolerance_text(("Ø" if diameter else "R") + _fmt(size, units), size, dm.get("tol"), units)
+    text += " ?" if lost else ""
     sheet.texts.append((float(shoulder[0]), float(shoulder[1] + 1.0), text, TEXT, "end" if side > 0 else "start", 0.0))
 
 
@@ -954,6 +962,150 @@ def _cut_line(sheet: Sheet, section: View, views: list, scale: float):
         sheet.arrows.append(np.array([tip, tip - arrow * 2.5 + n * 0.8, tip - arrow * 2.5 - n * 0.8]))
         sheet.texts.append((float(tip[0] + arrow[0] * 1.5), float(tip[1] + arrow[1] * 1.5 - TEXT / 2 * (arrow[1] < 0)),
                             letter, TEXT * 1.2, "middle", 0.0))
+
+
+# -- tolerances and symbols
+TOLERANCES = [("", "None"), ("sym", "± equal"), ("dev", "+ / − deviations"), ("limits", "Limits"), ("fit", "Fit (H7…)")]
+MARK_KINDS = {"finish": "Surface finish", "datum": "Datum", "fcf": "Geometric tolerance"}
+GDT = {  # geometric characteristics (ISO 1101 / ASME Y14.5) and their signs
+    "straightness": ("Straightness", "⏤"), "flatness": ("Flatness", "⏥"), "circularity": ("Circularity", "○"),
+    "cylindricity": ("Cylindricity", "⌭"), "line_profile": ("Profile of a line", "⌒"),
+    "surface_profile": ("Profile of a surface", "⌓"), "parallelism": ("Parallelism", "∥"),
+    "perpendicularity": ("Perpendicularity", "⊥"), "angularity": ("Angularity", "∠"),
+    "position": ("Position", "⌖"), "concentricity": ("Concentricity", "◎"), "symmetry": ("Symmetry", "⌯"),
+    "runout": ("Runout", "↗"), "total_runout": ("Total runout", "⌰"),
+}
+
+
+def parse_tolerance(kind: str, words: str) -> dict | None:
+    """A dimension's tolerance from what was typed: "sym" 0.1; "dev" or "limits" +0.1 -0.05 (the
+    upper deviation, then the lower); "fit" H7 (or H7/g6). None when there is none or it can't be read."""
+    words = (words or "").strip()
+    if not kind or not words:
+        return None
+    if kind == "fit":
+        fit = words.replace(" ", "")
+        ok = all(part[:1].isalpha() and part[1:].isdigit() for part in fit.split("/")) and len(fit) <= 9
+        return {"type": "fit", "fit": fit} if ok else None
+    nums = []
+    for w in words.replace("±", " ").replace("/", " ").replace(",", " ").split():
+        try:
+            nums.append(float(w.replace("−", "-")))
+        except ValueError:
+            return None
+    if not nums:
+        return None
+    if kind == "sym":
+        return {"type": "sym", "up": abs(nums[0])}
+    up = nums[0]
+    down = nums[1] if len(nums) > 1 else -abs(up)
+    if up < down:
+        up, down = down, up
+    return {"type": kind, "up": up, "down": down}
+
+
+def tolerance_words(tol: dict | None) -> tuple[str, str]:
+    """(kind, what to type) for a stored tolerance: the other way round from parse_tolerance."""
+    if not tol:
+        return "", ""
+    if tol.get("type") == "fit":
+        return "fit", tol.get("fit", "")
+    if tol.get("type") == "sym":
+        return "sym", f"{tol.get('up', 0):g}"
+    return tol.get("type", "dev"), f"{tol.get('up', 0):+g} {tol.get('down', 0):+g}"
+
+
+def tolerance_text(text: str, nominal: float, tol: dict | None, units: str) -> str:
+    """A dimension's text with its tolerance: 25 ±0.1, 25 +0.1/−0.05, 25.1/24.95 (limits: the
+    largest, then the smallest), Ø20 H7. Deviations are in the drawing's units, as typed."""
+    if not tol:
+        return text
+    t = tol.get("type")
+    if t == "fit":
+        return f"{text} {tol.get('fit', '')}"
+    up = float(tol.get("up", 0.0))
+    k = 25.4 if units == "in" else 1.0  # (deviations are typed in the drawing's units)
+    places = 4 if units == "in" else 3
+    sign = lambda x: ("+" if x > 0 else "−" if x < 0 else "") + f"{round(abs(x), places):g}"
+    if t == "sym":
+        return f"{text} ±{round(abs(up), places):g}"
+    down = float(tol.get("down", -up))
+    if t == "limits":
+        prefix = "".join(ch for ch in text if not (ch.isdigit() or ch in ".-"))  # (Ø, R)
+        hi, lo = nominal / k + up, nominal / k + down
+        return f"{prefix}{round(hi, places):g}/{round(lo, places):g}"
+    return f"{text} {sign(up)}/{sign(down)}"
+
+
+def _box(sheet: Sheet, x0: float, y0: float, x1: float, y1: float, style: str = "thin"):
+    sheet.lines.append((np.array([[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]), style))
+
+
+def text_width(text: str, size: float) -> float:
+    return len(text) * size * 0.6
+
+
+def _mark(sheet: Sheet, v: View, mk: dict, scale: float):
+    """A symbol placed by hand on view v: a leader from the point it marks ("to") to where it sits ("at").
+    "finish": the surface texture sign (material removed) with its value (Ra 1.6) over the bar;
+    "datum": a filled triangle on the edge and the datum's letter in a square;
+    "fcf": a feature control frame: the characteristic's sign, the tolerance, then the datums."""
+    to2, at2 = v.to_view(np.asarray(mk["to"], float)), v.to_view(np.asarray(mk["at"], float))
+    TO, AT = v.paper([to2, at2], scale)
+    kind, text = mk["kind"], str(mk.get("text", "")).strip()
+    h = TEXT
+    if kind == "finish":
+        # the sign: a short leg down to its point, a long leg up and right, a bar over the value
+        leg = 1.4 * h
+        tip = AT
+        left = tip + np.array([-leg * 0.58, leg])
+        right = tip + np.array([leg * 1.15, leg * 2.0])
+        bar_end = right + np.array([max(text_width(text, h * 0.9), h * 2), 0.0])
+        sheet.lines.append((np.array([left, tip, right, bar_end]), "visible"))
+        sheet.lines.append((np.array([left, left + np.array([leg * 1.16, 0.0])]), "visible"))  # (material removed)
+        if text:
+            sheet.texts.append((float(right[0] + 0.6), float(right[1] + 0.8), text, h * 0.9, "start", 0.0))
+        if np.linalg.norm(TO - AT) > 0.5:
+            sheet.lines.append((np.array([TO, AT]), "thin"))
+            way = (TO - AT) / np.linalg.norm(TO - AT)
+            _arrow(sheet, TO, way)
+        return
+    if kind == "datum":
+        letter = (text or "A")[:2].upper()
+        side = h * 2.0
+        way = AT - TO
+        way = way / np.linalg.norm(way) if np.linalg.norm(way) > 1e-9 else np.array([0.0, 1.0])
+        n = np.array([-way[1], way[0]])
+        base = TO + way * side * 0.6  # the triangle stands on the edge, its point away from it
+        sheet.arrows.append(np.array([TO + n * side * 0.45, TO - n * side * 0.45, base]))
+        x0, y0 = AT[0] - side / 2, AT[1] - side / 2
+        back = base - AT  # (the line meets the square's side)
+        reach = max(abs(back[0]), abs(back[1]))
+        if reach > side / 2:
+            sheet.lines.append((np.array([base, AT + back * (side / 2 / reach)]), "thin"))
+        _box(sheet, x0, y0, x0 + side, y0 + side)
+        sheet.texts.append((float(AT[0]), float(AT[1] - h * 0.45), letter, h * 1.1, "middle", 0.0))
+        return
+    # a feature control frame: cells side by side, the first at AT
+    char = mk.get("char", "flatness")
+    sign = GDT.get(char, GDT["flatness"])[1]
+    parts = text.replace("|", " ").split()
+    tol_text = parts[0] if parts else "0.1"
+    datums = [p.upper() for p in parts[1:]][:3]
+    cells = [sign, tol_text] + datums
+    hgt = h * 1.9
+    x = float(AT[0])
+    y0 = float(AT[1]) - hgt / 2
+    for k, c in enumerate(cells):
+        w = hgt if k == 0 or k >= 2 else max(text_width(c, h) + h, hgt * 1.4)
+        _box(sheet, x, y0, x + w, y0 + hgt)
+        sheet.texts.append((x + w / 2, y0 + (hgt - h) / 2, c, h * (1.15 if k == 0 else 1.0), "middle", 0.0))
+        x += w
+    if np.linalg.norm(TO - AT) > 0.5:
+        start = np.array([float(AT[0]), float(AT[1])]) if TO[0] <= AT[0] else np.array([x, float(AT[1])])
+        sheet.lines.append((np.array([start, TO]), "thin"))
+        way = (TO - start) / max(float(np.linalg.norm(TO - start)), 1e-9)
+        _arrow(sheet, TO, way)
 
 
 def _fmt(mm: float, units: str) -> str:
