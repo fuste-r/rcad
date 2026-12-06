@@ -206,6 +206,7 @@ class Viewport(TouchMixin, QOpenGLWidget):
         self.capturing = False  # drawing for a saved image: no view cube, axes or pivot
         self.gpu = Buffers()  # the model on the graphics card (see gl_buffers)
         self.use_gpu = os.environ.get("RCAD_NO_GPU_BUFFERS", "") == ""  # (set it to draw the old way)
+        self.materials = {}  # the project's own materials (Document.materials), set with the looks
         self.pick_map = PickMap()  # picking on the card for big models (see gpu_pick)
         self.edge_map = EdgeMap()  # (the same for their edges and corners)
         self.gpu_pick_min = MIN_TRIANGLES  # triangles from which it is used
@@ -327,7 +328,7 @@ class Viewport(TouchMixin, QOpenGLWidget):
     def _look_arrays(self):
         """(per-vertex RGBA, opaque vertex ids, see-through vertex ids), remade when the looks or the
         theme change."""
-        key = (self.theme.model, id(self.mesh))
+        key = (self.theme.model, id(self.mesh), repr(sorted(self.materials.items())))
         if self._looks is not None and self._looks[0] == key:
             return self._looks[1:4]
         n = len(self._tri_body)
@@ -336,7 +337,7 @@ class Viewport(TouchMixin, QOpenGLWidget):
         mats = np.full(n, rendering.DEFAULT, object)
         for b, look in self.body_looks.items():
             on = self._tri_body == b
-            _name, mat_colour, _s, _sh, mat_alpha = rendering.material(look.get("material"))
+            _name, mat_colour, _s, _sh, mat_alpha = rendering.material(look.get("material"), self.materials)
             colour = look.get("color") if look.get("color") is not None else mat_colour
             if colour is not None:
                 rgba[on, :3] = colour

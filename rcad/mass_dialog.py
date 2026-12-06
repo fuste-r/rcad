@@ -27,12 +27,13 @@ def report(doc, unit, bodies=None) -> dict:
     if part is None or not part.solids():
         return {"rows": [], "total": None, "lines": []}
     solids, looks = part.solids(), doc.body_looks()
-    each, total = mass.of_bodies(solids, looks, bodies)
+    each, total = mass.of_bodies(solids, looks, bodies, doc.materials)
     rows = []
     for b, p in each:
         look = looks.get(b, {})
         vol = f"{round(p.volume / unit.mm ** 3, unit.decimals):g} {unit.name}³"
-        rows.append((b, look.get("name") or f"Body {b + 1}", mass.material_name(look), mass.density(look), vol,
+        rows.append((b, look.get("name") or f"Body {b + 1}", mass.material_name(look, doc.materials),
+                     mass.density(look, doc.materials), vol,
                      mass.fmt_mass(p.mass, unit)))
     return {"rows": rows, "total": total, "lines": mass.summary(total, unit) if total is not None else []}
 

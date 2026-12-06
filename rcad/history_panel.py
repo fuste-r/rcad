@@ -63,6 +63,9 @@ class HistoryPanelMixin:
         tool = getattr(self, "variants_tool", None)
         if tool is not None:  # (the Variant list follows undo, redo and opening a project)
             tool.refresh()
+        mats = getattr(self, "materials_tool", None)
+        if mats is not None and mats.dialog is not None and mats.dialog.isVisible():
+            mats.refresh()
         row = self.features.currentRow()
         self.features.blockSignals(True)
         self.features.clear()

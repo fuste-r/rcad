@@ -565,7 +565,7 @@ class SelectionMixin:
                 solids, looks = self.doc.part.solids(), self.doc.body_looks()
                 picked = [b for b in bodies if b < len(solids)]
                 return measure.bodies([solids[b] for b in picked], self.unit,
-                                      [mass.density(looks.get(b)) for b in picked])
+                                      [mass.density(looks.get(b), self.doc.materials) for b in picked])
             faces = [mesh._face_shapes[f] for f in sorted(v.sel_faces) if 0 <= f < len(mesh._face_shapes)]
             edges = [mesh._edge_shapes[e] for e in sorted(v.sel_edges) if 0 <= e < len(mesh._edge_shapes)]
             verts = [mesh._vertex_shapes[k] for k in sorted(v.sel_verts) if 0 <= k < len(mesh._vertex_shapes)]

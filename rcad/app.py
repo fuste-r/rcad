@@ -46,6 +46,7 @@ from .mass_dialog import MassTool
 from .drive_tool import DriveTool
 from .variants_dialog import VariantsTool
 from .about import show_about
+from .materials_dialog import MaterialsTool
 from .saved_views import SavedViewsMixin
 from .onboarding import OnboardingMixin
 from .navigation import NavigationMixin
@@ -183,6 +184,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
         self.split_tool = SplitTool(self)  # splitting sketch curves (see split_tool)
         self.mass_tool = MassTool(self)  # the ⚖ Mass window (see mass_dialog)
         self.assembly = Assembly(self)  # components, joints, mates, exploding (see assembly)
+        self.materials_tool = MaterialsTool(self)  # the project's own materials (see materials_dialog)
         self.drive_tool = DriveTool(self)  # ▶ Drive: moving a joint through its range (see drive_tool)
         self.variants_tool = VariantsTool(self)  # the part's variants (see variants_dialog)
         self.doc = Document()
@@ -774,6 +776,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
         self.doc = Document([Feature.from_dict(f) for f in d["features"]], units=d.get("units", "mm"))
         self.doc.variables = d.get("variables", {})
         self.doc.set_variants(d.get("variants"), d.get("variant"))
+        self.doc.set_materials(d.get("materials"))
         self.doc.looks = [dict(lk) for lk in d.get("looks", [])]
         self.doc.set_rollback(d.get("rollback"))
         self.doc.set_folders(d.get("folders"))

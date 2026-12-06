@@ -26,21 +26,26 @@ LB = 453.59237  # g
 IN = 25.4  # mm
 
 
-def density(look: dict | None) -> float:
-    """A body's density (g/cm³): its own, or its material's (plastic when it has none)."""
+def density(look: dict | None, custom: dict | None = None) -> float:
+    """A body's density (g/cm³): its own, or its material's (one of the project's own, custom, or
+    built in; plastic when it has none)."""
     look = look or {}
     own = look.get("density")
     if own:
         return float(own)
-    return DENSITY.get(look.get("material") or rendering.DEFAULT, DENSITY[rendering.DEFAULT])
+    key = look.get("material") or rendering.DEFAULT
+    if custom and key in custom and custom[key].get("density"):
+        return float(custom[key]["density"])
+    return DENSITY.get(key, DENSITY[rendering.DEFAULT])
 
 
-def material_name(look: dict | None) -> str:
+def material_name(look: dict | None, custom: dict | None = None) -> str:
     """What the body is counted as being made of."""
     look = look or {}
+    named = rendering.name(look.get("material"), custom)
     if look.get("density"):
-        return f"{rendering.name(look.get('material'))} ({float(look['density']):g} g/cm³)"
-    return rendering.name(look.get("material"))
+        return f"{named} ({float(look['density']):g} g/cm³)"
+    return named
 
 
 @dataclass
@@ -80,10 +85,10 @@ def together(parts: list[Props]) -> Props | None:
     return Props(vol, mass, centre, inertia)
 
 
-def of_bodies(solids: list, looks: dict, indices=None) -> tuple[list[tuple[int, Props]], Props | None]:
+def of_bodies(solids: list, looks: dict, indices=None, custom: dict | None = None) -> tuple[list[tuple[int, Props]], Props | None]:
     """([(body, its Props)], all of them together) for these bodies (all when indices is None)."""
     picked = range(len(solids)) if indices is None else [b for b in indices if 0 <= b < len(solids)]
-    each = [(b, body(solids[b], density(looks.get(b)))) for b in picked]
+    each = [(b, body(solids[b], density(looks.get(b), custom))) for b in picked]
     return each, together([p for _b, p in each])
 
 

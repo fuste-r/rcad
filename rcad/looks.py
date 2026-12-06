@@ -79,19 +79,28 @@ class LooksMixin:
             return
         now = self.doc.body_looks().get(bodies[0], {}).get("material") or rendering.DEFAULT
         menu = QMenu(self)
-        for key, (label, *_rest) in rendering.MATERIALS.items():
+        own = [(key, m["name"]) for key, m in self.doc.materials.items()]
+        for k, (key, label) in enumerate([(key, label) for key, (label, *_rest) in rendering.MATERIALS.items()] + own):
+            if k == len(rendering.MATERIALS) and own:
+                menu.addSeparator()  # (then this project's own)
             a = QAction(label, menu, checkable=True, checked=key == now)
             a.triggered.connect(lambda _=False, k=key: self.set_body_material(k))
             menu.addAction(a)
+        menu.addSeparator()
+        more = QAction("Materials…", menu)
+        more.setToolTip("This project's own materials: their colour, density and shine")
+        more.triggered.connect(lambda: self.materials_tool.show())
+        menu.addAction(more)
         self.material_menu = menu
         menu.popup(QCursor.pos())
 
     def set_body_material(self, key: str):
         """Give the selected bodies a material (its colour shows unless a body has its own colour)."""
-        if key not in rendering.MATERIALS:
+        if key not in rendering.MATERIALS and key not in self.doc.materials:
             raise ValueError(f"no material {key!r}")
         self._change_looks(material=None if key == rendering.DEFAULT else key)
-        self.statusBar().showMessage(f"Material: {rendering.name(key)}. ◩ Display → Rendered shows its shine.", 5000)
+        self.statusBar().showMessage(f"Material: {rendering.name(key, self.doc.materials)}. ◩ Display → Rendered "
+                                     "shows its shine.", 5000)
 
     def save_view_image(self, path: str | None = None) -> bool:
         """📷 The view as a PNG (or JPEG), without the view cube, axes and tool buttons."""
@@ -156,6 +165,10 @@ class LooksMixin:
             m = self.doc.mesh
             v.sel_faces = {f for f in v.sel_faces if m.face_body[f] not in hidden}
             v.sel_edges = {e for e in v.sel_edges if m.edge_body[e] not in hidden}
+        v.materials = self.doc.materials  # (the project's own, as the looks name them)
         v.set_looks(self.doc.body_looks(), hidden)
         if hasattr(self, "items_tree"):
             self.refresh_items()
+        mats = getattr(self, "materials_tool", None)
+        if mats is not None and mats.dialog is not None and mats.dialog.isVisible() and not mats._filling:
+            mats.refresh()  # (how many bodies are of each)

@@ -780,6 +780,9 @@ class Document:
     explode_along: str = "out"  # which way they spread (EXPLODE_ALONG)
     variants: dict = field(default_factory=dict)  # variants of the part: name -> {variable: value (mm)}
     variant: str = ""  # the variant the variables are set to now ("" none, or they were changed since)
+    # the project's own materials: key ("my:…") -> {"name", "color" [r, g, b], "density" g/cm³, "shine" 0..1,
+    # "clear" (see-through)}; a body's look names one like a built-in material (rendering.MATERIALS)
+    materials: dict = field(default_factory=dict)
 
     def follow_variables(self, variables: dict[str, float]) -> list[int]:
         """Take new variable values: every sketch dimension and step size typed with them follows
@@ -822,6 +825,36 @@ class Document:
                 f.version += 1
                 changed.add(i)
         return sorted(changed)
+
+    # -- the project's own materials
+    def set_materials(self, materials) -> None:
+        """Materials from a project file (anything not understood is left out)."""
+        self.materials = {}
+        if not isinstance(materials, dict):
+            return
+        for key, m in materials.items():
+            if not (isinstance(key, str) and key.startswith("my:") and isinstance(m, dict)):
+                continue
+            try:
+                colour = [min(max(float(c), 0.0), 1.0) for c in m["color"]][:3] if m.get("color") is not None else None
+                density = float(m.get("density", 1.0))
+                shine = min(max(float(m.get("shine", 0.3)), 0.0), 1.0)
+            except (TypeError, ValueError, KeyError):
+                continue
+            if (colour is not None and len(colour) != 3) or not 0 < density < 100:
+                continue
+            self.materials[key] = {"name": str(m.get("name") or "Material"), "color": colour, "density": density,
+                                   "shine": shine, "clear": bool(m.get("clear", False))}
+
+    def add_material(self, name: str, color=None, density: float = 1.0, shine: float = 0.3, clear: bool = False) -> str:
+        """A new material of the project's own; returns its key."""
+        base = "my:" + ("".join(ch if ch.isalnum() else "-" for ch in name.lower()).strip("-") or "material")
+        key, k = base, 2
+        while key in self.materials:
+            key, k = f"{base}-{k}", k + 1
+        self.materials[key] = {"name": name, "color": list(color) if color is not None else None,
+                               "density": float(density), "shine": float(shine), "clear": bool(clear)}
+        return key
 
     # -- variants: named sets of variable values (M6 / M8 / M10…), switched between and exported each
     def set_variants(self, variants, current=None) -> None:
@@ -2403,7 +2436,8 @@ class Document:
                 **({"drawings": [dict(s) for s in self.drawings]} if self.drawings else {}),
                 **({"exploded": {"spread": self.exploded, "along": self.explode_along}} if self.exploded else {}),
                 **({"variants": {k: dict(v) for k, v in self.variants.items()}, "variant": self.variant}
-                   if self.variants else {})}
+                   if self.variants else {}),
+                **({"materials": {k: dict(v) for k, v in self.materials.items()}} if self.materials else {})}
 
     def save(self, path: str, backup: bool = True) -> None:
         """Write the project so a crash or a full disk can never leave a half-written file: the
@@ -2439,6 +2473,7 @@ class Document:
                 doc.exploded = 0.0
             doc.explode_along = ex.get("along") if ex.get("along") in EXPLODE_ALONG else "out"
         doc.set_variants(d.get("variants"), d.get("variant"))
+        doc.set_materials(d.get("materials"))
         rollback = d.get("rollback")
         doc.set_rollback(rollback if isinstance(rollback, int) else None)
         doc.set_folders(d.get("folders"))

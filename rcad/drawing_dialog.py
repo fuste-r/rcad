@@ -622,8 +622,9 @@ class DrawingMixin:
         out = []
         for k, s in shown:
             look = looks.get(k, {})
-            grams = float(s.volume) * mass.density(look) / 1000
-            out.append({"name": look.get("name") or f"Body {k + 1}", "material": mass.material_name(look),
+            grams = float(s.volume) * mass.density(look, self.doc.materials) / 1000
+            out.append({"name": look.get("name") or f"Body {k + 1}",
+                        "material": mass.material_name(look, self.doc.materials),
                         "mass": mass.fmt_mass(grams, unit), "solid": s})
         return out
 

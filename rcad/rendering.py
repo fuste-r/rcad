@@ -29,12 +29,27 @@ MATERIALS = {
 DEFAULT = "plastic"
 
 
-def material(key) -> tuple:
+CUSTOM = "my:"  # the start of a custom material's key (one the project defines: Document.materials)
+
+
+def custom_material(m: dict) -> tuple:
+    """A project's own material {"name", "color", "density", "shine" 0..1, "clear"} as a MATERIALS entry."""
+    shine = min(max(float(m.get("shine", 0.3)), 0.0), 1.0)
+    colour = tuple(float(c) for c in m["color"]) if m.get("color") is not None else None
+    return (str(m.get("name") or "Material"), colour, 0.04 + 0.91 * shine, 4.0 + 116.0 * shine,
+            0.28 if m.get("clear") else 1.0)
+
+
+def material(key, custom: dict | None = None) -> tuple:
+    """(shown name, colour or None, specular strength, shininess, opacity) of a material: built in,
+    or one of the project's own (custom: Document.materials); plastic for one not known."""
+    if key and custom and key in custom:
+        return custom_material(custom[key])
     return MATERIALS.get(key or DEFAULT, MATERIALS[DEFAULT])
 
 
-def name(key) -> str:
-    return material(key)[0]
+def name(key, custom: dict | None = None) -> str:
+    return material(key, custom)[0]
 
 
 # -- the rendered style
@@ -114,7 +129,7 @@ def draw_bodies(view, colours, groups: dict, see_through: bool, draw=None):
         ids = see if see_through else opaque
         if not len(ids):
             continue
-        _name, _c, spec, shine, _a = material(key)
+        _name, _c, spec, shine, _a = material(key, getattr(view, "materials", None))
         GL.glMaterialfv(GL.GL_FRONT_AND_BACK, GL.GL_SPECULAR, (spec, spec, spec, 1.0))
         GL.glMaterialf(GL.GL_FRONT_AND_BACK, GL.GL_SHININESS, float(shine))
         if draw is not None:
