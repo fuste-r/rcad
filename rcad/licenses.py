@@ -65,7 +65,7 @@ REVIEWED = {
     "py-lib3mf": ("BSD", "permissive"),
     "wrapt": ("BSD-2-Clause", "permissive"),
     "cloudpickle": ("BSD-3-Clause", "permissive"),
-    "colorama": ("BSD-3-Clause", "permissive"),
+    "colorama": (("BSD", "BSD-3-Clause"), "permissive"),  # (its wheel says "BSD"; the text is BSD-3-Clause)
     "psutil": ("BSD-3-Clause", "permissive"),
     "pexpect": ("ISC", "permissive"),
     "ptyprocess": ("ISC", "permissive"),

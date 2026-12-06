@@ -137,4 +137,5 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 - [x] Choose rCad's licence: GPL-3.0-or-later (LICENSE, `license` in pyproject.toml).
 - [x] Installable builds: a one-folder PyInstaller build for Linux and Windows (`packaging/build.py`, a GitHub workflow) with the licence texts collected into it, a self-test, and an About window naming the licences.
 - [x] Settle the missing licence texts: the Open CASCADE LGPL exception, bd-materials' licence (Apache-2.0 by its repository) and PyOpenGL's BSD notice, taken from their sources into `packaging/licenses/`.
-- [ ] Try the Windows build (made by the GitHub workflow; only the Linux build has been run so far).
+- [x] Try the Windows build: the GitHub workflow builds it (582 MB, a 266 MB zip) and its self-test passes on Windows Server 2022; colorama, which only Windows brings, is reviewed under both spellings of its licence.
+- [ ] Run the Windows build on a desktop with a screen (the workflow only runs its self-test, offscreen).
