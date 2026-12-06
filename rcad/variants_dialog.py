@@ -41,7 +41,8 @@ class VariantsTool:
     def make_pick(self) -> QComboBox:
         self.pick = QComboBox()
         self.pick.setToolTip("Switch the variables to one of the part's variants (Variants… makes them)")
-        self.pick.setMinimumContentsLength(10)
+        self.pick.setMinimumContentsLength(8)
+        self.pick.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.pick.activated.connect(self._picked)
         self.refresh()
         return self.pick

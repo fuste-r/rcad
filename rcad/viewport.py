@@ -77,13 +77,17 @@ class DimLabel(QLabel):
 
     def set_look(self, look: str):
         """normal, hover (pointer over it), active (being edited, or a selected mark) or conflict."""
-        key = (look, self.color)
+        light = getattr(getattr(self.view, "theme", None), "name", "dark") == "light"
+        key = (look, self.color, light)
         if key == self._look:
             return
         self._look = key
         if self.mark:
             r, g, b = (int(c * 255) for c in self.color)
-            fg, bg, border = {"normal": (f"rgba({r},{g},{b},150)", "rgba(0,0,0,60)", "transparent"),
+            dr, dg, db = (int(c * 255 * 0.62) for c in self.color)  # (darker, to read on a light background)
+            normal = ((f"rgb({dr},{dg},{db})", "rgba(255,255,255,210)", f"rgba({r},{g},{b},140)") if light
+                      else (f"rgba({r},{g},{b},150)", "rgba(0,0,0,60)", "transparent"))
+            fg, bg, border = {"normal": normal,
                               "hover": (f"rgb({r},{g},{b})", "rgba(0,0,0,170)", f"rgb({r},{g},{b})"),
                               "active": ("#ffffff", f"rgba({r},{g},{b},210)", "#ffffff"),
                               "conflict": ("#ffffff", "rgba(220,30,30,230)", "#ffffff")}[look]

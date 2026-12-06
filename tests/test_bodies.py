@@ -191,7 +191,7 @@ def test_a_selected_body_offers_move_and_mirror(qapp, quiet):
 def test_move_button_opens_the_settings_bar_and_previews(qapp, quiet):
     w = _window()
     _select_body(w, 50)
-    next(b for b in w.quick.buttons if b.text() == "✥ Move").click()
+    next(b for b in w.quick.buttons if b.property("label") == "✥ Move").click()
     bar = w.tool_bar
     assert bar.active and set(bar.fields) == {"x", "y", "z", "angle"} and set(bar.choices) == {"rot_axis", "copy"}
     assert not w.view.sel_faces  # the selection's faces renumber as the body moves

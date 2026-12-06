@@ -8,9 +8,11 @@ from __future__ import annotations
 
 from typing import Callable
 
-from PySide6.QtCore import QEvent, QObject, Signal
+from PySide6.QtCore import QEvent, QObject, QSize, Qt, Signal
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QMenu, QToolButton, QWidget
+
+from . import icons
 
 # (label, slot, tooltip)
 Tool = tuple[str, Callable[[], None], str]
@@ -18,7 +20,7 @@ Tool = tuple[str, Callable[[], None], str]
 STYLE = (
     "#quickButtons { background: transparent; }"
     "#quickButtons QToolButton { color: #ffffff; background: rgba(32,34,40,215); "
-    "  border: 1px solid rgba(255,255,255,45); border-radius: 13px; padding: 3px 10px; }"
+    "  border: 1px solid rgba(255,255,255,45); border-radius: 13px; padding: 3px 10px 3px 8px; }"
     "#quickButtons QToolButton:hover { background: rgba(70,110,200,230); }"
     "#quickButtons QToolButton#delete:hover { background: rgba(200,60,60,230); }"
     "#quickButtons QToolButton::menu-indicator { image: none; width: 0; }"
@@ -78,12 +80,22 @@ class QuickButtons(QFrame):
         self.hide()
 
     def labels(self) -> list[str]:
-        return [b.text() for b in self.buttons]
+        """The tools' names as given (with their symbols)."""
+        return [b.property("label") or b.text() for b in self.buttons]
 
     def _button(self, tool: Tool) -> QToolButton:
         label, slot, tip = tool
         b = QToolButton(self)
-        b.setText(label)
+        b.setProperty("label", label)
+        key = icons.for_action(label)
+        if key is not None:  # its drawn icon (white, over the view) and its name without the symbol
+            b.setIcon(icons.icon(key, "#ffffff", "#8fc1ff"))
+            b.setIconSize(QSize(16, 16))
+            b.setText(icons.label(label))
+            b.setToolButtonStyle(Qt.ToolButtonIconOnly if not any(ch.isalnum() for ch in label)
+                                 else Qt.ToolButtonTextBesideIcon)
+        else:
+            b.setText(label)
         b.setToolTip(tip)
         b.clicked.connect(lambda _=False, s=slot: s())
         b.installEventFilter(self)
@@ -99,7 +111,7 @@ class QuickButtons(QFrame):
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:
         if isinstance(obj, QToolButton) and obj in self.buttons:
             if event.type() == QEvent.Enter:
-                self._hover(obj.text())
+                self._hover(obj.property("label") or obj.text())
             elif event.type() == QEvent.Leave:
                 self._hover("")
         return False

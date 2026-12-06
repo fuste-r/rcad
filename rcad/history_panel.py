@@ -11,7 +11,10 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QListWidgetItem, QMenu
 
+from . import icons
+
 FOLDER = Qt.UserRole + 1
+ICON = Qt.UserRole + 2  # the row's icon (redrawn when the theme changes)
 INDENT = "    "
 
 
@@ -82,6 +85,7 @@ class HistoryPanelMixin:
         self.features.blockSignals(False)
         if 0 <= row < self.features.count():
             self.features.setCurrentRow(row)
+        self.show_step_info()
         self.view.overlay_sketches = self._shown_sketches()
         self._sync_construction()
         self.view.set_mesh(self.exploded_mesh(self.exploded) if getattr(self, "exploded", 0.0) else self.doc.mesh)
@@ -89,6 +93,41 @@ class HistoryPanelMixin:
         self.refresh_constraints()
         self.hover_region = None  # the geometry under the cursor may have changed
         self._update_regions()
+
+    def refresh_history_icons(self):
+        """Draw the rows' icons again (in a new theme's colours)."""
+        for r in range(self.features.count()):
+            item = self.features.item(r)
+            if item.data(ICON):
+                item.setIcon(icons.icon(item.data(ICON)))
+        self.show_step_info()
+
+    def show_step_info(self):
+        """The picked step's details under the list: its name and kind, its settings, what it is built
+        from, and whether it failed, is switched off or rolled back."""
+        label = getattr(self, "step_info", None)
+        if label is None:
+            return
+        i = self._current_step()
+        if i is None or not 0 <= i < len(self.doc.features):
+            label.setText("<span style='color:gray'>Pick a step to see it here; double-click it to change it.</span>")
+            return
+        from html import escape
+        f = self.doc.features[i]
+        title = escape(f.name or f.kind.replace("_", " ").title())
+        lines = [f"<b>{title}</b> <span style='color:gray'>· step {i}</span>", escape(f.label(self.unit))]
+        built = [k for k in self.doc.uses(i) if k != i]
+        if built:
+            names = ", ".join(escape(self.doc.features[k].name or f"{self.doc.features[k].kind} {k}") for k in built)
+            lines.append(f"<span style='color:gray'>Built from</span> {names}")
+        if i in self.doc.errors:
+            lines.append(f"<span style='color:#d9534f'>⚠ {escape(self.doc.errors[i])}</span>")
+        elif i >= self.doc.applied:
+            lines.append("<span style='color:gray'>Rolled back: not applied</span>")
+        elif not f.visible and f.kind != "sketch":
+            lines.append("<span style='color:gray'>Switched off</span>")
+        lines.append("<span style='color:gray'>Double-click to change it · F2 renames it</span>")
+        label.setText("<br>".join(lines))
 
     def _step_item(self, i: int) -> QListWidgetItem:
         f, applied = self.doc.features[i], self.doc.applied
@@ -103,6 +142,9 @@ class HistoryPanelMixin:
             text = f"{text}  (off)"
         item = QListWidgetItem(INDENT + text if f.folder else text)
         item.setData(Qt.UserRole, i)
+        key = "warning" if failed else icons.BY_KIND.get(f.kind, "step_other")
+        item.setData(ICON, key)
+        item.setIcon(icons.icon(key))
         item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
         item.setCheckState(Qt.Checked if f.visible else Qt.Unchecked)
         if i >= applied:
@@ -137,6 +179,8 @@ class HistoryPanelMixin:
         item = QListWidgetItem(text)
         item.setData(Qt.UserRole, None)
         item.setData(FOLDER, fid)
+        item.setData(ICON, "folder")
+        item.setIcon(icons.icon("folder"))
         item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsDragEnabled | Qt.ItemIsUserCheckable)
         on = sum(1 for k in steps if self.doc.features[k].visible)
         item.setCheckState(Qt.Checked if on == len(steps) else Qt.Unchecked if not on else Qt.PartiallyChecked)

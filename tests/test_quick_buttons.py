@@ -35,7 +35,7 @@ def _box(monkeypatch):
 
 
 def _click_button(w, label):
-    b = next(b for b in w.quick.buttons if b.text() == label)
+    b = next(b for b in w.quick.buttons if b.property("label") == label)
     b.click()
 
 

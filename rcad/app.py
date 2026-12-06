@@ -4,7 +4,7 @@ from __future__ import annotations
 import sys
 
 import numpy as np
-from PySide6.QtCore import QEvent, QSettings, Qt, QTimer
+from PySide6.QtCore import QEvent, QSettings, QSize, Qt, QTimer
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence, QShortcut, QSurfaceFormat
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QToolBar,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -36,7 +37,8 @@ from .sketch import end_direction, Sketch, SketchPlane, standard_plane
 from .sketch_editor import SketchEditor
 from .theme import apply_choice, CHOICES
 from .tool_bar import ToolSettingsBar
-from .tool_line import ToolLine
+from . import icons
+from .ribbon import Ribbon, panel_style, style_sheet
 from .units import MM, UNITS
 from .rebuilding import RebuildMixin
 from .spline_tool import SplineTool
@@ -307,9 +309,26 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
             self.step_actions.append(a)
         self.features.setContextMenuPolicy(Qt.CustomContextMenu)
         self.features.customContextMenuRequested.connect(self._step_menu)
+        # whole step names (wrapped, never cut off), a kind's icon on each, and the picked step's details below
+        self.features.setWordWrap(True)
+        self.features.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.features.setIconSize(QSize(18, 18))
+        self.features.setSpacing(1)
+        self.step_info = QLabel()
+        self.step_info.setObjectName("stepInfo")
+        self.step_info.setWordWrap(True)
+        self.step_info.setTextFormat(Qt.RichText)
+        self.step_info.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+        self.features.currentRowChanged.connect(lambda _row: self.show_step_info())
+        history = QWidget()
+        hl = QVBoxLayout(history)
+        hl.setContentsMargins(0, 0, 0, 0)
+        hl.setSpacing(0)
+        hl.addWidget(self.features, 1)
+        hl.addWidget(self.step_info)
         dock = QDockWidget("History", self)
         dock.setObjectName("historyDock")
-        dock.setWidget(self.features)
+        dock.setWidget(history)
         self.addDockWidget(Qt.RightDockWidgetArea, dock)
         self.history_dock = dock
         self.items_dock = QDockWidget("Items", self)  # bodies, sketches, planes and folders, shown or hidden
@@ -318,6 +337,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
         self.addDockWidget(Qt.RightDockWidgetArea, self.items_dock)
         self.tabifyDockWidget(self.history_dock, self.items_dock)
         self.history_dock.raise_()
+        self.resizeDocks([self.history_dock], [320], Qt.Horizontal)
 
         self.constraints = QListWidget()
         self.constraints.itemDoubleClicked.connect(self.edit_constraint)
@@ -368,53 +388,90 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
         self._build_tool_line()
 
     def _build_file_toolbar(self):
-        file_tb = self.addToolBar("File")
-        for text, slot, sc, tip in [("📄", self.file_new, QKeySequence.New, "New project"),
-                                    ("📂", self.file_open, QKeySequence.Open, "Open a project"),
-                                    ("💾", self.file_save, QKeySequence.Save, "Save"),
-                                    ("📋", self.file_save_as, QKeySequence.SaveAs, "Save as"),
-                                    ("📥", self.file_import, QKeySequence("Ctrl+I"),
-                                     "Import a part (STEP, IGES, BREP, or an STL mesh made solid), or a DXF or SVG drawing into a sketch (Ctrl+I)"),
-                                    ("📤", self.file_export, None, "Export the model as STEP, STL or 3MF (bodies kept apart, in their colours)"),
-                                    ("📐", self.open_drawing, QKeySequence("Ctrl+D"),
-                                     "2D drawing: the model's views with hidden lines and dimensions, saved as PDF, SVG or DXF (Ctrl+D)"),
-                                    ("ℹ", lambda: show_about(self), None,
-                                     "About rCad: its version, its licence (GPL-3.0-or-later) and the libraries it uses")]:
+        """The ribbon's header: ☰ File, Save / Undo / Redo, and on the right the variables, units, theme
+        and mouse settings."""
+        rb = self.tool_line = self.ribbon = Ribbon(self)
+        # (in a fixed toolbar across the top, over the side panels: not the menu bar's place, which some
+        # desktops take over for a global menu, deleting what was there)
+        holder = QToolBar("Ribbon", self)
+        holder.setObjectName("ribbonHolder")
+        holder.setMovable(False)
+        holder.setFloatable(False)
+        holder.toggleViewAction().setVisible(False)
+        holder.setContextMenuPolicy(Qt.PreventContextMenu)
+        holder.layout().setContentsMargins(0, 0, 0, 0)
+        holder.layout().setSpacing(0)
+        holder.addWidget(rb)
+        self.addToolBar(Qt.TopToolBarArea, holder)
+        file_actions = {}
+        for entry in [
+                ("new", "New project", self.file_new, QKeySequence.New, "A new project"),
+                ("open", "Open…", self.file_open, QKeySequence.Open, "Open a project"),
+                ("save", "Save", self.file_save, QKeySequence.Save, "Save the project"),
+                ("save_as", "Save as…", self.file_save_as, QKeySequence.SaveAs, "Save the project as another file"),
+                None,
+                ("import", "Import…", self.file_import, QKeySequence("Ctrl+I"),
+                 "Import a part (STEP, IGES, BREP, or an STL mesh made solid), or a DXF or SVG drawing into a sketch (Ctrl+I)"),
+                ("export", "Export…", self.file_export, None, "Export the model as STEP, STL or 3MF (bodies kept apart, in their colours)"),
+                ("drawing", "2D drawing…", self.open_drawing, QKeySequence("Ctrl+D"),
+                 "2D drawing: the model's views with hidden lines and dimensions, saved as PDF, SVG or DXF (Ctrl+D)"),
+                None,
+                ("about", "About rCad", lambda: show_about(self), None,
+                 "About rCad: its version, its licence (GPL-3.0-or-later) and the libraries it uses")]:
+            if entry is None:
+                rb.add_file_action(None)
+                continue
+            key, text, slot, sc, tip = entry
             a = self._act(text, slot, tip, shortcut=sc)
-            file_tb.addAction(a)
+            a.setIcon(icons.icon(key))
+            a.setProperty("icon_key", key)
+            rb.add_file_action(a)
             self.addAction(a)
-        file_tb.addSeparator()
-        self.variables_tb = QToolBar("Variables")
-        self.variables_tb.addSeparator()
-        v_btn = self._act("Variables", self._edit_variables, "Edit parametric variables and expressions", shortcut="Ctrl+Shift+V")
-        self.variables_tb.addAction(v_btn)
-        self.variables_tb.addAction(self._act("Variants…", lambda: self.variants_tool.show(),
-                                              "Named sets of the variables' values (M6 / M8 / M10…): add, change, "
-                                              "use and export each"))
-        self.variables_tb.addWidget(self.variants_tool.make_pick())
-        self.variables_tb.addSeparator()
-        file_tb.addWidget(self.variables_tb)
-        file_tb.addWidget(QLabel(" Units: "))
-        undo_a = self._act("Undo (Ctrl+Z)", self.undo, shortcut=QKeySequence.Undo)
-        redo_a = self._act("Redo (Ctrl+Shift+Z)", self.redo, shortcut=QKeySequence.Redo)
-        file_tb.addAction(undo_a)
-        file_tb.addAction(redo_a)
-        file_tb.addSeparator()
+            file_actions[key] = a
+        undo_a = self._act("Undo", self.undo, "Undo (Ctrl+Z)", shortcut=QKeySequence.Undo)
+        redo_a = self._act("Redo", self.redo, "Redo (Ctrl+Shift+Z)", shortcut=QKeySequence.Redo)
+        self.addAction(undo_a)
+        self.addAction(redo_a)
+        rb.add_quick(file_actions["save"], "save")
+        rb.add_quick(undo_a, "undo")
+        rb.add_quick(redo_a, "redo")
+        v_btn = self._act("Variables", self._edit_variables, "Edit parametric variables and expressions (Ctrl+Shift+V)",
+                          shortcut="Ctrl+Shift+V")
+        self.addAction(v_btn)
+        vb = QToolButton()
+        vb.setDefaultAction(v_btn)
+        vb.setProperty("icon_key", "variables")
+        vb.setIcon(icons.icon("variables"))
+        vb.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        vb.setAutoRaise(True)
+        rb.addWidget(vb)
+        rb._buttons.append(vb)
+        variants = self._act("Variants…", lambda: self.variants_tool.show(),
+                             "Named sets of the variables' values (M6 / M8 / M10…): add, change, use and export each")
+        wb = QToolButton()
+        wb.setDefaultAction(variants)
+        wb.setProperty("icon_key", "variants")
+        wb.setIcon(icons.icon("variants"))
+        wb.setToolButtonStyle(Qt.ToolButtonIconOnly)
+        wb.setAutoRaise(True)
+        rb.addWidget(wb)
+        rb._buttons.append(wb)
+        rb.addWidget(self.variants_tool.make_pick())
         self.unit_combo = QComboBox()
         self.unit_combo.addItems(list(UNITS))
         self.unit_combo.setToolTip("Display and input units (geometry is stored in mm)")
         self.unit_combo.currentTextChanged.connect(self.set_units)
-        file_tb.addWidget(self.unit_combo)
-        file_tb.addWidget(QLabel(" Theme: "))
+        rb.addWidget(self.unit_combo)
         self.theme_combo = QComboBox()
         self.theme_combo.addItems([n.title() for n in CHOICES])
+        self.theme_combo.setToolTip("The look: as the desktop has it, light or dark")
         self.theme_combo.currentTextChanged.connect(lambda t: self.set_theme(t.lower()))
-        file_tb.addWidget(self.theme_combo)
-        self._build_nav_button(file_tb)
+        rb.addWidget(self.theme_combo)
+        self._build_nav_button(rb)
 
     def _build_tool_line(self):
         """Every modelling tool in one grouped line along the bottom of the view."""
-        line = self.tool_line = ToolLine(self.view)
+        line = self.tool_line
         act = self._act
 
         # model page
@@ -433,11 +490,12 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
             act("✏️ On selected face", sketch_on("Selected face"), "Start a sketch on the selected planar face"),
         ])
         line.add_group("model", "Create", [
+            "Solid",
             act("⇈ Extrude", self.extrude, "Extrude the selected (or last) sketch"),
             act("⟳ Revolve", self.revolve, "Revolve the selected (or last) sketch"),
             act("↝ Sweep", self.sweep, "Sweep a sketch profile along a sketch path"),
             act("⌁ Loft", self.loft, "Loft between sketch sections"),
-            None,
+            "Sheet metal",
             act("▭ Sheet metal", lambda: self.sheet_metal(), "The selected (or last) sketch's outline as a metal "
                 "plate: its thickness and bend radius"),
             act("⊓ Flange", lambda: self.add_flange(), "Bend flanges up or down on the selected straight edges "
@@ -446,19 +504,24 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
                 "to cut (with its bend lines)"),
         ])
         line.add_group("model", "Modify", [
+            "Shape",
             act("↕️ Push/Pull", self.pushpull, "Move the selected face along its normal (a curved one out or in "
                 "everywhere)"),
+            act("◐ Fillet", self.fillet, "Round the selected edges"),
+            act("◺ Chamfer", self.chamfer, "Bevel the selected edges"),
             act("⊚ Hole", self.hole, "A screw hole (ISO M2 to M12) where you clicked on the selected face"),
             act("◫ Shell", self.shell, "Hollow the body out, leaving the selected faces open"),
+            act("⇡ Thicken", self.thicken, "Grow the selected faces (flat or curved) by a thickness"),
+            act("🔩 Thread", self.thread, "An ISO metric thread on the selected round face: outside on a "
+                "rod, inside a hole"),
+            "Repeat",
             act("▦ Pattern", lambda: self.pattern(), "Repeat a step (the one that made the selected face, or "
                 "the one picked in History) in a row, a grid or around an axis"),
             act("⇋ Mirror step", lambda: self.mirror_step(), "Mirror a step (the one that made the selected "
                 "face, or the one picked in History) across a plane"),
-            act("⇡ Thicken", self.thicken, "Grow the selected faces (flat or curved) by a thickness"),
-            act("🔩 Thread", self.thread, "An ISO metric thread on the selected round face: outside on a "
-                "rod, inside a hole"),
-            act("⌫ Delete face", self.delete_faces, "Remove the selected faces (a fillet, chamfer, hole or "
-                "boss); the faces around them extend to close the gap"),
+            "Faces",
+            act("⇱ Offset face", self.offset_faces, "Move the selected faces (flat or curved) out or in; the faces "
+                "around them stretch to follow"),
             act("⟀ Tilt face", self.tilt_face, "Turn the selected flat face about one of its edges (with the "
                 "edge selected too: that one) or a construction axis on it; the faces around it follow"),
             act("⇶ Flush face", self.flush_face, "Line the selected flat face up with another selected flat face "
@@ -467,10 +530,9 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
                 "it tops or the pocket it floors"),
             act("◠ Curve face", self.curve_face, "Make the selected flat face a dome or a barrel of a given "
                 "radius, bulging out or dished in"),
-            act("⇱ Offset face", self.offset_faces, "Move the selected faces (flat or curved) out or in; the faces "
-                "around them stretch to follow"),
-            act("◐ Fillet", self.fillet, "Round the selected edges"),
-            act("◺ Chamfer", self.chamfer, "Bevel the selected edges"),
+            act("⌫ Delete face", self.delete_faces, "Remove the selected faces (a fillet, chamfer, hole or "
+                "boss); the faces around them extend to close the gap"),
+            "Bodies",
             act("✥ Move body", self.move_bodies, "Move or rotate the selected bodies (double-click selects one)"),
             act("⇋ Mirror body", self.mirror_bodies, "Mirror the selected bodies across a plane (or a flat face "
                 "selected with them)"),
@@ -478,7 +540,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
                 "face selected with them)"),
             act("⊕ Combine bodies", lambda: self.combine_bodies(), "Union, subtract or intersect the selected "
                 "bodies"),
-            None,
+            "History",
             act("🗑 Delete feature", self.delete_feature, "Delete the highlighted feature"),
         ])
         line.add_group("model", "Construct", [
@@ -499,23 +561,32 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
                 "in a hole)"),
             act("▶ Drive", lambda: self.drive_joint(), "Move the selected body's hinge or slider (or the last "
                 "one) through its range with a slider, play it to and fro, and sweep it for overlaps"),
+            act("💥 Explode", self.explode, "Spread the bodies out to see how they go together (display only)"),
             act("⟳ Update components", lambda: self.update_components(), "Read the components' files again"),
+        ])
+        display = self.display_actions()  # (the styles, then smooth shading and tags, the analyses, a picture)
+        styles = display[:len(self.display_style_actions)]
+        line.add_group("model", "Inspect", [
             act("⚠ Interference", lambda: self.check_interference(), "Which bodies overlap, and by how much"),
             act("⚖ Mass", self.mass_properties, "Each body's mass from its material (or a density of its own), and "
                 "the mass, centre of gravity and moments of inertia of them all or of the selected bodies"),
-            act("💥 Explode", self.explode, "Spread the bodies out to see how they go together (display only)"),
+            "Manufacture", self.draft_action, self.overhang_action,
         ])
-        line.add_separator("model")
-        line.add_action("model", act("⛶ Fit", self.view.frame_all, "Fit the model in view (Home)"))
-        line.add_group("model", "◩ Display", self.display_actions())
-        line.add_action("model", act("◧ Section", self.section_view, "Cut the model open on screen along a "
-                                     "plane (the selected plane or flat face, or XY, XZ, YZ); display only"))
-        line.add_action("model", act("🐍 Console", lambda: self.open_console(), "Python with the model at hand, "
-                                     "and the project's macros: scripts kept with it, run in one undo step"))
-        line.add_action("model", act("⌨ Keys", lambda: self.cheat_sheet.show_for(self.mode),
-                                     "The keyboard shortcuts (? or F1)"))
-        line.add_action("model", act("🎓 Tutorial", self.start_tutorial, "A short walk through a first part, "
-                                     "step by step (starts a new project)"))
+        line.add_group("model", "View", [
+            act("⛶ Fit", self.view.frame_all, "Fit the model in view (Home)"),
+            act("◧ Section", self.section_view, "Cut the model open on screen along a plane (the selected plane "
+                "or flat face, or XY, XZ, YZ); display only"),
+            "Style", *styles,
+            "Show", self.smooth_action, self.var_tags_action, self.save_image_action,
+        ])
+        line.add_group("model", "Tools", [
+            act("🐍 Console", lambda: self.open_console(), "Python with the model at hand, and the project's "
+                "macros: scripts kept with it, run in one undo step"),
+            "Help",
+            act("⌨ Keys", lambda: self.cheat_sheet.show_for(self.mode), "The keyboard shortcuts (? or F1)"),
+            act("🎓 Tutorial", self.start_tutorial, "A short walk through a first part, step by step (starts a "
+                "new project)"),
+        ])
 
         # sketch page
         line.add_page("sketch")
@@ -536,7 +607,11 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
             a.setChecked(name == "select")
             self.tool_actions[name] = a
             draw.append(a)
-        self.draw_button = line.add_group("sketch", "Draw", draw)
+        by = {a.text(): a for a in draw}
+        self.draw_button = line.add_group("sketch", "Draw", [
+            by["⌖ Select"], "Shapes", *[by[t] for t in ("╱ Line", "⬜ Rectangle", "◯ Circle", "⬡ Polygon", "◠ Arc",
+                                                        "◡ Tangent arc", "⌒ Spline", "⬭ Ellipse", "✎ Freehand", "𝐓 Text")],
+            "Edit", *[by[t] for t in ("◜ Fillet", "◸ Chamfer", "✂ Trim", "⋮ Split", "⬚ Project")]])
         tips = {"Symmetry": "Two-step: 1) click mirror line, 2) click points/lines to mirror, press Symmetry again."}
         constraints = []
         for item in [
@@ -587,10 +662,12 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
         line.add_action("sketch", act("⇈ Extrude", self.extrude_from_sketch,
                                       "Extrude the highlighted regions (Select tool: click a region to highlight it)"))
         line.add_action("sketch", act("✓ Exit sketch", self.finish_sketch, "Finish the sketch"))
-        line.add_action("sketch", act("⌨ Keys", lambda: self.cheat_sheet.show_for(self.mode),
-                                      "The keyboard shortcuts (? or F1)"))
-        line.add_action("sketch", act("🎓 Tutorial", self.start_tutorial, "A short walk through a first part, "
-                                      "step by step (starts a new project)"))
+        line.add_group("sketch", "Tools", [
+            "Help",
+            act("⌨ Keys", lambda: self.cheat_sheet.show_for(self.mode), "The keyboard shortcuts (? or F1)"),
+            act("🎓 Tutorial", self.start_tutorial, "A short walk through a first part, step by step (starts a "
+                "new project)"),
+        ])
 
         # a tool's settings bar takes the line's place while it is open
         self.tool_bar.active_changed.connect(line.set_suppressed)
@@ -602,12 +679,12 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
         self._init_tutorial()
         self._init_gimbal()
         self.quick.hovered.connect(self.hover_tool)
-        for (page, _), b in line.groups.items():  # tools in the model's lists preview too
+        for (page, _), b in line.groups.items():  # the model's tools preview too, under the pointer
             if page == "model":
                 for a in b.menu().actions():
                     if a.text():
                         a.hovered.connect(lambda a=a: self.hover_tool(a.text()))
-                b.menu().aboutToHide.connect(lambda: self.hover_tool(""))
+        line.left.connect(lambda: self.hover_tool(""))
         self._region_anchor = None  # world centre of the highlighted region (set in _update_regions)
         self.view.paint_hooks.append(self._place_quick)
         self.tool_bar.active_changed.connect(lambda _active: self._refresh_quick())
@@ -644,12 +721,24 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
 
     def set_theme(self, name: str, save: bool = True):
         self.view.theme = apply_choice(name)
+        dark = self.view.theme.name == "dark"
+        icons.set_colours(*icons.colours_for(dark))
+        self.ribbon.restyle()
+        self._restyle_panels(dark)
+        self.view._restyle_dims()  # (the sketch's marks read on the new background)
         self.theme_combo.blockSignals(True)
         self.theme_combo.setCurrentText(name.title())
         self.theme_combo.blockSignals(False)
         if save:
             QSettings("rcad", "rcad").setValue("theme", name)
         self.view.update()
+
+    def _restyle_panels(self, dark: bool):
+        """The side panels, the settings bar and the tags over the view, in the theme's colours."""
+        self.setStyleSheet(style_sheet(dark) + panel_style(dark))
+        refresh = getattr(self, "refresh_history_icons", None)
+        if refresh is not None:
+            refresh()
 
     # ---- variables / expressions
     def _edit_variables(self):

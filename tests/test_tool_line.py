@@ -1,13 +1,15 @@
+"""The ribbon along the top: the model's tabs and the sketch's, each tool a button with its drawn icon
+and its name, every tool one click away; ☰ File, Save / Undo / Redo in the header; the theme recolours
+the icons."""
 import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import numpy as np
 import pytest
-from PySide6.QtCore import QSize
-from PySide6.QtGui import QResizeEvent
-from PySide6.QtWidgets import QApplication, QMessageBox, QToolBar
+from PySide6.QtWidgets import QApplication, QMessageBox, QToolButton
 
+from rcad import icons
 from rcad.app import MainWindow
 
 
@@ -29,63 +31,112 @@ def _menu_action(w, page, group, text):
     return next(a for a in menu.actions() if text in a.text())
 
 
-def test_one_line_at_the_bottom_replaces_the_model_toolbars(qapp, monkeypatch):
+def _button(w, page, tab, name):
+    """The ribbon button of a tool by its shown name."""
+    body = w.ribbon.groups[(page, tab)].body
+    return next(b for b in body.findChildren(QToolButton) if b.defaultAction() is not None
+                and b.defaultAction().iconText() == name)
+
+
+def test_the_ribbon_has_a_tab_for_each_kind_of_tool(qapp, monkeypatch):
     w = _window(monkeypatch)
-    line = w.tool_line
-    assert line.page == "model" and not line.isHidden()
-    assert [k[1] for k in line.groups if k[0] == "model"] == ["Sketch", "Create", "Modify", "Construct", "Assemble",
-                                                                     "◩ Display"]
-    names = {t.windowTitle() for t in w.findChildren(QToolBar)}
-    assert not names & {"Model", "Sketch", "Constraints"}  # the old tool toolbars are gone
-    # hidden widgets get resize events late (and a GL repaint fails headless): hand them to the line
-    line.eventFilter(w.view, QResizeEvent(QSize(1000, 700), QSize(640, 480)))
-    assert abs((line.x() + line.width() / 2) - 500) <= 1 and line.y() + line.height() <= 700
-    w.view.resize(800, 500)
-    line.eventFilter(w.view, QResizeEvent(QSize(800, 500), QSize(1000, 700)))
-    assert abs((line.x() + line.width() / 2) - 400) <= 1 and line.y() + line.height() <= 500
+    rb = w.ribbon
+    assert rb is w.tool_line and rb.page == "model"
+    assert rb.tabs_of["model"] == ["Sketch", "Create", "Modify", "Construct", "Assemble", "Inspect", "View", "Tools"]
+    assert rb.tabs_of["sketch"] == ["Draw", "Constrain", "Modify", "Tools"]
+    assert [rb.tab_bar.tabText(k) for k in range(rb.tab_bar.count())] == rb.tabs_of["model"]
+    # each tool a button with its drawn icon and its name without the emoji (the menus keep the name)
+    b = _button(w, "model", "Create", "Extrude")
+    assert b.defaultAction().text() == "⇈ Extrude" and not b.icon().isNull()
+    assert b.defaultAction().property("icon_key") == "extrude"
+    modify = rb.groups[("model", "Modify")]
+    assert [a.text() for a in modify.menu().actions() if a.isSeparator() and a.text()] == [
+        "Shape", "Repeat", "Faces", "Bodies", "History"]
+    # opening a tab shows its tools
+    rb.show_tab("Assemble")
+    assert rb.current_tab() == "Assemble" and rb.stack.currentWidget() is rb.groups[("model", "Assemble")].body
+    # the file menu and the quick buttons
+    texts = [a.text() for a in rb.file_menu.actions() if a.text()]
+    assert texts[:4] == ["New project", "Open…", "Save", "Save as…"] and "2D drawing…" in texts
+    assert len([b for b in rb.findChildren(QToolButton) if b.property("icon_key") in ("save", "undo", "redo")]) >= 3
 
 
-def test_sketch_list_starts_a_sketch_on_the_chosen_plane(qapp, monkeypatch):
+def test_every_tool_has_a_drawn_icon(qapp, monkeypatch):
+    w = _window(monkeypatch)
+    missing = []
+    for (page, tab), g in w.ribbon.groups.items():
+        for a in g.menu().actions():
+            if a.text() and not a.isSeparator() and not a.property("icon_key"):
+                missing.append(f"{page}/{tab}: {a.text()}")
+    assert missing == []
+    assert all(k in icons.ICONS for k in icons.BY_TEXT.values()) and all(k in icons.ICONS for k in icons.BY_KIND.values())
+    assert icons.label("┄ Construction (Q)") == "Construction" and icons.label("𝐓 Text") == "Text"
+    assert icons.label("Horizontal") == "Horizontal" and icons.label("Rendered (materials, lights and a shadow)") == "Rendered"
+
+
+def test_sketching_shows_the_sketch_tabs(qapp, monkeypatch):
     w = _window(monkeypatch)
     _menu_action(w, "model", "Sketch", "XZ").trigger()
     assert w.mode == "sketch" and w.tool_line.page == "sketch"
+    assert w.ribbon.tabs_of["sketch"][0] == w.ribbon.current_tab() == "Draw"
     assert np.allclose(np.abs(w.sketch.plane.normal), (0, 1, 0))
-    _menu_action(w, "sketch", "Draw", "Rectangle").trigger()
-    assert w.tool == "rect" and w.draw_button.text() == "Draw: Rectangle ▾"
+    rect = _button(w, "sketch", "Draw", "Rectangle")
+    rect.click()
+    assert w.tool == "rect" and rect.isChecked() and not _button(w, "sketch", "Draw", "Select").isChecked()
     w.sketch.add_rect(0, 0, 10, 10)
     w.sketch.solve()
-    exit_button = next(b for b in w.tool_line.pages["sketch"].findChildren(type(w.draw_button))
+    exit_button = next(b for b in w.ribbon.pages["sketch"].findChildren(QToolButton)
                        if b.defaultAction() is not None and "Exit" in b.defaultAction().text())
     exit_button.click()
     assert w.mode == "model" and w.tool_line.page == "model"
 
 
-def test_settings_bar_takes_the_lines_place(qapp, monkeypatch):
+def test_the_ribbon_stays_while_a_tool_is_open(qapp, monkeypatch):
     w = _window(monkeypatch)
+    w.show()
+    assert w.ribbon.isVisibleTo(w)
     w.new_sketch()
     w.sketch.add_rect(0, 0, 40, 30)
     w.sketch.solve()
     w.finish_sketch()
     _menu_action(w, "model", "Create", "Extrude").trigger()
-    assert w.tool_bar.active and w.tool_line.isHidden()
+    assert w.tool_bar.active and w.ribbon.isVisibleTo(w)
     w.tool_bar.finish()
-    assert not w.tool_line.isHidden() and w.tool_line.page == "model"
-    _menu_action(w, "model", "Create", "Extrude").trigger()
-    w.tool_bar.cancel()
-    assert not w.tool_line.isHidden()
+    assert w.tool_line.page == "model"
 
 
-def test_constrain_and_modify_lists_reach_the_tools(qapp, monkeypatch):
+def test_constrain_and_modify_reach_the_tools(qapp, monkeypatch):
     w = _window(monkeypatch)
     w.new_sketch()
     w.sketch.add_rect(0, 0, 40, 30)
     w.sketch.solve()
     w.view.sketch_sel = {("l", 0)}
-    _menu_action(w, "sketch", "Constrain", "Distance").trigger()
-    assert w.tool_bar.active and w.tool_line.isHidden()  # dimensions use the settings bar too
+    _button(w, "sketch", "Constrain", "Distance").click()
+    assert w.tool_bar.active
     w.tool_bar.finish()
     assert w.sketch.constraints[-1].kind == "distance"
     n = len(w.sketch.lines)
     w.view.sketch_sel = {("l", 0)}
     _menu_action(w, "sketch", "Modify", "Delete selection").trigger()
     assert len(w.sketch.lines) == n - 1
+
+
+def test_the_theme_recolours_the_icons_and_panels(qapp, monkeypatch):
+    w = _window(monkeypatch)
+    w.set_theme("light", save=False)
+    b = _button(w, "model", "Create", "Extrude")
+    light = b.icon().pixmap(24, 24).toImage()
+    assert "#ribbonBody" in w.styleSheet() and "#f7f8fa" in w.styleSheet()
+    w.set_theme("dark", save=False)
+    dark = b.icon().pixmap(24, 24).toImage()
+    assert light != dark and "#2d3036" in w.styleSheet()
+    # the history's rows have their step's icon, and the picked step's details show under them
+    w.new_sketch()
+    w.sketch.add_rect(0, 0, 40, 30)
+    w.sketch.solve()
+    w.finish_sketch()
+    w.extrude()
+    w.tool_bar.finish()
+    w.features.setCurrentRow(1)
+    assert not w.features.item(1).icon().isNull()
+    assert "Extrude" in w.step_info.text() and "Built from" in w.step_info.text()

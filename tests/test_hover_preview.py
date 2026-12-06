@@ -74,20 +74,20 @@ def test_the_buttons_show_and_clear_it(w):
     w.view.sel_edges = {_top_edge(w)}
     w._refresh_quick()
     fillet = w.quick.buttons[0]
-    assert fillet.text() == "◐ Fillet"
+    assert fillet.property("label") == "◐ Fillet" and fillet.text() == "Fillet" and not fillet.icon().isNull()
     QApplication.sendEvent(fillet, QEnterEvent(fillet.rect().center(), fillet.rect().center(), fillet.rect().center()))
     assert w._hover_label == "◐ Fillet" and w._hover_timer.isActive()
     w.show_hover_preview()  # (what the timer does)
     assert w.view.hover_preview
     QApplication.sendEvent(fillet, QEvent(QEvent.Leave))
     assert w.view.hover_preview == [] and not w._hover_timer.isActive()
-    # a list in the tool line
+    # a tool in the ribbon: its preview while the pointer is on it
     modify = w.tool_line.groups[("model", "Modify")].menu()
     act = next(a for a in modify.actions() if a.text() == "◐ Fillet")
     act.hovered.emit()
     w.show_hover_preview()
     assert w.view.hover_preview
-    modify.aboutToHide.emit()
+    w.ribbon.left.emit()  # (the pointer left its button)
     assert w.view.hover_preview == []
 
 

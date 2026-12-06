@@ -81,7 +81,7 @@ def test_hover_and_click_each_plane(qapp, monkeypatch):
         assert w.view.hover_plane == name
     w.on_click(*_px(w, ON["Front"]), Qt.LeftButton, Qt.NoModifier)
     assert w.view.sel_plane == "Front" and w.sel_tag.text() == "Front plane"
-    assert [b.text() for b in w.quick.buttons][:1] == ["✏️ Sketch"]
+    assert w.quick.labels()[:1] == ["✏️ Sketch"]
     w.on_click(*_px(w, ON["Front"]), Qt.LeftButton, Qt.NoModifier)  # again: dropped
     assert w.view.sel_plane is None
     w.on_click(*_px(w, ON["Top"]), Qt.LeftButton, Qt.NoModifier)

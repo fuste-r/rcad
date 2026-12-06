@@ -129,6 +129,9 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 - [ ] Sheet metal: corner reliefs where two flanges meet, flanges on a flange, hems and jogs, and the flat pattern on a drawing sheet.
 - [ ] Macros as history steps: a script that builds its shape again on every rebuild, with the variables at hand.
 
+- [x] Rework the window: a ribbon of tabs along the top (every tool a labelled button with its icon, the sketch's own tabs while sketching), one set of drawn icons for light and dark, a History panel with each step's icon and the picked step's details, and a refreshed light and dark look.
+- [ ] Icons for the selection's right-click menu and the settings bar's choices (they still use the emoji).
+
 ## Foundations and release readiness
 
 - [x] Replace immediate-mode OpenGL rendering of the model with buffered geometry and shaders (vertex, normal, colour and index buffers; edges as one multi-draw; per-pixel lighting; falls back to the old way), keeping selection and overlays as they were.
