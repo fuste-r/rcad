@@ -51,6 +51,7 @@ from .about import show_about
 from .materials_dialog import MaterialsTool
 from .analysis_tool import AnalysisTool
 from .console import ConsoleTool
+from .script_tool import ScriptTool
 from .sheet_tool import SheetTool
 from .saved_views import SavedViewsMixin
 from .onboarding import OnboardingMixin
@@ -216,6 +217,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
         self.analysis_tool = AnalysisTool(self)  # draft and overhang colouring (see analysis_tool)
         self.console = ConsoleTool(self)  # 🐍 Python and the project's macros (see console, scripting)
         self.sheet_tool = SheetTool(self)  # sheet metal: plates, flanges, flat patterns (see sheet_tool)
+        self.script_tool = ScriptTool(self)  # script steps: shapes a Python script makes (see script_tool)
         self.doc = Document()
         self._init_rebuilding()
         self.path: str | None = None
@@ -502,6 +504,9 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
                 "of a sheet metal part"),
             act("📄 Flat pattern…", lambda: self.save_flat_pattern(), "The sheet metal part unfolded, saved as DXF "
                 "to cut (with its bend lines)"),
+            "Insert",
+            act("⌨ Script step…", lambda: self.script_tool.open(), "A step whose shape a Python script makes, run "
+                "again whenever the model rebuilds (so it follows the variables it names)"),
         ])
         line.add_group("model", "Modify", [
             "Shape",
@@ -1213,6 +1218,9 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
             return
         if f.kind == "sheet":
             self.sheet_tool.session(f, "Edit sheet metal", new=False)
+            return
+        if f.kind == "script":
+            self.script_tool.open(i)
             return
         if f.kind == "slide_face":
             self._slide_session(f, "Edit slide face", new=False)

@@ -47,6 +47,14 @@ def _key(*parts) -> str:
     return h.hexdigest()
 
 
+def _trust(f) -> str:
+    """A script step's result depends on whether it may run (and the variables, in the chain)."""
+    if f.kind != "script" or not f.script:
+        return ""
+    from . import script_step
+    return "trusted" if script_step.is_trusted(f.script.get("code", "")) else "untrusted"
+
+
 # -- the rebuild (in the worker process; also callable directly)
 class Builder:
     """Replays documents with a cache of every step's result, keyed by content."""
@@ -58,13 +66,16 @@ class Builder:
 
     def rebuild(self, d: dict) -> dict:
         from .kernel import Document, mesh_arrays
+        from . import script_step
         doc = Document.from_dict(d, rebuild=False)
+        script_step.TRUSTED.clear()  # (the scripts the window has agreed to run, sent with each rebuild)
+        script_step.TRUSTED.update(d.get("trusted_scripts", []))
         chain = _key("rcad", doc.variables)
         part, errors, posts, extras, keys, changed, used = None, {}, [], [], [], [], set()
         doc.errors, doc._shapes = errors, []  # a pattern reads the steps before it from these
         self.applied = 0
         for i, f in enumerate(doc.features[:doc.applied]):
-            pre = _key(chain, f.to_dict())
+            pre = _key(chain, f.to_dict(), _trust(f))
             e = self.cache.get(pre)
             if e is None:
                 self.applied += 1
@@ -76,7 +87,7 @@ class Builder:
                 e = {"part": new, "error": err, "post": f.to_dict(), "extra": {"resolved_cut": f.resolved_cut},
                      "id": pre, "changed": new is not part and err is None}
                 self.cache[pre] = e
-                self.cache[_key(chain, e["post"])] = e  # the same step as sent back next time
+                self.cache[_key(chain, e["post"], _trust(f))] = e  # the same step as sent back next time
             if e["error"]:
                 errors[i] = e["error"]
             part, chain = e["part"], e["id"]

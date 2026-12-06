@@ -10,6 +10,7 @@ from collections import OrderedDict
 from PySide6.QtCore import QEvent, QEventLoop, QObject, Qt, QTimer
 from PySide6.QtWidgets import QApplication, QLabel, QPushButton
 
+from . import script_step
 from .kernel import Document
 from .worker import RebuildWorker, apply_result
 
@@ -108,6 +109,9 @@ class RebuildMixin:
         if self._busy:  # never two at once (input is held while one runs)
             return False
         d = self.doc.to_dict()
+        codes = {f.script.get("code", "") for f in self.doc.features if f.kind == "script" and f.script}
+        if codes:  # (the scripts agreed to run go with it: the worker runs no other)
+            d["trusted_scripts"] = sorted(script_step.key(c) for c in codes if script_step.is_trusted(c))
         key = _state(d)
         result = self._results.get(key)
         if result is None:

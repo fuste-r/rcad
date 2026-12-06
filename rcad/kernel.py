@@ -22,14 +22,15 @@ from OCP.GeomAbs import GeomAbs_Intersection
 from OCP.BRepOffsetAPI import BRepOffsetAPI_DraftAngle
 from OCP.gp import gp_Dir, gp_Pln, gp_Pnt
 
-from . import construction, holes, imports, patterns, projection, refs, threads
+from . import construction, holes, imports, patterns, projection, refs, script_step, threads
 from .sketch import Sketch, SketchPlane
 from .units import MM, UNITS, Unit
 
 FORMAT_VERSION = 1
 KINDS = ("sketch", "extrude", "revolve", "sweep", "loft", "pushpull", "fillet", "chamfer", "move", "mirror", "split", "combine",
          "hole", "shell", "thicken", "offset_face", "thread", "delete_face", "pattern", "plane", "axis", "import",
-         "tilt_face", "flush_face", "slide_face", "curve_face", "component", "joint", "sheet")
+         "tilt_face", "flush_face", "slide_face", "curve_face", "component", "joint", "sheet",
+         "script")
 JOINTS = {"fixed": "Fixed", "hinge": "Hinge", "slider": "Slider", "cylindrical": "Cylindrical", "mate": "Mate"}
 # a joint that follows another (joint["couple"]): its turn or slide worked out from the other's
 COUPLINGS = {"gear": "Geared to", "rack": "Rack and pinion with", "screw": "Screw"}
@@ -88,6 +89,7 @@ class Feature:
     # once for each ratio mm it slides); "screw" (cylindrical, follows nothing) slides ratio mm a turn
     joint: dict | None = None
     sheet: dict | None = None  # sheet: thickness, bend radius, K-factor and flanges (see sheet_metal); sketch_ref
+    script: dict | None = None  # script: its Python "code" and "op" ("new", "add" or "cut"; see script_step)
 
     def label(self, unit: Unit = MM) -> str:
         if self.kind == "sketch":
@@ -125,6 +127,8 @@ class Feature:
         if self.kind == "component" and self.imported:
             turn = f", {self.angle:g} deg about {self.rot_axis.upper()}" if self.angle else ""
             return f"Component {self.imported.get('name', '')} at {', '.join(unit.fmt(v) for v in self.offset)}{turn}"
+        if self.kind == "script" and self.script:
+            return script_step.describe(self.script)
         if self.kind == "sheet" and self.sheet:
             n = len(self.sheet.get("flanges", []))
             flanges = f", {n} flange{'s' if n != 1 else ''}" if n else ""
@@ -231,6 +235,8 @@ class Feature:
             d["joint"] = self.joint
         if self.sheet is not None:
             d["sheet"] = self.sheet
+        if self.script is not None:
+            d["script"] = self.script
         if self.datum_ref >= 0:
             d["datum_ref"] = self.datum_ref
         if self.taper:
@@ -279,7 +285,15 @@ class Feature:
                        keep=d.get("keep", "both"), op=d.get("op", "union"), thread=d.get("thread"),
                        new_body=bool(d.get("new_body", False)), folder=str(d.get("folder") or ""),
                        exprs={k: list(v) for k, v in (d.get("exprs") or {}).items()},
-                       hidden=bool(d.get("hidden", False)), joint=d.get("joint"), sheet=d.get("sheet"))
+                       hidden=bool(d.get("hidden", False)), joint=d.get("joint"), sheet=d.get("sheet"),
+                       script=_script(d.get("script")))
+
+
+def _script(d):
+    """A script step's settings from a file (its code a string, its op one of script_step.OPS)."""
+    if not isinstance(d, dict) or not isinstance(d.get("code"), str):
+        return None
+    return script_step.new_script(d["code"], d.get("op", "new"))
 
 
 def pivot_edge(face, near=None):
@@ -824,6 +838,7 @@ class Document:
                     sizes.append((i, attr, evaluate_kept(text, variables, quantity)))
                 except ValueError as error:
                     raise ValueError(f"step {i}: {text}: {error}") from None
+        before = dict(self.variables)
         self.variables = variables
         changed = set()
         for i, new in solved:
@@ -844,6 +859,12 @@ class Document:
             f = self.features[i]
             if abs(getattr(f, attr) - value) > 1e-12:
                 setattr(f, attr, value)
+                f.version += 1
+                changed.add(i)
+        for i, f in enumerate(self.features):  # scripts run again with the variables they name
+            if f.kind == "script" and f.script and any(
+                    before.get(n) != variables.get(n)
+                    for n in script_step.names_used(f.script.get("code", ""), {**before, **variables})):
                 f.version += 1
                 changed.add(i)
         return sorted(changed)
@@ -916,6 +937,10 @@ class Document:
             for text, _ in f.exprs.values():
                 for n in self.variables:
                     if names_variable(text, {n: 0}) and (i, None) not in uses[n]:
+                        uses[n].append((i, None))
+            if f.kind == "script" and f.script:
+                for n in script_step.names_used(f.script.get("code", ""), self.variables):
+                    if (i, None) not in uses[n]:
                         uses[n].append((i, None))
         return uses
 
@@ -1475,6 +1500,8 @@ class Document:
         if f.kind == "sheet":
             solid = self.sheet_solid(f)
             return self._apart(part, solid) if f.new_body else self._combine(part, solid, False)
+        if f.kind == "script":
+            return self._script(part, f)
         if f.kind == "import":
             if not f.imported or not f.imported.get("brep"):
                 raise ValueError("the imported part is missing from the project")
@@ -1672,6 +1699,22 @@ class Document:
             raise ValueError("nothing is left")
         kept = ([first] if f.op == "intersect" else []) + tools if f.copy else []
         return self._bodies(out + pieces + kept)
+
+    def _script(self, part, f: Feature):
+        """The shape a script step's Python makes, as a body of its own, joined or cut."""
+        code = (f.script or {}).get("code", "")
+        if not code.strip():
+            raise ValueError("the script is empty")
+        if not script_step.is_trusted(code):
+            raise ValueError("not run: a script that came with the project — double-click it to read it, "
+                             "then OK runs it if you trust it")
+        shape = script_step.run(code, self.variables, part)
+        op = f.script.get("op", "new")
+        if op == "cut":
+            return self._combine(part, shape, True)
+        if op == "add":
+            return shape if part is None else _join(part.solids(), list(shape.solids()))
+        return self._apart(part, shape)
 
     @classmethod
     def _apart(cls, part, solid):

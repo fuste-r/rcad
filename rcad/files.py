@@ -6,7 +6,7 @@ import time
 
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 
-from . import drawing_import, dxf, imports
+from . import drawing_import, dxf, imports, script_step
 from .kernel import Document, Feature
 from .recovery import find_recoveries
 from .tool_bar import Choice, Number
@@ -84,6 +84,8 @@ class FilesMixin:
         self.autosaver.clear()  # the document it copied is being replaced
         self.doc, self.path = doc, path
         self.console.forget_trust()  # (its macros are asked about before they first run)
+        script_step.forget()  # (and its script steps, before they are built)
+        self.script_tool.ask_trust(doc)
         self.console._fill_macros()
         self.sketch_index = -1
         self._starter_sketch = None
