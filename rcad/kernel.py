@@ -29,7 +29,7 @@ from .units import MM, UNITS, Unit
 FORMAT_VERSION = 1
 KINDS = ("sketch", "extrude", "revolve", "sweep", "loft", "pushpull", "fillet", "chamfer", "move", "mirror", "split", "combine",
          "hole", "shell", "thicken", "offset_face", "thread", "delete_face", "pattern", "plane", "axis", "import",
-         "tilt_face", "flush_face", "slide_face", "curve_face", "component", "joint")
+         "tilt_face", "flush_face", "slide_face", "curve_face", "component", "joint", "sheet")
 JOINTS = {"fixed": "Fixed", "hinge": "Hinge", "slider": "Slider", "cylindrical": "Cylindrical", "mate": "Mate"}
 # a joint that follows another (joint["couple"]): its turn or slide worked out from the other's
 COUPLINGS = {"gear": "Geared to", "rack": "Rack and pinion with", "screw": "Screw"}
@@ -87,6 +87,7 @@ class Feature:
     # ratio × that joint's turn (−: the other way); "rack" slides ratio mm for each turn of it (or turns
     # once for each ratio mm it slides); "screw" (cylindrical, follows nothing) slides ratio mm a turn
     joint: dict | None = None
+    sheet: dict | None = None  # sheet: thickness, bend radius, K-factor and flanges (see sheet_metal); sketch_ref
 
     def label(self, unit: Unit = MM) -> str:
         if self.kind == "sketch":
@@ -124,6 +125,11 @@ class Feature:
         if self.kind == "component" and self.imported:
             turn = f", {self.angle:g} deg about {self.rot_axis.upper()}" if self.angle else ""
             return f"Component {self.imported.get('name', '')} at {', '.join(unit.fmt(v) for v in self.offset)}{turn}"
+        if self.kind == "sheet" and self.sheet:
+            n = len(self.sheet.get("flanges", []))
+            flanges = f", {n} flange{'s' if n != 1 else ''}" if n else ""
+            return (f"Sheet metal ({unit.fmt(float(self.sheet.get('t', 0)))} thick, bend R"
+                    f"{unit.fmt(float(self.sheet.get('r', 0)))}{flanges}) of #{self.sketch_ref}")
         if self.kind == "joint" and self.joint:
             kind = self.joint.get("type", "fixed")
             parts = [JOINTS.get(kind, kind.title())]
@@ -223,6 +229,8 @@ class Feature:
             d["imported"] = self.imported
         if self.joint is not None:
             d["joint"] = self.joint
+        if self.sheet is not None:
+            d["sheet"] = self.sheet
         if self.datum_ref >= 0:
             d["datum_ref"] = self.datum_ref
         if self.taper:
@@ -271,7 +279,7 @@ class Feature:
                        keep=d.get("keep", "both"), op=d.get("op", "union"), thread=d.get("thread"),
                        new_body=bool(d.get("new_body", False)), folder=str(d.get("folder") or ""),
                        exprs={k: list(v) for k, v in (d.get("exprs") or {}).items()},
-                       hidden=bool(d.get("hidden", False)), joint=d.get("joint"))
+                       hidden=bool(d.get("hidden", False)), joint=d.get("joint"), sheet=d.get("sheet"))
 
 
 def pivot_edge(face, near=None):
@@ -1464,6 +1472,9 @@ class Document:
             return self._component(part, f)
         if f.kind == "joint":
             return self._joint(part, f)
+        if f.kind == "sheet":
+            solid = self.sheet_solid(f)
+            return self._apart(part, solid) if f.new_body else self._combine(part, solid, False)
         if f.kind == "import":
             if not f.imported or not f.imported.get("brep"):
                 raise ValueError("the imported part is missing from the project")
@@ -2306,6 +2317,31 @@ class Document:
         pairs = [(c, q) for c, q in pairs if c != child] + ([(child, parent)] if parent is not None else [])
         self._keep_hangs(out, pairs, moved)
         return self._bodies(out)
+
+    def sheet_face(self, f: Feature):
+        """A sheet metal step's outline: (its sketch's one closed region, in the sketch's coordinates;
+        the sketch)."""
+        if not f.sheet:
+            raise ValueError("no sheet metal settings")
+        sketch = self._sketch_for_feature(f.sketch_ref, "sheet metal outline")
+        faces = sketch.profile_faces(f.profiles)
+        if len(faces) != 1:
+            raise ValueError("sheet metal needs a sketch with one closed outline (pick one region)")
+        return faces[0], sketch
+
+    def sheet_solid(self, f: Feature):
+        from . import sheet_metal
+        face, sketch = self.sheet_face(f)
+        return sketch.plane.b123d().from_local_coords(sheet_metal.build(face, f.sheet))
+
+    def flat_pattern(self, i: int) -> dict:
+        """Sheet metal step i unfolded (see sheet_metal.flat_pattern), in its sketch's coordinates."""
+        from . import sheet_metal
+        f = self.features[i]
+        if f.kind != "sheet":
+            raise ValueError(f"step {i} isn't sheet metal")
+        face, _sketch = self.sheet_face(f)
+        return sheet_metal.flat_pattern(face, f.sheet)
 
     def _couple(self, f: Feature, kind: str) -> None:
         """A coupled joint's turn or slide from the joint it follows (or, a screw, from its own turn);

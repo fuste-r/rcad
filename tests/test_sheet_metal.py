@@ -1,0 +1,141 @@
+"""Sheet metal: a plate from a sketch's outline, flanges bent up or down on its straight edges round
+the bend radius, and the flat pattern (with the bend allowance) saved as DXF with its bend lines."""
+import math
+import os
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import numpy as np
+import pytest
+from build123d import Circle, Pos, Rectangle
+from PySide6.QtWidgets import QApplication
+
+from rcad import sheet_metal as sm
+from rcad.kernel import Document, Feature
+from rcad.sketch import Sketch, standard_plane
+
+
+def sheet(t=2.0, r=2.0, k=0.44, flanges=()):
+    return {"t": t, "r": r, "k": k, "flanges": [dict(f) for f in flanges]}
+
+
+def test_a_plate_with_a_flange_each_way():
+    face = Rectangle(100, 60).face()
+    s = sheet(flanges=[{"at": [50, 0], "length": 20, "angle": 90, "up": True},
+                       {"at": [-50, 0], "length": 15, "angle": 90, "up": False}])
+    solid = sm.build(face, s)
+    bb = solid.bounding_box()
+    # the bends stand r + t outside the outline; up: t + r + 20 above, down: r + 15 below
+    assert (bb.min.X, bb.max.X) == pytest.approx((-54, 54)) and (bb.min.Z, bb.max.Z) == pytest.approx((-17, 24))
+    quarter = math.pi / 4 * (4 ** 2 - 2 ** 2) * 60  # (a 90° bend's volume: a quarter ring, 60 long)
+    assert solid.volume == pytest.approx(100 * 60 * 2 + 2 * quarter + (20 + 15) * 2 * 60, rel=1e-6)
+    assert solid.is_valid
+
+
+def test_bends_at_any_angle_and_without_a_radius():
+    face = Rectangle(40, 40).face()
+    s = sheet(t=1.0, r=0.0, flanges=[{"at": [20, 0], "length": 10, "angle": 45, "up": True}])
+    solid = sm.build(face, s)
+    # a sharp 45° bend: the flange leans out, the inside of its far end t + 10 sin 45° up
+    assert solid.bounding_box().max.Z == pytest.approx(1 + 10 * math.sin(math.radians(45)), abs=1e-6)
+    with pytest.raises(ValueError, match="same edge"):
+        sm.build(face, sheet(flanges=[{"at": [20, 0], "length": 5, "angle": 90}, {"at": [20, 1], "length": 5, "angle": 90}]))
+    with pytest.raises(ValueError, match="thickness"):
+        sm.build(face, sheet(t=0))
+    with pytest.raises(ValueError, match="between 0° and 180°"):
+        sm.build(face, sheet(flanges=[{"at": [20, 0], "length": 5, "angle": 200}]))
+
+
+def test_the_flat_pattern_and_its_dxf(tmp_path):
+    face = Rectangle(100, 60).face()
+    s = sheet(flanges=[{"at": [50, 0], "length": 20, "angle": 90, "up": True},
+                       {"at": [-50, 0], "length": 15, "angle": 90, "up": False}])
+    flat = sm.flat_pattern(face, s)
+    ba = math.radians(90) * (2 + 0.44 * 2)
+    assert flat["size"] == pytest.approx((100 + 2 * ba + 20 + 15, 60))
+    assert len(flat["outline"]) == 1 and len(flat["outline"][0]) == 4  # (one rectangle)
+    assert len(flat["bends"]) == 4
+    xs = sorted(round(float(a[0]), 6) for a, _b, _up, _ang in flat["bends"])
+    assert xs == pytest.approx([-50 - ba, -50, 50, 50 + ba])
+    # a hole in the plate stays a hole in the blank
+    holed = Rectangle(100, 60).face() - Pos(20, 0) * Circle(5).face()
+    assert len(sm.flat_pattern(holed, s)["outline"]) == 2
+    path = str(tmp_path / "flat.dxf")
+    sm.write_dxf(path, flat)
+    import ezdxf
+    d = ezdxf.readfile(path)
+    msp = d.modelspace()
+    assert len(msp.query('LWPOLYLINE[layer=="CUT"]')) == 1 and len(msp.query('LINE[layer=="BEND"]')) == 4
+    assert {t.dxf.text for t in msp.query("TEXT")} == {"UP 90°", "DOWN 90°"}
+
+
+def plate_doc():
+    sk = Sketch(standard_plane("XY"))
+    sk.add_rect(0, 0, 80, 50)
+    doc = Document([Feature("sketch", sketch=sk)])
+    doc.rebuild()
+    return doc
+
+
+def test_a_step_in_the_history():
+    doc = plate_doc()
+    doc.add(Feature("sheet", "Bracket", sketch_ref=0, sheet=sheet(flanges=[{"at": [40, 0], "length": 10, "angle": 90}])))
+    doc.rebuild()
+    assert not doc.errors, doc.errors
+    assert doc.part.bounding_box().max.Z == pytest.approx(2 + 2 + 10)
+    assert "Sheet metal (2 mm thick, bend R2 mm, 1 flange) of #0" in doc.features[1].label()
+    again = Document.from_dict(doc.to_dict())
+    again.rebuild()
+    assert again.features[1].sheet == doc.features[1].sheet and not again.errors
+    # it follows the sketch: a longer plate, its flange still on the front edge
+    doc.features[0].sketch.points[1] = (100.0, 0.0)
+    doc.features[0].sketch.points[2] = (100.0, 50.0)
+    doc.rebuild(0)
+    assert not doc.errors, doc.errors
+    flat = doc.flat_pattern(1)
+    assert flat["size"][0] == pytest.approx(100)
+
+
+@pytest.fixture
+def w():
+    QApplication.instance() or QApplication([])
+    from rcad.app import MainWindow
+    win = MainWindow()
+    win.view.resize(800, 600)
+    win.doc = plate_doc()
+    win.rebuild()
+    return win
+
+
+def test_making_flanging_and_unfolding_in_the_window(w, tmp_path):
+    assert w.sheet_metal()
+    bar = w.tool_bar
+    bar.set_values({"t": 1.5, "r": 1.0})
+    bar.finish()
+    f = w.doc.features[1]
+    assert f.kind == "sheet" and f.sheet["t"] == 1.5 and not w.doc.errors
+    assert w.doc.part.bounding_box().max.Z == pytest.approx(1.5)
+    # flanges on two edges: the front (y 0) and the right (x 80), picked as the plate's top edges
+    assert w.add_flange([(40, 0, 1.5), (80, 25, 1.5)])
+    bar.set_values({"length": 12.0, "way": "down"})
+    assert len(f.sheet["flanges"]) == 2 and all(not fl["up"] and fl["length"] == 12 for fl in f.sheet["flanges"])
+    bar.finish()
+    assert not w.doc.errors, w.doc.errors
+    assert w.doc.part.bounding_box().min.Z == pytest.approx(-(1.0 + 12.0))
+    # ✕ takes the new flanges away again; one already on an edge isn't added twice
+    assert w.add_flange([(0, 25, 0)])
+    assert len(f.sheet["flanges"]) == 3
+    bar.cancel()
+    assert len(w.doc.features[1].sheet["flanges"]) == 2
+    assert not w.add_flange([(40, 0, 0)]) and "no flange yet" in w.statusBar().currentMessage()
+    # one undo step each
+    w.undo()
+    assert w.doc.features[1].sheet["flanges"] == []
+    w.redo()
+    path = w.save_flat_pattern(str(tmp_path / "bracket.dxf"))
+    assert path and os.path.getsize(path) > 0 and "2 bends" in w.statusBar().currentMessage()
+    # editing the step from the history
+    w.sheet_tool.session(w.doc.features[1], "Edit sheet metal", new=False)
+    bar.set_values({"t": 3.0})
+    bar.finish()
+    assert w.doc.features[1].sheet["t"] == 3.0 and len(w.doc.features[1].sheet["flanges"]) == 2

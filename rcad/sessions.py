@@ -163,7 +163,7 @@ class ToolSessions:
                                                               "rot_axis", "plane", "copy", "hole", "face", "pattern",
                                                               "datum", "datum_ref", "taper", "keep",
                                                               "new_body", "op", "ref_sigs", "thread", "exprs",
-                                                              "path_ref", "section_refs", "joint", "imported")}
+                                                              "path_ref", "section_refs", "joint", "imported", "sheet")}
         for item in items:  # a size typed with variables shows its formula again
             attr = self._expr_attr(f, item)
             if attr is not None and attr in f.exprs:

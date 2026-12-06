@@ -119,12 +119,14 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 - [x] The bill of materials as CSV, and the centre of gravity marked in the view (⚖ Mass).
 - [x] Materials of the project's own (name, colour, density, shine, see-through), listed with the built-in ones and used by the view, ⚖ Mass and parts lists.
 - [x] Mass properties: densities from the materials (or a body's own), each body's mass, and the mass, centre of gravity and moments of inertia of all the bodies or the selected ones (⚖ Mass; the selection tag).
+- [x] Sheet metal: a plate from a sketch's outline (thickness, bend radius, K-factor), flanges bent up or down on its straight edges, and the flat pattern saved as DXF with its bend lines.
 - [x] Draft and overhang analysis: faces coloured by their angle to a pull or build direction, with a key counting them.
 - [x] Coupled joints: gears, rack and pinion, and screws, moving with the joint they follow (and driven with it).
 - [x] Drawings: tolerances on dimensions (±, deviations, limits, fits) and symbols (surface finish, datums, geometric tolerance frames).
 - [x] A Python console with the model at hand, and macros kept with the project (asked about before one from a file first runs).
 - [x] Pen and touch input: pinch zoom, two-finger pan and roll, touchpad gestures, long press for right-click.
 
+- [ ] Sheet metal: corner reliefs where two flanges meet, flanges on a flange, hems and jogs, and the flat pattern on a drawing sheet.
 - [ ] Macros as history steps: a script that builds its shape again on every rebuild, with the variables at hand.
 
 ## Foundations and release readiness

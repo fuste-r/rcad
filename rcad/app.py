@@ -49,6 +49,7 @@ from .about import show_about
 from .materials_dialog import MaterialsTool
 from .analysis_tool import AnalysisTool
 from .console import ConsoleTool
+from .sheet_tool import SheetTool
 from .saved_views import SavedViewsMixin
 from .onboarding import OnboardingMixin
 from .navigation import NavigationMixin
@@ -134,6 +135,15 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
     def analyse(self, kind: str = "draft") -> bool:
         return self.analysis_tool.start(kind)
 
+    def sheet_metal(self) -> bool:
+        return self.sheet_tool.start()
+
+    def add_flange(self, mids=None) -> bool:
+        return self.sheet_tool.flange(mids)
+
+    def save_flat_pattern(self, path: str | None = None) -> str | None:
+        return self.sheet_tool.save_flat(path)
+
     def open_console(self):
         return self.console.show()
 
@@ -203,6 +213,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
         self.variants_tool = VariantsTool(self)  # the part's variants (see variants_dialog)
         self.analysis_tool = AnalysisTool(self)  # draft and overhang colouring (see analysis_tool)
         self.console = ConsoleTool(self)  # 🐍 Python and the project's macros (see console, scripting)
+        self.sheet_tool = SheetTool(self)  # sheet metal: plates, flanges, flat patterns (see sheet_tool)
         self.doc = Document()
         self._init_rebuilding()
         self.path: str | None = None
@@ -426,6 +437,13 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
             act("⟳ Revolve", self.revolve, "Revolve the selected (or last) sketch"),
             act("↝ Sweep", self.sweep, "Sweep a sketch profile along a sketch path"),
             act("⌁ Loft", self.loft, "Loft between sketch sections"),
+            None,
+            act("▭ Sheet metal", lambda: self.sheet_metal(), "The selected (or last) sketch's outline as a metal "
+                "plate: its thickness and bend radius"),
+            act("⊓ Flange", lambda: self.add_flange(), "Bend flanges up or down on the selected straight edges "
+                "of a sheet metal part"),
+            act("📄 Flat pattern…", lambda: self.save_flat_pattern(), "The sheet metal part unfolded, saved as DXF "
+                "to cut (with its bend lines)"),
         ])
         line.add_group("model", "Modify", [
             act("↕️ Push/Pull", self.pushpull, "Move the selected face along its normal (a curved one out or in "
@@ -1103,6 +1121,9 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
             return
         if f.kind == "joint":
             self.assembly._joint_session(f, "Edit joint", new=False)
+            return
+        if f.kind == "sheet":
+            self.sheet_tool.session(f, "Edit sheet metal", new=False)
             return
         if f.kind == "slide_face":
             self._slide_session(f, "Edit slide face", new=False)
