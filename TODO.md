@@ -126,6 +126,8 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 - [x] A Python console with the model at hand, and macros kept with the project (asked about before one from a file first runs).
 - [x] Pen and touch input: pinch zoom, two-finger pan and roll, touchpad gestures, long press for right-click.
 
+- [x] Wall thickness and clearance checks: faces coloured where a wall is too thin or a gap too narrow.
+
 - [ ] Sheet metal: corner reliefs where two flanges meet, flanges on a flange, hems and jogs, and the flat pattern on a drawing sheet.
 - [ ] Macros as history steps: a script that builds its shape again on every rebuild, with the variables at hand.
 

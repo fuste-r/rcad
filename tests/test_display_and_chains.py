@@ -98,7 +98,7 @@ def test_the_display_menu(w):
                         if a.text() and not a.isSeparator()]
     assert tab("View") == ["⛶ Fit", "◧ Section"] + list(display.STYLES.values()) + [
         "Smooth shading", "Variable tags", "📷 Save image…"]
-    assert tab("Inspect")[-2:] == ["📐 Draft analysis…", "🖨 Overhang analysis…"]
+    assert tab("Inspect")[-4:] == ["📐 Draft analysis…", "🖨 Overhang analysis…", "▥ Wall thickness…", "↔ Clearance…"]
     w.display_style_actions["hidden_lines"].trigger()
     assert v.style == "hidden_lines" and w.display_style_actions["hidden_lines"].isChecked()
     w.smooth_action.trigger()

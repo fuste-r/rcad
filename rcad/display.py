@@ -73,8 +73,16 @@ class DisplayMixin:
         self.overhang_action.setToolTip("Colour the faces that would need support when 3D printed, and the ones on "
                                         "the build plate")
         self.overhang_action.triggered.connect(lambda: self.analyse("overhang"))
+        self.thickness_action = QAction("▥ Wall thickness…", self)
+        self.thickness_action.setToolTip("Colour the faces whose wall is thinner than you need (for printing or "
+                                         "moulding), and say how thin the thinnest is")
+        self.thickness_action.triggered.connect(lambda: self.analyse("thickness"))
+        self.clearance_action = QAction("↔ Clearance…", self)
+        self.clearance_action.setToolTip("Colour the faces facing another across a gap narrower than you need "
+                                         "(between bodies, or in a slot), and say how narrow the narrowest is")
+        self.clearance_action.triggered.connect(lambda: self.analyse("clearance"))
         out += [None, self.smooth_action, self.var_tags_action, None, self.draft_action, self.overhang_action,
-                None, self.save_image_action]
+                self.thickness_action, self.clearance_action, None, self.save_image_action]
         self._sync_display_menu()
         return out
 

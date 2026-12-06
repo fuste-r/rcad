@@ -134,6 +134,8 @@ ICONS: dict[str, str] = {
     "var_tags": _p("M3 12l5-6h12v12H8z") + _p("M11 10l4 4M15 10l-4 4", _A),
     "save_image": _p("M3 7h4l2-3h6l2 3h4v12H3z") + _c(12, 13, 3.5, _A),
     "draft": _p("M4 20h16") + _p("M7 20 9 6h6l2 14", _AF) + _p("M12 3v4M10 5l2-2 2 2", _A),
+    "thickness": _p("M4 4h16v16H4z") + _p("M8 8h8v8H8z") + _p("M4 12h4", _A) + _p("M5.5 10.5 4 12l1.5 1.5M6.5 10.5 8 12l-1.5 1.5", _A),
+    "clearance": _p("M3 4h6v16H3zM15 4h6v16h-6z", _AF) + _p("M10 12h4", _A) + _p("M11 10.5 9.5 12l1.5 1.5M13 10.5l1.5 1.5-1.5 1.5", _A),
     "overhang": _p("M4 20h16") + _p("M9 20V12h10v3H12v5", _AF) + _p("M14 15v3M17 15v3", 'fill="none" stroke="A" stroke-width="1.4" stroke-dasharray="1.5 1.5"'),
     "styles": _p("M4 14l8 4 8-4V9l-8-4-8 4z", 'fill="F" fill-opacity="0.18" stroke="F" stroke-width="1.6"') + _p("M12 13v5M4 9l8 4 8-4", _A),
     # drawing in a sketch
@@ -207,7 +209,7 @@ BY_TEXT = {
     "Shaded with edges": "shaded_edges", "Shaded": "shaded", "Hidden lines (edges behind dashed)": "hidden_lines",
     "Wireframe": "wireframe", "Rendered (materials, lights and a shadow)": "rendered", "Smooth shading": "smooth",
     "Variable tags": "var_tags", "📷 Save image…": "save_image", "📐 Draft analysis…": "draft",
-    "🖨 Overhang analysis…": "overhang",
+    "🖨 Overhang analysis…": "overhang", "▥ Wall thickness…": "thickness", "↔ Clearance…": "clearance",
     "⌖ Select": "select", "╱ Line": "line", "⬜ Rectangle": "rect", "◯ Circle": "circle", "⬡ Polygon": "polygon",
     "◠ Arc": "arc", "◡ Tangent arc": "tarc", "⌒ Spline": "spline", "⬭ Ellipse": "ellipse", "✎ Freehand": "freehand",
     "𝐓 Text": "text", "◜ Fillet": "sk_fillet", "◸ Chamfer": "sk_chamfer", "✂ Trim": "trim", "⋮ Split": "split_curve",

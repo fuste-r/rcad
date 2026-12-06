@@ -570,7 +570,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
             act("⚠ Interference", lambda: self.check_interference(), "Which bodies overlap, and by how much"),
             act("⚖ Mass", self.mass_properties, "Each body's mass from its material (or a density of its own), and "
                 "the mass, centre of gravity and moments of inertia of them all or of the selected bodies"),
-            "Manufacture", self.draft_action, self.overhang_action,
+            "Manufacture", self.draft_action, self.overhang_action, self.thickness_action, self.clearance_action,
         ])
         line.add_group("model", "View", [
             act("⛶ Fit", self.view.frame_all, "Fit the model in view (Home)"),
