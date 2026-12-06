@@ -1,4 +1,5 @@
-"""Modelled ISO metric threads on a round face: outside on a rod (a bolt) or inside a hole (a nut).
+"""Modelled threads on a round face: outside on a rod (a bolt) or inside a hole (a nut). ISO metric
+coarse (M2, M6…) and Unified coarse inch sizes (UNC: #4-40, 1/4-20…), both with the 60° profile.
 
 The thread is cut as a helical groove with the ISO 68-1 60° profile. The groove is swept one turn
 at a time: OpenCascade's booleans with a single sweep over many turns are unreliable (they can
@@ -13,18 +14,38 @@ from build123d import Axis, Face, GeomType, Helix, Location, Plane, Solid, Vecto
 # ISO 261 coarse pitches (mm)
 COARSE = {"M1.6": 0.35, "M2": 0.4, "M2.5": 0.45, "M3": 0.5, "M4": 0.7, "M5": 0.8, "M6": 1.0, "M8": 1.25,
           "M10": 1.5, "M12": 1.75, "M14": 2.0, "M16": 2.0, "M20": 2.5, "M24": 3.0}
+# Unified coarse (ASME B1.1): size -> (major diameter in inches, threads per inch)
+UNC = {"#2-56": (0.086, 56), "#4-40": (0.112, 40), "#6-32": (0.138, 32), "#8-32": (0.164, 32),
+       "#10-24": (0.190, 24), "1/4-20": (0.25, 20), "5/16-18": (0.3125, 18), "3/8-16": (0.375, 16),
+       "7/16-14": (0.4375, 14), "1/2-13": (0.5, 13), "5/8-11": (0.625, 11), "3/4-10": (0.75, 10)}
+SIZES = list(COARSE) + list(UNC)
 TAN30 = math.tan(math.radians(30))
 EXTERNAL_DEPTH = 0.6134  # x pitch: from the crest to the root of a bolt's thread
 MAX_TURNS = 400
 
 
 def nominal(size: str) -> float:
+    """The major diameter (mm)."""
+    if size in UNC:
+        return UNC[size][0] * 25.4
     return float(size[1:])
+
+
+def pitch(size: str) -> float:
+    """The pitch (mm): ISO's, or an inch over the threads per inch."""
+    if size in UNC:
+        return 25.4 / UNC[size][1]
+    return COARSE[size]
 
 
 def minor(size: str) -> float:
     """A nut's minor diameter (the tap drill, roughly)."""
-    return nominal(size) - 1.0825 * COARSE[size]
+    return nominal(size) - 1.0825 * pitch(size)
+
+
+def size_words(size: str) -> str:
+    """How a size reads: M6x1, or 1/4-20 UNC."""
+    return f"{size} UNC" if size in UNC else f"{size}x{COARSE[size]:g}"
 
 
 def new_thread(size: str = "M5") -> dict:
@@ -34,7 +55,7 @@ def new_thread(size: str = "M5") -> dict:
 def describe(t: dict, length: float, unit=None) -> str:
     hand = ", left-hand" if t.get("left") else ""
     span = f", {unit.fmt(length) if unit else f'{length:g} mm'}" if length > 0 else ""
-    return f"Thread {t['size']}x{COARSE[t['size']]:g}{hand}{span}"
+    return f"Thread {size_words(t['size'])}{hand}{span}"
 
 
 class Round:
@@ -73,19 +94,25 @@ def default_size(face) -> str:
     rd = Round(face)
     d = 2 * rd.r
     fits = []
-    for s in COARSE:
+    for s in SIZES:
         try:
             _profile(rd, s)
             fits.append(s)
         except ValueError:
             pass
     key = (lambda s: abs(nominal(s) - d)) if rd.external else (lambda s: abs(minor(s) - d))
-    return min(fits or COARSE, key=key)
+    metric = min([s for s in fits if s in COARSE] or list(COARSE), key=key)
+    inch = [s for s in fits if s in UNC]
+    if inch:  # an inch size only when it fits the face exactly and no metric one does (a 1/4" rod)
+        best = min(inch, key=key)
+        if key(best) < 0.01 and key(metric) > 0.1:
+            return best
+    return metric
 
 
 def _profile(rd: Round, size: str) -> tuple[list, float]:
     """The groove's corners (radius, offset along the axis) and its depth."""
-    P, D = COARSE[size], nominal(size)
+    P, D = pitch(size), nominal(size)
     pitch_r = D / 2 - 0.32476 * P  # where groove and thread are equally wide
     e = 0.05 * P  # the groove starts a little outside the material
     if rd.external:
@@ -121,10 +148,10 @@ def _is_free(body, rd: Round, t: float, outward: float, depth: float) -> bool:
 def cut(body, face, t: dict, length: float = 0.0):
     """`body` with the thread cut on its round `face` (`length` from the free end; 0: all of it)."""
     size = t["size"]
-    if size not in COARSE:
+    if size not in COARSE and size not in UNC:
         raise ValueError(f"unknown thread size {size}")
     rd = Round(face)
-    P = COARSE[size]
+    P = pitch(size)
     pts, depth = _profile(rd, size)
     span = rd.t1 - rd.t0
     if span < P:

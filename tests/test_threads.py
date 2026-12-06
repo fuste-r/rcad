@@ -151,3 +151,12 @@ def test_the_thread_tool(qapp, monkeypatch):
     w.view.sel_faces = {next(i for i, s in enumerate(m._face_shapes) if s.geom_type != GeomType.CYLINDER)}
     w.thread()  # a flat face: refused
     assert len(w.doc.features) == 2 and not w.tool_bar.active
+
+
+def test_inch_sizes():
+    assert threads.pitch("1/4-20") == pytest.approx(1.27) and threads.nominal("1/4-20") == pytest.approx(6.35)
+    assert threads.size_words("1/4-20") == "1/4-20 UNC" and threads.size_words("M6") == "M6x1"
+    assert threads.describe(threads.new_thread("3/8-16"), 0) == "Thread 3/8-16 UNC"
+    assert threads.default_size(round_face(rod(3.175).part)) == "1/4-20"  # a 1/4" rod
+    assert threads.default_size(round_face(rod(3.0).part)) == "M6"
+    assert threads.default_size(round_face(rod(2.5, plate=True).part)) == "M6"  # (a Ø5 hole: metric, not 1/4-20)

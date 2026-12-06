@@ -102,3 +102,22 @@ def test_the_window_puts_a_screw_in_the_selected_hole_and_resizes_it(w):
     nut = w.doc.features[-1]
     assert nut.offset[0] > 20 and nut.name == "Nut M6"
     assert w.assembly.update_components() == []  or all("gone" not in n for n in w.assembly.update_components())
+
+
+def test_threads_and_inch_sizes():
+    plain = library.make(library.new_part("hex_screw", "M6", 20))
+    threaded = library.make(library.new_part("hex_screw", "M6", 20, threads=True))
+    assert threaded.is_valid and len(threaded.solids()) == 1 and 50 < plain.volume - threaded.volume < 200
+    nut = library.new_part("nut", "1/4-20", threads=True)
+    assert nut["threads"] and library.make(nut).is_valid
+    assert "threads" not in library.new_part("washer", "M6", threads=True)  # (nothing to thread)
+    # inch: UNC screws in inches, their sizes kept in mm
+    p = library.new_part("socket_screw", "1/4-20")
+    assert p["length"] == pytest.approx(0.75 * 25.4) and library.describe(p) == 'Socket screw 1/4-20 × 3/4"'
+    bb = library.make(p).bounding_box()
+    assert (bb.max.Z, bb.max.X - bb.min.X) == pytest.approx((0.25 * 25.4, 0.375 * 25.4))  # head as tall as d, 3/8 across
+    washer = library.make(library.new_part("washer", "3/8-16")).bounding_box()
+    assert washer.max.X - washer.min.X == pytest.approx(0.812 * 25.4)
+    assert library.parse_length('1-1/4"') == pytest.approx(31.75) and library.parse_length("12") == 12
+    assert library.length_words("1/4-20", 31.75) == '1-1/4"' and library.length_words("M6", 20) == "20"
+

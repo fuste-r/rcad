@@ -919,7 +919,7 @@ class ModelTools:
     def _thread_session(self, f: Feature, title: str, new: bool):
         t = f.thread
         span = float(t.get("span", 0.0))
-        items = [Choice("size", "Size", [(k, f"{k}x{p:g}") for k, p in threads.COARSE.items()], t["size"]),
+        items = [Choice("size", "Size", [(k, threads.size_words(k)) for k in threads.SIZES], t["size"], menu=True),
                  Number("length", "Length", f.value if f.value > 0 else span, lo=1e-3, hi=1e5),
                  Choice("hand", "Hand", self.THREAD_HANDS, "left" if t.get("left") else "right"),
                  Choice("lead_in", "Lead-in", self.ON_OFF, "on" if t.get("lead_in", True) else "off")]

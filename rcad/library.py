@@ -6,13 +6,15 @@ shank, a pin's lower half, a bearing) is below z = 0 and what stays outside (a s
 washer) above it. Put on a hole, z = 0 goes on the hole's rim and -Z down the hole.
 
 A part's settings ("kind", "size", "length", and where it was put: "at", "dir") are kept with the
-component, so changing its size or length makes it again in the same place. Threads aren't drawn
-(the Thread tool adds them to a screw's shank or a nut's hole)."""
+component, so changing its size or length makes it again in the same place. With "threads" a screw's
+shank and a nut's hole have their thread cut (as the Thread tool cuts it): slower to make, so off
+unless asked for. Screws, nuts and washers come in ISO metric and in inch sizes (UNC screws, hex
+nuts, SAE washers); a part's sizes are kept in mm either way."""
 from __future__ import annotations
 
 import numpy as np
 
-from . import imports
+from . import imports, threads
 
 # ISO 4017 hex head screws and ISO 4032 nuts: across flats s, head height k, nut height m;
 # ISO 4762 socket head cap screws: head Ø dk, key size; ISO 7089 washers: hole d1, outside d2, h
@@ -29,6 +31,20 @@ METRIC = {
     "M16": {"d": 16.0, "s": 24.0, "k": 10.0, "m": 14.8, "dk": 24.0, "key": 14.0, "d1": 17.0, "d2": 30.0, "h": 3.0},
     "M20": {"d": 20.0, "s": 30.0, "k": 12.5, "m": 18.0, "dk": 30.0, "key": 17.0, "d1": 21.0, "d2": 37.0, "h": 3.0},
 }
+IN = 25.4
+# inch sizes (ASME B18): the same dimensions as METRIC's, given in inches here and kept in mm
+INCH = {size: {k: v * IN for k, v in dims.items()} for size, dims in {
+    "#4-40": {"d": 0.112, "s": 0.25, "k": 0.075, "m": 0.094, "dk": 0.183, "key": 0.094, "d1": 0.125, "d2": 0.312, "h": 0.032},
+    "#6-32": {"d": 0.138, "s": 0.3125, "k": 0.093, "m": 0.109, "dk": 0.226, "key": 0.109, "d1": 0.156, "d2": 0.375, "h": 0.049},
+    "#8-32": {"d": 0.164, "s": 0.344, "k": 0.110, "m": 0.125, "dk": 0.270, "key": 0.141, "d1": 0.188, "d2": 0.438, "h": 0.049},
+    "#10-24": {"d": 0.190, "s": 0.375, "k": 0.120, "m": 0.125, "dk": 0.312, "key": 0.156, "d1": 0.219, "d2": 0.5, "h": 0.049},
+    "1/4-20": {"d": 0.25, "s": 0.4375, "k": 0.172, "m": 0.219, "dk": 0.375, "key": 0.1875, "d1": 0.281, "d2": 0.625, "h": 0.065},
+    "5/16-18": {"d": 0.3125, "s": 0.5, "k": 0.219, "m": 0.266, "dk": 0.469, "key": 0.25, "d1": 0.344, "d2": 0.688, "h": 0.065},
+    "3/8-16": {"d": 0.375, "s": 0.5625, "k": 0.25, "m": 0.328, "dk": 0.5625, "key": 0.3125, "d1": 0.406, "d2": 0.812, "h": 0.065},
+    "1/2-13": {"d": 0.5, "s": 0.75, "k": 0.344, "m": 0.4375, "dk": 0.75, "key": 0.375, "d1": 0.531, "d2": 1.062, "h": 0.095},
+}.items()}
+SCREWS = {**METRIC, **INCH}
+INCH_LENGTHS = [0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 3.5, 4.0]  # inches
 SCREW_LENGTHS = [4, 5, 6, 8, 10, 12, 16, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 80, 90, 100, 120]
 PIN_SIZES = {f"Ø{d:g}": float(d) for d in (1.5, 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 16)}
 PIN_LENGTHS = [4, 5, 6, 8, 10, 12, 14, 16, 18, 20, 24, 30, 35, 40, 45, 50, 60, 70, 80]
@@ -57,13 +73,15 @@ def sizes(kind: str) -> list[str]:
         return list(PIN_SIZES)
     if kind == "bearing":
         return list(BEARINGS)
-    return list(METRIC)
+    return list(SCREWS)
 
 
 def lengths(kind: str, size: str) -> list[float]:
     """The standard lengths of a screw or pin of that size (none for the rest)."""
     if kind in ("hex_screw", "socket_screw"):
-        d = METRIC[size]["d"]
+        d = SCREWS[size]["d"]
+        if size in INCH:
+            return [round(x * IN, 4) for x in INCH_LENGTHS if 1.5 * d <= x * IN <= 12 * d + 20]
         return [float(x) for x in SCREW_LENGTHS if 1.5 * d <= x <= 12 * d + 20]
     if kind == "pin":
         d = PIN_SIZES[size]
@@ -71,23 +89,53 @@ def lengths(kind: str, size: str) -> list[float]:
     return []
 
 
-def new_part(kind: str = "hex_screw", size: str = "M6", length: float | None = None) -> dict:
-    """A part's settings, its size and length made standard ones of that kind."""
+def new_part(kind: str = "hex_screw", size: str = "M6", length: float | None = None, threads: bool = False) -> dict:
+    """A part's settings, its size and length made standard ones of that kind (threads: cut on a screw
+    or nut)."""
     if kind not in KINDS:
         raise ValueError(f"unknown standard part {kind!r}")
     if size not in sizes(kind):
         size = {"pin": "Ø4", "bearing": "608"}.get(kind, "M6")
     ls = lengths(kind, size)
     if ls and (length is None or length <= 0):  # (a standard one about 3 diameters long)
-        want = 3 * (METRIC[size]["d"] if size in METRIC else PIN_SIZES[size])
+        want = 3 * (SCREWS[size]["d"] if size in SCREWS else PIN_SIZES[size])
         length = min(ls, key=lambda x: (abs(x - want), -x))  # (the longer of two as near)
-    return {"kind": kind, "size": size, "length": float(length) if ls else 0.0}
+    p = {"kind": kind, "size": size, "length": float(length) if ls else 0.0}
+    if threads and kind in THREADED:
+        p["threads"] = True
+    return p
+
+
+THREADED = ("hex_screw", "socket_screw", "nut")
+
+
+def parse_length(text: str) -> float:
+    """A typed length in mm: "20", or inches with a " (3/4", 1-1/4", 1.5"). Raises ValueError."""
+    from fractions import Fraction
+    t = text.strip()
+    if t.endswith('"'):
+        t = t[:-1].strip()
+        whole, _, part = t.partition("-") if "/" in t and "-" in t else ("", "", t)
+        value = (Fraction(whole) if whole else 0) + Fraction(part)
+        return float(value) * IN
+    return float(t)
+
+
+def length_words(size: str, length: float) -> str:
+    """A length as the size reads: mm for metric, inches (in eighths and sixteenths) for inch sizes."""
+    if size in INCH:
+        from fractions import Fraction
+        f = Fraction(length / IN).limit_denominator(64)
+        whole, part = divmod(f.numerator, f.denominator)
+        text = (f"{whole}" if whole else "") + (("-" if whole else "") + f"{part}/{f.denominator}" if part else "")
+        return (text or "0") + '"'
+    return f"{length:g}"
 
 
 def describe(p: dict) -> str:
     kind, size, length = p["kind"], p["size"], p.get("length", 0.0)
     if kind in ("hex_screw", "socket_screw"):
-        return f"{SHORT[kind]} {size} × {length:g}"
+        return f"{SHORT[kind]} {size} × {length_words(size, length)}"
     if kind == "pin":
         return f"Dowel pin {size} × {length:g}"
     if kind == "bearing":
@@ -134,7 +182,7 @@ def make(p: dict):
     from build123d import Cylinder, Pos, RegularPolygon, extrude, fillet
     kind, size, length = p["kind"], p["size"], float(p.get("length", 0.0))
     if kind in ("hex_screw", "socket_screw"):
-        m = METRIC[size]
+        m = SCREWS[size]
         d = m["d"]
         shank = _rod(d, length, 0.1 * d)
         if kind == "hex_screw":
@@ -148,12 +196,15 @@ def make(p: dict):
                 pass
             socket = Pos(0, 0, d - 0.55 * d) * extrude(RegularPolygon(m["key"] / 2, 6, major_radius=False), 0.55 * d + 0.01)
             head = head - socket
-        return (head + shank).clean()
+        screw = (head + shank).clean().solids()[0]
+        return _threaded(screw, size, d / 2) if p.get("threads") else screw
     if kind == "nut":
-        m = METRIC[size]
-        return _hex(m["s"], m["m"], True, True) - Pos(0, 0, m["m"] / 2) * Cylinder(m["d"] / 2, m["m"] * 2)
+        m = SCREWS[size]
+        hole = threads.minor(size) if p.get("threads") else m["d"]
+        nut = (_hex(m["s"], m["m"], True, True) - Pos(0, 0, m["m"] / 2) * Cylinder(hole / 2, m["m"] * 2)).solids()[0]
+        return _threaded(nut, size, hole / 2) if p.get("threads") else nut
     if kind == "washer":
-        m = METRIC[size]
+        m = SCREWS[size]
         return Pos(0, 0, m["h"] / 2) * (Cylinder(m["d2"] / 2, m["h"]) - Cylinder(m["d1"] / 2, m["h"] * 2))
     if kind == "pin":
         d = PIN_SIZES[size]
@@ -176,6 +227,15 @@ def make(p: dict):
         ring = ring - Pos(0, 0, -depth / 2) * groove - Pos(0, 0, -B + depth / 2) * groove
         return ring
     raise ValueError(f"unknown standard part {kind!r}")
+
+
+def _threaded(solid, size: str, r: float):
+    """`solid` with the thread cut on its round face of radius r (a screw's shank, a nut's hole)."""
+    faces = [f for f in solid.faces() if f.geom_type.name == "CYLINDER" and abs(float(f.radius) - r) < 1e-6]
+    if not faces:
+        raise ValueError("no round face to thread")
+    face = max(faces, key=lambda f: f.area)
+    return threads.cut(solid, face, threads.new_thread(size))
 
 
 def placed(p: dict):

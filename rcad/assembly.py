@@ -121,13 +121,17 @@ class Assembly:
             items[:0] = [Choice("size", "Size", [(n, n) for n in library.sizes(kind)], spec["size"], menu=True)]
             if library.lengths(kind, spec["size"]):
                 items[1:1] = [Number("length", "Length", spec["length"], lo=0.5, hi=1000.0)]
+            if kind in library.THREADED:
+                items.append(Choice("threads", "Threads", [("off", "Off"), ("on", "On")],
+                                    "on" if spec.get("threads") else "off"))
 
         def apply(f, v):
             f.offset = (v["x"], v["y"], v["z"])
             f.angle, f.rot_axis = v["angle"], v["rot_axis"]
             if spec:
                 old = f.imported["library"]
-                new = library.new_part(old["kind"], v["size"], v.get("length", old["length"]))
+                new = library.new_part(old["kind"], v["size"], v.get("length", old["length"]),
+                                       v.get("threads", "off") == "on")
                 new.update({k: old[k] for k in ("at", "dir") if k in old})
                 if new != old:
                     f.imported = library.component_data(new)

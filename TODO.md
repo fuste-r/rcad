@@ -131,9 +131,11 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 - [x] Standard parts: ISO screws, nuts, washers, dowel pins and ball bearings as components, into a selected hole, their size and length changed afterwards.
 - [x] Wall thickness and clearance checks: faces coloured where a wall is too thin or a gap too narrow.
 
-- [ ] Standard parts: threads drawn on them (as the Thread tool makes), and inch sizes.
+- [x] Standard parts: threads drawn on them (as the Thread tool makes), and inch sizes (UNC threads in the Thread tool too).
 - [ ] Sheet metal: flanges on part of an edge (with bend reliefs), and on a flange's side edges.
 - [x] The test suite back to a few minutes: a new window no longer restyles every window already open.
+
+- [ ] Standard parts: inch dowel pins and bearings, and metric fine threads.
 
 - [x] Rework the window: a ribbon of tabs along the top (every tool a labelled button with its icon, the sketch's own tabs while sketching), one set of drawn icons for light and dark, a History panel with each step's icon and the picked step's details, and a refreshed light and dark look.
 - [x] Icons for the selection's right-click menu and the settings bar's choices and buttons.

@@ -4,7 +4,7 @@ the rim, its shank down the hole); otherwise beside the model. Then the componen
 moves and turns it, and changes its size and length (a double-click on its step does too)."""
 from __future__ import annotations
 
-from PySide6.QtWidgets import QComboBox, QDialog, QDialogButtonBox, QFormLayout, QLabel
+from PySide6.QtWidgets import QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QLabel
 
 from . import imports, library
 from .assembly import GAP
@@ -22,6 +22,7 @@ class LibraryTool:
         self.size: QComboBox | None = None
         self.length: QComboBox | None = None
         self.where: QLabel | None = None
+        self.threads: QCheckBox | None = None
 
     # -- the picker
     def open(self) -> QDialog:
@@ -30,6 +31,7 @@ class LibraryTool:
             self._build()
         self.kind.setCurrentIndex(list(library.KINDS).index(self.last["kind"]))
         self._fill_sizes(self.last["size"], self.last["length"])
+        self.threads.setChecked(bool(self.last.get("threads")))
         hole = self.hole()
         self.where.setText("It goes into the selected hole." if hole else
                            "Select a hole's round edge first to put it in that hole; otherwise it goes beside "
@@ -52,8 +54,10 @@ class LibraryTool:
         form.addRow("Size", self.size)
         self.length = QComboBox(d)
         self.length.setEditable(True)
-        self.length.setToolTip("A standard length, or type any (mm)")
+        self.length.setToolTip('A standard length, or type any: mm (20), or inches with a " (3/4")')
         form.addRow("Length", self.length)
+        self.threads = QCheckBox("Threads (cut on the shank or in the nut: slower)", d)
+        form.addRow(self.threads)
         self.where = QLabel(d)
         self.where.setWordWrap(True)
         form.addRow(self.where)
@@ -82,23 +86,25 @@ class LibraryTool:
         kind, size = self._kind(), self.size.currentText()
         ls = library.lengths(kind, size)
         self.length.clear()
-        self.length.addItems([f"{x:g}" for x in ls])
+        self.length.addItems([library.length_words(size, x) for x in ls])
         self.length.setEnabled(bool(ls))
+        self.threads.setEnabled(kind in library.THREADED)
         if ls:
             want = length if length else library.new_part(kind, size)["length"]
-            self.length.setCurrentText(f"{want:g}")
+            self.length.setCurrentText(library.length_words(size, want))
 
     def _ok(self):
         try:
-            length = float(self.length.currentText()) if self.length.isEnabled() else None
-        except ValueError:
-            self.where.setText("Type the length in mm.")
+            length = library.parse_length(self.length.currentText()) if self.length.isEnabled() else None
+        except (ValueError, ZeroDivisionError):
+            self.where.setText('Type the length in mm (20), or in inches with a " (3/4").')
             return
         if length is not None and length <= 0:
             self.where.setText("The length must be more than 0.")
             return
         self.dialog.accept()
-        self.insert(self._kind(), self.size.currentText(), length)
+        self.insert(self._kind(), self.size.currentText(), length,
+                    self.threads.isChecked() and self.threads.isEnabled())
 
     # -- putting it in
     def hole(self) -> tuple[list, list] | None:
@@ -113,10 +119,10 @@ class LibraryTool:
         except (IndexError, AttributeError, ValueError):
             return None
 
-    def insert(self, kind: str, size: str, length: float | None = None) -> Feature:
+    def insert(self, kind: str, size: str, length: float | None = None, threads: bool = False) -> Feature:
         """Put the part in as a component (into the selected hole if there is one) and open its
         settings bar to move it."""
-        p = library.new_part(kind, size, length)
+        p = library.new_part(kind, size, length, threads)
         self.last = dict(p)
         hole = self.hole()
         if hole is not None:
