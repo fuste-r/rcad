@@ -132,11 +132,11 @@ class Assembly:
                 old = f.imported["library"]
                 new = library.new_part(old["kind"], v["size"], v.get("length", old["length"]),
                                        v.get("threads", "off") == "on")
-                new.update({k: old[k] for k in ("at", "dir") if k in old})
+                new.update({k: old[k] for k in ("at", "dir", "also", "lift") if k in old})
                 if new != old:
                     f.imported = library.component_data(new)
-                    if f.name == library.describe(old):
-                        f.name = library.describe(new)
+                    if f.name.startswith(library.describe(old)):  # (keeping a pattern's ×4)
+                        f.name = library.describe(new) + f.name[len(library.describe(old)):]
 
         def done(f):
             self._name_component_bodies(f)

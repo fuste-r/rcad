@@ -1,12 +1,19 @@
 """Create → Standard part…: an ISO screw, nut, washer, dowel pin or ball bearing (see library) put in
 as a component. With a hole's round edge selected it goes into that hole (a screw's head or a nut on
 the rim, its shank down the hole); otherwise beside the model. Then the component's settings bar
-moves and turns it, and changes its size and length (a double-click on its step does too)."""
+moves and turns it, and changes its size and length (a double-click on its step does too).
+
+Into a hole it can go into every hole like it at once (as wide, the same way in, on the same face: a
+bolt pattern), one step for them all; a screw can have a washer under its head, and a washer and nut
+on the far side of a hole that goes right through (its length made long enough). Each is a step of
+its own (all of them one undo step)."""
 from __future__ import annotations
 
 from PySide6.QtWidgets import QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QLabel
 
-from . import imports, library
+import numpy as np
+
+from . import imports, library, threads
 from .assembly import GAP
 from .kernel import Feature
 
@@ -23,6 +30,10 @@ class LibraryTool:
         self.length: QComboBox | None = None
         self.where: QLabel | None = None
         self.threads: QCheckBox | None = None
+        self.every: QCheckBox | None = None
+        self.washer: QCheckBox | None = None
+        self.nut: QCheckBox | None = None
+        self._hole = None  # (centre, way in) of the selected hole, while the picker is open
 
     # -- the picker
     def open(self) -> QDialog:
@@ -32,10 +43,15 @@ class LibraryTool:
         self.kind.setCurrentIndex(list(library.KINDS).index(self.last["kind"]))
         self._fill_sizes(self.last["size"], self.last["length"])
         self.threads.setChecked(bool(self.last.get("threads")))
-        hole = self.hole()
+        hole = self._hole = self.hole()
         self.where.setText("It goes into the selected hole." if hole else
                            "Select a hole's round edge first to put it in that hole; otherwise it goes beside "
                            "the model.")
+        like = self.like() if hole else []
+        self.every.setText(f"Into every hole like it ({len(like) + 1} holes)" if like else "Into every hole like it")
+        self.every.setEnabled(bool(like))
+        self.every.setChecked(bool(like) and bool(self.last.get("every")))
+        self._enable_stack()
         self.dialog.show()
         self.dialog.raise_()
         return self.dialog
@@ -58,6 +74,15 @@ class LibraryTool:
         form.addRow("Length", self.length)
         self.threads = QCheckBox("Threads (cut on the shank or in the nut: slower)", d)
         form.addRow(self.threads)
+        self.every = QCheckBox("Into every hole like it", d)
+        self.every.setToolTip("Holes as wide as this one, going in the same way, on the same face (a bolt pattern): "
+                              "a part in each, one step for them all")
+        form.addRow(self.every)
+        self.washer = QCheckBox("A washer under the head", d)
+        form.addRow(self.washer)
+        self.nut = QCheckBox("A nut on the far side (with its washer)", d)
+        self.nut.setToolTip("For a hole that goes right through: the screw made long enough to reach")
+        form.addRow(self.nut)
         self.where = QLabel(d)
         self.where.setWordWrap(True)
         form.addRow(self.where)
@@ -89,9 +114,39 @@ class LibraryTool:
         self.length.addItems([library.length_words(size, x) for x in ls])
         self.length.setEnabled(bool(ls))
         self.threads.setEnabled(kind in library.THREADED)
+        self._enable_stack()
         if ls:
             want = length if length else library.new_part(kind, size)["length"]
             self.length.setCurrentText(library.length_words(size, want))
+
+    def _enable_stack(self):
+        if self.washer is None:
+            return
+        screw = self._kind() in ("hex_screw", "socket_screw") and self._hole is not None
+        self.washer.setEnabled(screw)
+        deep = self._through() if screw else None
+        self.nut.setEnabled(deep is not None)
+        if not screw:
+            self.washer.setChecked(False)
+        if deep is None:
+            self.nut.setChecked(False)
+
+    def _through(self) -> float | None:
+        if self._hole is None:
+            return None
+        return library.through(self.win.doc.part, *self._hole, self._hole_r())
+
+    def _hole_r(self) -> float:
+        mesh = self.win.doc.mesh
+        return float(mesh._edge_shapes[next(iter(self.win.view.sel_edges))].radius)
+
+    def like(self) -> list[list]:
+        """The centres of the other holes like the selected one."""
+        hole = self._hole if self._hole is not None else self.hole()
+        if hole is None:
+            return []
+        edge = self.win.doc.mesh._edge_shapes[next(iter(self.win.view.sel_edges))]
+        return library.like_holes(self.win.doc.part, edge, *hole)
 
     def _ok(self):
         try:
@@ -104,7 +159,10 @@ class LibraryTool:
             return
         self.dialog.accept()
         self.insert(self._kind(), self.size.currentText(), length,
-                    self.threads.isChecked() and self.threads.isEnabled())
+                    self.threads.isChecked() and self.threads.isEnabled(),
+                    every=self.every.isChecked() and self.every.isEnabled(),
+                    washer=self.washer.isChecked() and self.washer.isEnabled(),
+                    nut=self.nut.isChecked() and self.nut.isEnabled())
 
     # -- putting it in
     def hole(self) -> tuple[list, list] | None:
@@ -119,14 +177,18 @@ class LibraryTool:
         except (IndexError, AttributeError, ValueError):
             return None
 
-    def insert(self, kind: str, size: str, length: float | None = None, threads: bool = False) -> Feature:
+    def insert(self, kind: str, size: str, length: float | None = None, threads: bool = False,
+               every: bool = False, washer: bool = False, nut: bool = False) -> Feature:
         """Put the part in as a component (into the selected hole if there is one) and open its
-        settings bar to move it."""
+        settings bar to move it. Into a hole: `every` hole like it too, a screw with a `washer` under its
+        head and a `nut` (and washer) on the far side: then all at once, one undo step."""
         p = library.new_part(kind, size, length, threads)
-        self.last = dict(p)
         hole = self.hole()
+        self.last = {**p, "every": every}
         if hole is not None:
             p["at"], p["dir"] = hole
+        if hole is not None and (every or washer or nut):
+            return self._stack(p, every, washer, nut)
         f = Feature("component", library.describe(p), imported=library.component_data(p))
         part = self.win.doc.part
         if hole is None and part is not None:  # beside the model, not inside it
@@ -134,3 +196,51 @@ class LibraryTool:
             f.offset = (round(here.max.X + GAP - it.min.X, 3), 0.0, 0.0)
         self.win.assembly._component_session(f, "Standard part", new=True)
         return f
+
+    def _stack(self, p: dict, every: bool, washer: bool, nut: bool) -> Feature:
+        """The part in the hole (and every hole like it), with its washers and nut: each a step."""
+        win = self.win
+        self._hole = (p["at"], p["dir"])
+        also = self.like() if every else []
+        if also:
+            p["also"] = also
+        screw = p["kind"] in ("hex_screw", "socket_screw")
+        parts = []
+        size = p["size"]
+        if screw and washer:
+            w = library.new_part("washer", size)
+            w.update(at=p["at"], dir=p["dir"], **({"also": also} if also else {}))
+            parts.append(w)
+            p["lift"] = library.SCREWS[size]["h"]
+        deep = self._through() if screw and nut else None
+        if deep is not None:
+            way = np.asarray(p["dir"], float)
+            far = (np.asarray(p["at"], float) + way * deep).round(6).tolist()
+            far_also = [(np.asarray(c, float) + way * deep).round(6).tolist() for c in also]
+            m = library.SCREWS[size]
+            under = library.new_part("washer", size)
+            under.update(at=far, dir=(-way).tolist(), **({"also": far_also} if far_also else {}))
+            n = library.new_part("nut", size, threads=bool(p.get("threads")))
+            n.update(at=far, dir=(-way).tolist(), lift=m["h"], **({"also": far_also} if far_also else {}))
+            parts += [under, n]
+            need = float(p.get("lift", 0.0)) + deep + m["h"] + m["m"] + 2 * threads.pitch(size)
+            if p["length"] < need:  # long enough to reach through the nut
+                longer = [x for x in library.lengths(p["kind"], size) if x >= need - 1e-9]
+                p["length"] = longer[0] if longer else round(need, 1)
+        parts.insert(0, p)
+        win._push_undo()
+        made = []
+        for q in parts:
+            f = Feature("component", library.describe(q) + (f" ×{1 + len(also)}" if also else ""),
+                        imported=library.component_data(q))
+            win.doc.add(f)
+            made.append(f)
+        win.rebuild()
+        for f in made:
+            win.assembly._name_component_bodies(f)
+        win.mark_dirty()
+        holes = f"{1 + len(also)} holes" if also else "the hole"
+        win.statusBar().showMessage(f"{library.describe(p)} into {holes}"
+                                    + (", with washers and nuts" if deep is not None else
+                                       ", with washers" if washer else "") + ".", 6000)
+        return made[0]

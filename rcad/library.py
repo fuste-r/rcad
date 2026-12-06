@@ -239,15 +239,22 @@ def _threaded(solid, size: str, r: float):
 
 
 def placed(p: dict):
-    """The part made and put where its settings say: its z = 0 on "at", its -Z along "dir"."""
-    from build123d import Plane
+    """The part made and put where its settings say: its z = 0 on "at" (and on each point of "also":
+    a copy in every hole of a pattern), "lift" back out of the hole (a washer under it), its -Z along
+    "dir"."""
+    from build123d import Compound, Plane
     shape = make(p)
     at, way = p.get("at"), p.get("dir")
     if at is None or way is None:
         return shape
     way = np.asarray(way, float)
     way = way / np.linalg.norm(way)
-    return Plane(origin=tuple(map(float, at)), z_dir=tuple(map(float, -way))).location * shape
+    lift = float(p.get("lift", 0.0))
+    copies = []
+    for point in [at] + list(p.get("also", [])):
+        origin = np.asarray(point, float) - way * lift
+        copies.append(Plane(origin=tuple(map(float, origin)), z_dir=tuple(map(float, -way))).location * shape)
+    return copies[0] if len(copies) == 1 else Compound([s for c in copies for s in c.solids()])
 
 
 def component_data(p: dict) -> dict:
@@ -255,6 +262,54 @@ def component_data(p: dict) -> dict:
     shape = placed(p)
     return {"name": describe(p), "format": "library", "bodies": len(shape.solids()), "brep": imports.pack(shape),
             "library": dict(p)}
+
+
+def like_holes(part, edge, at, way) -> list[list]:
+    """The rims of the other holes like the one whose rim `edge` is (at `at`, going in along `way`):
+    as wide, going in the same way, their rims on the same face's plane. Their centres, nearest first."""
+    from build123d import GeomType
+    at, way = np.asarray(at, float), np.asarray(way, float)
+    r = float(edge.radius)
+    out = []
+    for e in part.edges():
+        if e.geom_type != GeomType.CIRCLE or abs(float(e.radius) - r) > 1e-6:
+            continue
+        c = np.asarray(tuple(e.arc_center), float)
+        n = np.asarray(tuple(e.normal()), float)
+        if abs(abs(float(n @ way)) - 1) > 1e-6 or abs(float((c - at) @ way)) > 1e-6 or np.linalg.norm(c - at) < 1e-6:
+            continue
+        hit = on_hole(part, e)
+        if hit is None or float(np.asarray(hit[1]) @ way) < 0.999:
+            continue
+        if not any(np.linalg.norm(c - np.asarray(o)) < 1e-6 for o in out):
+            out.append(c.round(6).tolist())
+    return sorted(out, key=lambda c: float(np.linalg.norm(np.asarray(c) - at)))
+
+
+def through(part, at, way, r: float) -> float | None:
+    """How deep the hole at `at` (radius r, going in along `way`) goes, if it goes right through:
+    the material's thickness beside it, when nothing is in the hole along its axis that far (a blind
+    hole has its bottom there). None if it is blind."""
+    from build123d import Axis
+    at, way = np.asarray(at, float), np.asarray(way, float)
+
+    def depths(start):
+        hits = part.find_intersection_points(Axis(tuple(start), tuple(way)))
+        return sorted(d for d in (float((np.asarray(tuple(p), float) - start) @ way) for p, _n in hits) if d > 1e-6)
+
+    beside = depths(at + _side(way) * (r + max(0.25 * r, 0.05)) + way * 1e-3)  # (in the material by it)
+    if not beside:
+        return None
+    thick = beside[0] + 1e-3  # (to the far face)
+    inside = depths(at + way * 1e-3)
+    if any(d < thick - 2e-3 for d in inside):
+        return None  # (the hole's bottom)
+    return round(thick, 6)
+
+
+def _side(way):
+    a = np.cross(way, [1.0, 0, 0] if abs(way[0]) < 0.9 else [0, 1.0, 0])
+    return a / np.linalg.norm(a)
 
 
 def on_hole(part, edge) -> tuple[list, list] | None:

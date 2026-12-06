@@ -121,3 +121,42 @@ def test_threads_and_inch_sizes():
     assert library.parse_length('1-1/4"') == pytest.approx(31.75) and library.parse_length("12") == 12
     assert library.length_words("1/4-20", 31.75) == '1-1/4"' and library.length_words("M6", 20) == "20"
 
+
+def test_a_bolt_pattern_with_washers_and_nuts(w):
+    plate = Box(60, 40, 8)
+    for x in (-20, 0, 20):
+        plate = plate - Pos(x, 10, 0) * Cylinder(3.2, 20)
+    plate = plate - Pos(20, -10, 2) * Cylinder(3.2, 4)  # (a blind one: like them, but no nut fits)
+    w.doc = Document([Feature("import", "Plate", imported={"name": "plate", "format": "step", "bodies": 1,
+                                                            "brep": imports.pack(plate)})])
+    w.rebuild()
+    tool = w.library_tool
+    rim = next(i for i, e in enumerate(w.doc.mesh._edge_shapes) if e.geom_type == GeomType.CIRCLE
+               and abs(e.radius - 3.2) < 1e-6 and e.arc_center.Z > 3.9 and abs(e.arc_center.X + 20) < 1e-6)
+    w.view.sel_edges = {rim}
+    tool.open()
+    assert tool.every.isEnabled() and "4 holes" in tool.every.text() and tool.nut.isEnabled()
+    tool.dialog.reject()
+    undo = len(w._undo)
+    tool.insert("hex_screw", "M6", 10, every=False, washer=True, nut=True)
+    assert len(w._undo) == undo + 1 and len(w.doc.features) == 5  # the plate; a screw, its washer, the far washer, a nut
+    screw, washer, under, nut = w.doc.features[1:]
+    spec = screw.imported["library"]
+    # long enough: the washer (1.6), the plate (8), the far washer (1.6), the nut (5.2) and two turns
+    assert spec["length"] == 20 and spec["lift"] == pytest.approx(1.6)
+    solids = sorted(w.doc.part.solids(), key=lambda s: s.volume)
+    assert len(solids) == 5 and not w.doc.errors
+    nut_bb = imports.unpack(nut.imported["brep"]).bounding_box()
+    assert (nut_bb.min.Z, nut_bb.max.Z) == pytest.approx((-4 - 1.6 - 5.2, -4 - 1.6))  # under the plate
+    w.undo()
+    assert len(w.doc.features) == 1
+    # into every hole like it: one step, a screw in each
+    w.view.sel_edges = {rim}
+    f = tool.insert("socket_screw", "M6", 12, every=True)
+    assert f.name == "Socket screw M6 × 12 ×4" and len(f.imported["library"]["also"]) == 3
+    assert len(w.doc.part.solids()) == 5
+    # resized: still in every hole
+    w.edit_feature(w.features.item(1))
+    w.tool_bar.set_values({"size": "M5"})
+    w.tool_bar.finish()
+    assert f.name == "Socket screw M5 × 12 ×4" and len(w.doc.part.solids()) == 5

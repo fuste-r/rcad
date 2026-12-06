@@ -133,6 +133,7 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 
 - [x] Standard parts: threads drawn on them (as the Thread tool makes), and inch sizes (UNC threads in the Thread tool too).
 - [x] Sheet metal: flanges on part of an edge (with bend reliefs), and on a flange's side edges (tabs).
+- [x] Bolt patterns: a standard part into every hole like the picked one at once, with washers and a nut on the far side.
 - [x] The test suite back to a few minutes: a new window no longer restyles every window already open.
 
 - [ ] Standard parts: inch dowel pins and bearings, and metric fine threads.
