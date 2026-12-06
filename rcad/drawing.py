@@ -499,7 +499,8 @@ BALLOON_R = 4.0
 
 def parts_list(bodies: list[dict]) -> list[dict]:
     """Items for a parts list from the bodies drawn, each {"name", "material", "mass" (text), "solid"}:
-    bodies of the same shape and size (by volume and area) and material are one item with a quantity.
+    bodies of the same shape and size (by volume and area) and material are one item with a quantity
+    (anything else a body gives, its first body's, is kept on the item).
     Returns [{"item", "name", "qty", "material", "mass" (each), "centres": [3D middle of each body],
     "solids": [each body]}]."""
     groups: dict[tuple, dict] = {}
@@ -515,13 +516,14 @@ def parts_list(bodies: list[dict]) -> list[dict]:
             groups[key]["solids"].append(s)
         else:
             groups[key] = {"name": b["name"], "names": [b["name"]], "qty": 1, "material": b["material"],
-                           "mass": b["mass"], "centres": [centre], "solids": [s]}
+                           "mass": b["mass"], "centres": [centre], "solids": [s],
+                           "more": {k: v for k, v in b.items() if k not in ("name", "material", "mass", "solid")}}
     out = []
     for k, g in enumerate(groups.values(), start=1):
         base = {n.rsplit(" ", 1)[0] if n.rsplit(" ", 1)[-1].isdigit() else n for n in g["names"]}
         name = base.pop() if g["qty"] > 1 and len(base) == 1 else g["name"]
-        out.append({"item": k, "name": name, "qty": g["qty"], "material": g["material"], "mass": g["mass"],
-                    "centres": g["centres"], "solids": g["solids"]})
+        out.append({**g["more"], "item": k, "name": name, "qty": g["qty"], "material": g["material"],
+                    "mass": g["mass"], "centres": g["centres"], "solids": g["solids"]})
     return out
 
 

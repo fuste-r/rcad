@@ -116,6 +116,7 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 - [x] Variants of a part: named sets of variable values kept with the project, switched from the Variables bar, and exported each as its own file.
 - [x] Assemblies: drive a joint through its range with a slider, play it to and fro, and sweep it for overlaps (▶ Drive).
 - [x] Drawings: a parts list (item, name, quantity, material, mass; alike bodies counted together) with numbered balloons on the 3D view.
+- [x] The bill of materials as CSV, and the centre of gravity marked in the view (⚖ Mass).
 - [x] Materials of the project's own (name, colour, density, shine, see-through), listed with the built-in ones and used by the view, ⚖ Mass and parts lists.
 - [x] Mass properties: densities from the materials (or a body's own), each body's mass, and the mass, centre of gravity and moments of inertia of all the bodies or the selected ones (⚖ Mass; the selection tag).
 - [x] Pen and touch input: pinch zoom, two-finger pan and roll, touchpad gestures, long press for right-click.

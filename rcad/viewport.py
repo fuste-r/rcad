@@ -202,6 +202,7 @@ class Viewport(TouchMixin, QOpenGLWidget):
         self.left_orbits = True  # off in a sketch, where a left drag draws and moves geometry
         self.nav = navigation.Settings()  # which mouse buttons orbit, pan and zoom (see navigation)
         self.pivot = None  # a world point orbits turn about instead of the target (set with O)
+        self.cog = None  # a centre of gravity to mark (⚖ Mass), or None
         self.style, self.smooth = display.load()  # how the model is drawn (see display.STYLES)
         self.capturing = False  # drawing for a saved image: no view cube, axes or pivot
         self.gpu = Buffers()  # the model on the graphics card (see gl_buffers)
@@ -724,6 +725,7 @@ class Viewport(TouchMixin, QOpenGLWidget):
             return
         self._draw_origin()
         self._draw_pivot()
+        self._draw_cog()
         self._draw_cube()
 
     def _grid_step(self):
@@ -982,6 +984,32 @@ class Viewport(TouchMixin, QOpenGLWidget):
         GL.glPointSize(1)
         GL.glDisable(GL.GL_BLEND)
         GL.glDisable(GL.GL_POINT_SMOOTH)
+        GL.glEnable(GL.GL_DEPTH_TEST)
+
+    def _draw_cog(self):
+        """The centre of gravity (⚖ Mass), as the usual circle in black and white quarters, on top."""
+        if self.cog is None:
+            return
+        o = np.asarray(self.cog, float)
+        s = 1.0 / self._px_per_world(o)
+        r, u = self.camera.right * s, self.camera.up * s
+        GL.glDisable(GL.GL_LIGHTING)
+        GL.glDisable(GL.GL_DEPTH_TEST)
+        radius = 9.0
+        for q in range(4):
+            GL.glColor3f(*((0.05, 0.05, 0.05) if q % 2 == 0 else (0.97, 0.97, 0.97)))
+            GL.glBegin(GL.GL_TRIANGLE_FAN)
+            GL.glVertex3f(*o)
+            for a in np.linspace(q * np.pi / 2, (q + 1) * np.pi / 2, 9):
+                GL.glVertex3f(*(o + radius * (np.cos(a) * r + np.sin(a) * u)))
+            GL.glEnd()
+        GL.glColor3f(0.05, 0.05, 0.05)
+        GL.glLineWidth(1.5)
+        GL.glBegin(GL.GL_LINE_LOOP)
+        for a in np.linspace(0, 2 * np.pi, 36, endpoint=False):
+            GL.glVertex3f(*(o + radius * (np.cos(a) * r + np.sin(a) * u)))
+        GL.glEnd()
+        GL.glLineWidth(1)
         GL.glEnable(GL.GL_DEPTH_TEST)
 
     def _draw_pivot(self):
