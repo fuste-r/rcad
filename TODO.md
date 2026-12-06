@@ -140,6 +140,7 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 - [ ] Standard parts: inch dowel pins and bearings, and metric fine threads.
 
 - [x] Rework the window: a ribbon of tabs along the top (every tool a labelled button with its icon, the sketch's own tabs while sketching), one set of drawn icons for light and dark, a History panel with each step's icon and the picked step's details, and a refreshed light and dark look.
+- [x] The sketch's ribbon tabs fit without a scrollbar: Constrain in captioned columns of small tools, the tab bar sized for the bold open tab, and icons alone when a tab is still too wide.
 - [x] Icons for the selection's right-click menu and the settings bar's choices and buttons.
 
 ## Foundations and release readiness

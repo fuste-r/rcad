@@ -7,7 +7,9 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import numpy as np
 import pytest
-from PySide6.QtWidgets import QApplication, QMessageBox, QToolButton
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QFont, QFontMetrics
+from PySide6.QtWidgets import QApplication, QLabel, QMessageBox, QToolButton
 
 from rcad import icons
 from rcad.app import MainWindow
@@ -172,3 +174,45 @@ def test_the_right_click_menu_and_the_settings_bar_have_icons_too(qapp, monkeypa
     assert acts and all(not a.icon().isNull() for a in acts)
     assert all(a.text() == icons.label(a.data()) for a in acts)
     assert all(icons.for_action(l) in icons.ICONS for l in ["📏 Scale", "━ Normal geometry", "⟀ Tilt", "⏸ Stop"])
+
+
+def test_the_sketch_tabs_fit_without_a_scrollbar(qapp, monkeypatch):
+    w = _window(monkeypatch)
+    w.resize(1300, 860)
+    w.show()
+    w.new_sketch()
+    qapp.processEvents()
+    r = w.ribbon
+    # Constrain: captioned panels of small tools (no row of big ones running off the side)
+    body = r.groups[("sketch", "Constrain")].body
+    captions = [l.text() for l in body.findChildren(QLabel) if l.objectName() == "panelCaption"]
+    assert captions == ["Relations", "Dimensions", "Placement"]
+    for name in ("Tangent", "Concentric", "Symmetry", "Point on line"):
+        assert _button(w, "sketch", "Constrain", name).property("big") is False
+    assert _button(w, "sketch", "Constrain", "Marks").property("big") is True
+    for tab in ("Draw", "Constrain", "Modify"):
+        r.show_tab(tab)
+        qapp.processEvents()
+        assert not r.compact and not r.scroll.horizontalScrollBar().isVisible(), tab
+        assert r.stack.currentWidget().minimumSizeHint().width() <= r.scroll.viewport().width(), tab
+    # the tab bar has room for the open tab's bold name (no scroll arrows hiding "Tools")
+    bold = QFont(r.tab_bar.font())
+    bold.setWeight(QFont.DemiBold)
+    extra = QFontMetrics(bold).horizontalAdvance("Tools") - QFontMetrics(r.tab_bar.font()).horizontalAdvance("Tools")
+    qapp.processEvents()
+    assert r.tab_bar.extra >= extra and r.tab_bar.width() >= r.tab_bar.sizeHint().width()
+    assert w.minimumSizeHint().width() < 1000  # (asked for, not required: a narrow window still works)
+    # too little room: the small tools show their icons alone (names in the tooltips), and back
+    r.show_tab("Constrain")
+    wide = r.stack.currentWidget().minimumSizeHint().width()
+    r.scroll.setFixedWidth(wide - 100)
+    qapp.processEvents()
+    r._fit()
+    tangent = _button(w, "sketch", "Constrain", "Tangent")
+    assert r.compact and tangent.toolButtonStyle() == Qt.ToolButtonIconOnly and tangent.toolTip()
+    assert r.stack.currentWidget().minimumSizeHint().width() < wide - 100
+    r.scroll.setMinimumWidth(0)
+    r.scroll.setMaximumWidth(16777215)
+    qapp.processEvents()
+    r._fit()
+    assert not r.compact and tangent.toolButtonStyle() == Qt.ToolButtonTextBesideIcon

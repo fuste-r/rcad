@@ -8,11 +8,13 @@ It is built the way the old tool line along the bottom of the view was (add_page
 add_action, add_widget, add_separator), and each tab keeps a menu of its tools (`groups[(page,
 name)].menu()`) for the tools' hover previews and for tests. In a tab's list, None starts a new panel
 and a string starts a panel with that caption; a panel of more than PANEL_BIG tools shows them small,
-three to a column."""
+three to a column (a tab added with small=True shows any panel of two or more that way). A tab too wide
+for the window shows its small tools by their icons alone (the name stays in the tooltip) rather than
+scrolling."""
 from __future__ import annotations
 
 from PySide6.QtCore import QEvent, QObject, QSize, Qt, Signal
-from PySide6.QtGui import QAction
+from PySide6.QtGui import QAction, QFont, QFontMetrics
 from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QMenu, QScrollArea, QSizePolicy,
                                QStackedWidget, QTabBar, QToolButton, QVBoxLayout, QWidget)
 
@@ -47,6 +49,16 @@ def dress(action: QAction):
         action.setIconVisibleInMenu(False)
         action.setProperty("icon_key", key)
     action.setIconText(icons.label(action.text()))
+
+
+class _Tabs(QTabBar):
+    """The ribbon's tab bar, asking for room for the open tab's name in bold (Qt measures every tab in
+    the plain font); it can still shrink to its scroll arrows when the window is narrow."""
+    extra = 0
+
+    def sizeHint(self) -> QSize:
+        h = super().sizeHint()
+        return QSize(h.width() + self.extra, h.height())
 
 
 class Ribbon(QWidget):
@@ -84,7 +96,7 @@ class Ribbon(QWidget):
         self.quick = QHBoxLayout()
         self.quick.setSpacing(0)
         self.head.addLayout(self.quick)
-        self.tab_bar = QTabBar(head)
+        self.tab_bar = _Tabs(head)
         self.tab_bar.setObjectName("ribbonTabs")
         self.tab_bar.setDrawBase(False)
         self.tab_bar.setExpanding(False)
@@ -157,8 +169,9 @@ class Ribbon(QWidget):
         self.tabs_of[name] = []
         return area
 
-    def add_group(self, page: str, name: str, actions: list, title: str | None = None) -> Group:
-        """A tab of `actions` (None: a new panel; a string: a new panel with that caption)."""
+    def add_group(self, page: str, name: str, actions: list, title: str | None = None, small: bool = False) -> Group:
+        """A tab of `actions` (None: a new panel; a string: a new panel with that caption; small: panels
+        of two or more tools show them small)."""
         if page not in self.pages:
             self.add_page(page)
         menu = QMenu(self)
@@ -186,7 +199,7 @@ class Ribbon(QWidget):
             if not first:
                 row.addWidget(self._rule())
             first = False
-            row.addWidget(self._panel(caption, acts))
+            row.addWidget(self._panel(caption, acts, small))
         row.addStretch(1)
         self._stack_index[(page, name)] = self.stack.addWidget(body)
         group = Group(title or name, menu, body)
@@ -225,12 +238,12 @@ class Ribbon(QWidget):
             self.left.emit()
         return False
 
-    def _panel(self, caption: str, acts: list[QAction]) -> QWidget:
+    def _panel(self, caption: str, acts: list[QAction], small: bool = False) -> QWidget:
         panel = QWidget()
         col = QVBoxLayout(panel)
         col.setContentsMargins(0, 0, 0, 0)
         col.setSpacing(0)
-        if len(acts) <= PANEL_BIG:
+        if len(acts) <= (1 if small else PANEL_BIG):
             row = QHBoxLayout()
             row.setSpacing(1)
             for a in acts:
@@ -279,7 +292,7 @@ class Ribbon(QWidget):
             self.tab_bar.addTab(g.name)
             self.tab_bar.setTabToolTip(self.tab_bar.count() - 1, f"{g.name} tools")
         self.tab_bar.blockSignals(False)
-        self.tab_bar.updateGeometry()  # (its width follows this page's tabs)
+        self._size_tabs()
         k = min(self._current.get(name, 0), max(self.tab_bar.count() - 1, 0))
         self.tab_bar.setCurrentIndex(k)
         self._tab_changed(k)
@@ -292,6 +305,17 @@ class Ribbon(QWidget):
             self.pinned.setVisible(self.pinned.widget(shown).layout().count() > 0)
             self.pinned.adjustSize()
         self.page_changed.emit(name)
+
+    def _size_tabs(self):
+        """Room for every tab with the open one in bold (the bar measures them all in the plain font)."""
+        bar = self.tab_bar
+        bold = QFont(bar.font())
+        bold.setWeight(QFont.DemiBold)
+        plain, wide = QFontMetrics(bar.font()), QFontMetrics(bold)
+        extra = max((wide.horizontalAdvance(bar.tabText(k)) - plain.horizontalAdvance(bar.tabText(k))
+                     for k in range(bar.count())), default=0)
+        bar.extra = extra + 4
+        bar.updateGeometry()
 
     def show_tab(self, name: str):
         """Open one of this page's tabs by its name."""
@@ -327,7 +351,38 @@ class Ribbon(QWidget):
                 pol = QSizePolicy.Preferred if j == shown else QSizePolicy.Ignored
                 self.stack.widget(j).setSizePolicy(pol, pol)
             self.stack.setCurrentIndex(shown)
+            self.tab_bar.updateGeometry()  # (its hint moves with the bold tab)
+            self._fit()
             self.stack.adjustSize()
+
+    def _fit(self):
+        """The open tab's small tools with their names if it fits, by their icons alone if not."""
+        body = self.stack.currentWidget()
+        if body is None:
+            return
+        small = [b for b in body.findChildren(QToolButton) if b.property("big") is False]
+        self._set_names(small, True)
+        room = self.scroll.viewport().width()
+        if room > 0 and body.minimumSizeHint().width() > room:
+            self._set_names(small, False)
+        self.compact = bool(small) and small[0].toolButtonStyle() == Qt.ToolButtonIconOnly
+
+    @staticmethod
+    def _set_names(buttons: list[QToolButton], named: bool):
+        style = Qt.ToolButtonTextBesideIcon if named else Qt.ToolButtonIconOnly
+        for b in buttons:
+            if b.toolButtonStyle() != style:
+                b.setToolButtonStyle(style)
+                b.setMinimumWidth(0)
+                b.setMinimumWidth(b.sizeHint().width())
+        for b in buttons:
+            p = b.parentWidget()
+            if p is not None and p.layout() is not None:
+                p.layout().activate()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fit()
 
     def set_suppressed(self, suppressed: bool):
         """(The old tool line hid while a settings bar was open; the ribbon stays.)"""

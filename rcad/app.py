@@ -637,15 +637,14 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
         tips = {"Symmetry": "Two-step: 1) click mirror line, 2) click points/lines to mirror, press Symmetry again."}
         constraints = []
         for item in [
-                ("Horizontal", "horizontal"), ("Vertical", "vertical"), ("Coincident", "coincident"),
+                "Relations", ("Horizontal", "horizontal"), ("Vertical", "vertical"), ("Coincident", "coincident"),
                 ("Parallel", "parallel"), ("Perpendicular", "perpendicular"), ("Equal", "equal"),
-                ("Equal radius", "equal_radius"), None,
-                ("Tangent", "tangent"), ("Concentric", "concentric"), None,
-                ("Distance", "distance"), ("Spacing", "spacing"), ("Diameter", "diameter"), ("Radius", "radius"),
-                ("Angle", "angle"), ("Expression", "expression"), None,
-                ("Symmetry", "symmetry"), ("Fixed", "fixed"), ("Point on line", "point_on_line")]:
-            if item is None:
-                constraints.append(None)
+                ("Equal radius", "equal_radius"), ("Tangent", "tangent"), ("Concentric", "concentric"),
+                "Dimensions", ("Distance", "distance"), ("Spacing", "spacing"), ("Diameter", "diameter"),
+                ("Radius", "radius"), ("Angle", "angle"), ("Expression", "expression"),
+                "Placement", ("Symmetry", "symmetry"), ("Fixed", "fixed"), ("Point on line", "point_on_line")]:
+            if not isinstance(item, tuple):
+                constraints.append(item)
                 continue
             text, kind = item
             constraints.append(act(text, lambda _=False, k=kind: self.add_constraint(k),
@@ -654,7 +653,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
                                 "Small symbols beside the geometry each constraint holds", checkable=True)
         self.marks_action.setChecked(True)
         constraints += [None, self.marks_action]
-        line.add_group("sketch", "Constrain", constraints)
+        line.add_group("sketch", "Constrain", constraints, small=True)
         line.add_group("sketch", "Modify", [
             act("┄ Construction (Q)", self.toggle_construction,
                 "Make the selected lines, circles and arcs reference geometry (or normal again): dashed, "
