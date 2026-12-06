@@ -24,11 +24,11 @@ from .constraints import CONSTRAINT_LABELS, ConstraintEditor
 from .dialogs import VariablesDialog
 from .files import FilesMixin
 from .kernel import Document, Feature
-from .model_tools import ModelToolsMixin
+from .model_tools import ModelTools
 from .quick_buttons import QuickButtons
 from .recovery import Autosaver
-from .selection import SelectionMixin
-from .sessions import SessionsMixin
+from .selection import Selection
+from .sessions import ToolSessions
 from .construction_tools import ConstructionMixin
 from .looks import LooksMixin
 from .shortcuts import ShortcutsMixin
@@ -70,7 +70,7 @@ from .viewport import Viewport
 __all__ = ['MainWindow', 'main', 'Document', 'VariablesDialog']
 
 
-class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin, ModelToolsMixin, SessionsMixin,
+class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
                  ConstructionMixin, ShortcutsMixin, LooksMixin, RebuildMixin, HistoryPanelMixin, SavedViewsMixin, OnboardingMixin, NavigationMixin, DisplayMixin,
                  HoverPreviewMixin, VariableTagsMixin, TutorialMixin, GimbalMixin, ItemsPanelMixin, SketchTextMixin,
                  ReferenceImagesMixin, DrawingMixin, QMainWindow):
@@ -177,6 +177,9 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
 
     def __init__(self):
         super().__init__()
+        self.sessions = ToolSessions(self)  # the tool settings bar's previewed edits (see sessions)
+        self.selector = Selection(self)  # picking, the selection and its menu and tag (see selection)
+        self.model_tools = ModelTools(self)  # the modelling tools: extrude, fillet, shell... (see model_tools)
         self.sketcher = SketchEditor(self)  # drawing in a sketch (see sketch_editor)
         self.constraint_editor = ConstraintEditor(self)  # its constraints and dimensions (see constraints)
         self.spline_tool = SplineTool(self)  # the spline being drawn (see spline_tool)
@@ -1120,6 +1123,33 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin, SelectionMixin,
         if f.kind == "loft":
             self._loft_session(f, "Edit loft", new=False)
             return
+
+def _forward(holder: str, names: str):
+    """The window's one-line calls to an object of its own: window.<name>(...) is
+    window.<holder>.<name>(...), for the menus, keys, other tools and tests that call them on the window."""
+    for name in names.split():
+        def call(self, *args, _name=name, **kw):
+            return getattr(getattr(self, holder), _name)(*args, **kw)
+        call.__name__ = call.__qualname__ = name
+        setattr(MainWindow, name, call)
+
+
+_forward("sessions", """_value_session _shell_session _pattern_session _hole_session _begin_session _open_session
+_cancel_session _settle_session""")
+_forward("selector", """_update_regions _quick_spec _refresh_quick _place_quick _picking_regions_of _pick_region on_click
+_clear_model_selection _body_faces _selected_bodies on_double_click select_tangent_chain select_loop
+select_all on_box_select _selection_text _refresh_tag _place_tag _feature_for_edge on_hover""")
+_forward("model_tools", """_sketch_on_plane _on_planes_toggled _sketch_on_selected_face _region_drag_target on_region_extrude
+on_region_arrow_click set_extrude_operation on_wheel_adjust extrude extrude_from_sketch
+_extrude_sketch _extrude_session _revolve_session _bodies_and_face move_bodies mirror_bodies
+split_bodies combine_bodies _combine_session _split_session _move_session _mirror_session
+mirror_step _mirror_step_session revolve sweep _sweep_session loft _loft_session hole pattern
+_picked_face_sigs shell thicken offset_faces tilt_face _tilt_session default_curve_radius slide_face
+_slide_session curve_face _curve_session flush_face _flush_session delete_faces thread
+_thread_session pushpull on_extrude_commit on_offset_commit on_value_edit on_value_scrub
+on_fillet_cancel _fillet_edge_dirs _fillet_edge_refs _fillet_result_edges
+_refresh_fillet_result_edges _find_fillet_by_edge on_fillet_commit on_fillet_preview fillet chamfer""")
+
 
 
 def main():

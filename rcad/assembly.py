@@ -27,6 +27,7 @@ import numpy as np
 from build123d import Face
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 
+from .model_tools import ModelTools
 from . import imports, refs
 from .kernel import EXPLODE_ALONG, JOINTS, Document, Feature, build_mesh, exploded_shape, interference
 from .tool_bar import Choice, Number, Words
@@ -112,7 +113,7 @@ class Assembly:
         items = [Number("x", "X", dx, lo=-1e5, hi=1e5), Number("y", "Y", dy, lo=-1e5, hi=1e5),
                  Number("z", "Z", dz, lo=-1e5, hi=1e5),
                  Number("angle", "Turn", f.angle, "angle", lo=-360.0, hi=360.0),
-                 Choice("rot_axis", "About", self.win.ROT_AXES, f.rot_axis if f.rot_axis in ("x", "y", "z") else "z")]
+                 Choice("rot_axis", "About", ModelTools.ROT_AXES, f.rot_axis if f.rot_axis in ("x", "y", "z") else "z")]
 
         def apply(f, v):
             f.offset = (v["x"], v["y"], v["z"])

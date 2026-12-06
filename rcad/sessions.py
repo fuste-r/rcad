@@ -13,8 +13,11 @@ from .typed_values import evaluate_kept, keepable, names_variable
 EXPR_KEYS = {"value": "value", "distance": "value", "taper": "taper", "pitch": "pitch", "slide": "value"}
 
 
-class SessionsMixin:
-    """The tool settings bar: a tool's values are edited there with the model previewing each change; ✓ keeps it, ✕ puts everything back. Mixed into MainWindow."""
+class ToolSessions:
+    """The tool settings bar: a tool's values are edited there with the model previewing each change; ✓ keeps it, ✕ puts everything back. The window's `sessions`; it reaches the window through `win`."""
+
+    def __init__(self, win):
+        self.win = win
 
     def _value_session(self, f: Feature, title: str, label: str, new: bool, lo: float, hi: float,
                        nonzero: bool = False):
@@ -29,7 +32,7 @@ class SessionsMixin:
 
         def done(f):
             if f.kind == "fillet":
-                f.result_edges = self._fillet_result_edges(f)
+                f.result_edges = self.win._fillet_result_edges(f)
 
         self._begin_session(title, items, f, new, apply, done, validate)
 
@@ -50,7 +53,7 @@ class SessionsMixin:
             f.value = v["t"] if v["side"] == positive else -v["t"]
 
         def done(f):
-            self._last_shell = abs(f.value)
+            self.win._last_shell = abs(f.value)
 
         self._begin_session(title, items, f, new, apply, done)
 
@@ -58,7 +61,7 @@ class SessionsMixin:
         """A row or grid (one or two directions: count and spacing each), or copies around an axis
         (count, over a total angle: 360° spreads them evenly round)."""
         p = f.pattern
-        steps = self.axis_steps(self._step_position(f, new))  # construction axes it can run along or about
+        steps = self.win.axis_steps(self.win._step_position(f, new))  # construction axes it can run along or about
         along = [(f"ref:{i}", name) for i, name in steps] + [(f"-ref:{i}", f"−{name}") for i, name in steps]
         axes = ([("z", "Z"), ("x", "X"), ("y", "Y")] + ([("picked", "Picked")] if p["axis"] == "picked" else [])
                 + [(f"ref:{i}", name) for i, name in steps])
@@ -94,11 +97,11 @@ class SessionsMixin:
                 p[k] = v[k]
             row, round_ = p["type"] == "linear", p["type"] == "circular"
             for k in ("dir", "count", "spacing", "dir2"):
-                self.tool_bar.show_item(k, row)
+                self.win.tool_bar.show_item(k, row)
             for k in ("count2", "spacing2"):
-                self.tool_bar.show_item(k, row and p["dir2"] != "none")
+                self.win.tool_bar.show_item(k, row and p["dir2"] != "none")
             for k in ("axis", "count_c", "angle"):
-                self.tool_bar.show_item(k, round_)
+                self.win.tool_bar.show_item(k, round_)
 
         self._begin_session(title, items, f, new, apply)
 
@@ -119,7 +122,7 @@ class SessionsMixin:
             items.append(Number(f"from{k}", "From edge" if k == 0 else "and", r["dist"], lo=0, hi=1e5))
 
         def show(key, value):
-            field = self.tool_bar.fields.get(key)
+            field = self.win.tool_bar.fields.get(key)
             if field is not None:
                 field.blockSignals(True)
                 field.set_value(value)
@@ -141,13 +144,13 @@ class SessionsMixin:
             h["through"], h["depth"] = v["end"] == "through", v["depth"]
             for k, r in enumerate(h.get("from") or []):
                 r["dist"] = v[f"from{k}"]
-            bar = self.tool_bar  # only the settings that apply
+            bar = self.win.tool_bar  # only the settings that apply
             bar.show_item("depth", not h["through"])
             bar.show_item("head_d", h["type"] != "plain")
             bar.show_item("head_depth", h["type"] == "cbore")
 
         def done(f):
-            self._last_hole = (f.hole["size"], f.hole["type"])
+            self.win._last_hole = (f.hole["size"], f.hole["type"])
 
         self._begin_session(title, items, f, new, apply, done)
 
@@ -155,7 +158,7 @@ class SessionsMixin:
         """Open the settings bar on a feature: new ones are added to the history right away and
         every change rebuilds the model; ✓ keeps it, ✕ puts the history back. One undo step."""
         self._settle_session()
-        self._push_undo()
+        self.win._push_undo()
         snapshot = {k: copy.deepcopy(getattr(f, k)) for k in ("value", "cut", "auto", "axis", "offset", "angle",
                                                               "rot_axis", "plane", "copy", "hole", "face", "pattern",
                                                               "datum", "datum_ref", "taper", "keep",
@@ -166,10 +169,10 @@ class SessionsMixin:
             if attr is not None and attr in f.exprs:
                 item.text = f.exprs[attr][0]
         if new:
-            self.doc.add(f)
+            self.win.doc.add(f)
 
         def index():
-            return next((i for i, x in enumerate(self.doc.features) if x is f), None)
+            return next((i for i, x in enumerate(self.win.doc.features) if x is f), None)
 
         def preview(values):
             if validate is not None:
@@ -179,26 +182,26 @@ class SessionsMixin:
             apply(f, values)
             self._keep_exprs(f, items)
             f.version += 1
-            self.rebuild()
+            self.win.rebuild()
             i = index()
-            return "The feature is gone" if i is None else self.doc.errors.get(i)
+            return "The feature is gone" if i is None else self.win.doc.errors.get(i)
 
         def check():
             i = index()
-            return "The feature is gone" if i is None else self.doc.errors.get(i)
+            return "The feature is gone" if i is None else self.win.doc.errors.get(i)
 
         def restore():
             if new:
                 i = index()
                 if i is not None:
-                    self.doc.delete(i)
+                    self.win.doc.delete(i)
             else:
                 for k, v in snapshot.items():
                     setattr(f, k, v)
                 f.version += 1
-            if self._undo:
-                self._undo.pop()  # the snapshot taken when the tool opened
-            self.rebuild()
+            if self.win._undo:
+                self.win._undo.pop()  # the snapshot taken when the tool opened
+            self.win.rebuild()
 
         self._open_session(title, items, preview, check, restore, (lambda: done(f)) if done else None)
 
@@ -218,9 +221,9 @@ class SessionsMixin:
     def _keep_exprs(self, f: Feature, items):
         """Sizes typed with variables are kept as text so they follow the variables; a size typed
         as a plain number (or changed otherwise) forgets its formula."""
-        variables = self.doc.variables
+        variables = self.win.doc.variables
         for item in items:
-            field = self.tool_bar.fields.get(item.key)
+            field = self.win.tool_bar.fields.get(item.key)
             if field is None or not isinstance(item, Number) or item.quantity not in ("length", "angle"):
                 continue
             item.value = field.value() if field.value() is not None else item.value
@@ -229,7 +232,7 @@ class SessionsMixin:
                 continue
             text = field.text()
             if variables and names_variable(text, variables):
-                f.exprs[attr] = [keepable(text, self.unit, item.quantity), item.quantity]
+                f.exprs[attr] = [keepable(text, self.win.unit, item.quantity), item.quantity]
             else:
                 f.exprs.pop(attr, None)
         for attr, (text, quantity) in list(f.exprs.items()):
@@ -241,43 +244,43 @@ class SessionsMixin:
 
     def _open_session(self, title, items, preview, check, restore, done=None):
         """preview(values) -> error or None; check() -> error or None; restore() undoes everything."""
-        self._session = {"preview": preview, "check": check, "restore": restore, "done": done, "error": None}
-        self.tool_bar.begin(title, items, self._session_changed, self._finish_session, self._cancel_session)
-        self._session_changed(self.tool_bar.values())
+        self.win._session = {"preview": preview, "check": check, "restore": restore, "done": done, "error": None}
+        self.win.tool_bar.begin(title, items, self._session_changed, self._finish_session, self._cancel_session)
+        self._session_changed(self.win.tool_bar.values())
 
     def _session_changed(self, values: dict | None):
-        s = self._session
+        s = self.win._session
         if s is None or values is None:
             return
         s["error"] = s["preview"](values)
-        self.tool_bar.set_error(s["error"])
+        self.win.tool_bar.set_error(s["error"])
 
     def _finish_session(self) -> bool:
         """✓ / Enter: keep the result as previewed. Returns False (bar stays open) if it fails."""
-        s = self._session
+        s = self.win._session
         if s is None:
             return True
         err = s["error"] or s["check"]()
         if err:
-            self.tool_bar.set_error(err)
+            self.win.tool_bar.set_error(err)
             return False
-        self._session = None
-        self.tool_bar.end()
+        self.win._session = None
+        self.win.tool_bar.end()
         if s["done"]:
             s["done"]()
-        self.view.setFocus()
+        self.win.view.setFocus()
         return True
 
     def _cancel_session(self):
         """✕ / Esc: put everything back as it was before the tool opened."""
-        s, self._session = self._session, None
-        self.tool_bar.end()
+        s, self.win._session = self.win._session, None
+        self.win.tool_bar.end()
         if s is None:
             return
         s["restore"]()
-        self.view.setFocus()
+        self.win.view.setFocus()
 
     def _settle_session(self):
         """Something else is starting: keep the open tool's result, or drop it if it fails."""
-        if self._session is not None and not self._finish_session():
+        if self.win._session is not None and not self._finish_session():
             self._cancel_session()

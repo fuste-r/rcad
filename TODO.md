@@ -132,7 +132,7 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 - [x] Constraints are an object of their own too (`constraints.ConstraintEditor`, `MainWindow.constraint_editor`), with the mirror (symmetry) state; the window keeps its commands as one-line calls.
 - [x] The spline, chamfer and split sketch tools are objects too (`window.spline_tool`, `window.chamfer_tool`, `window.split_tool`); the chamfer tool remembers its last settings per window.
 - [x] The assembly is an object too (`assembly.Assembly`, `window.assembly`: components, joints, mates, exploding, interference).
-- [ ] Turn the other model-side mixins (`model_tools`, `selection`, `sessions`) into objects the same way.
+- [x] The model-side mixins are objects too: `model_tools.ModelTools` (`window.model_tools`), `selection.Selection` (`window.selector`) and `sessions.ToolSessions` (`window.sessions`); the window forwards their commands with `_forward`.
 - [x] Review dependency licensing, including the SolveSpace/libslvs integration (LICENSES.md; `python -m rcad.licenses` and tests/test_licenses.py catch unreviewed dependencies).
 - [x] Choose rCad's licence: GPL-3.0-or-later (LICENSE, `license` in pyproject.toml).
 - [x] Installable builds: a one-folder PyInstaller build for Linux and Windows (`packaging/build.py`, a GitHub workflow) with the licence texts collected into it, a self-test, and an About window naming the licences.

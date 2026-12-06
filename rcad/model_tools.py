@@ -12,44 +12,47 @@ from .sketch import Sketch
 from .tool_bar import Choice, Number
 
 
-class ModelToolsMixin:
-    """Modelling: extrude, revolve, sweep and loft from sketches (and by dragging regions), push/pull, fillet and chamfer, moving and mirroring bodies. Mixed into MainWindow."""
+class ModelTools:
+    """Modelling: extrude, revolve, sweep and loft from sketches (and by dragging regions), push/pull, fillet and chamfer, moving and mirroring bodies. The window's `model_tools`; it reaches the window through `win`."""
+
+    def __init__(self, win):
+        self.win = win
 
     def _sketch_on_plane(self, name: str):
         """Start a sketch on a reference plane (Top, Front or Right)."""
-        self.view.sel_plane = None
-        self.plane_combo.setCurrentText(datum.PLANES[name][0])
-        self.new_sketch()
+        self.win.view.sel_plane = None
+        self.win.plane_combo.setCurrentText(datum.PLANES[name][0])
+        self.win.new_sketch()
 
     def _on_planes_toggled(self, shown: bool):
-        self.statusBar().showMessage("Reference planes shown (P hides them)" if shown
+        self.win.statusBar().showMessage("Reference planes shown (P hides them)" if shown
                                      else "Reference planes hidden (P shows them)", 4000)
-        self._update_regions()
+        self.win._update_regions()
 
     def _sketch_on_selected_face(self):
-        self.plane_combo.setCurrentText("Selected face")
-        self.new_sketch()
+        self.win.plane_combo.setCurrentText("Selected face")
+        self.win.new_sketch()
 
     def _region_drag_target(self, x, y, on_arrow: bool):
         """What a left drag from (x, y) extrudes: the picked regions when it starts on one of them or
         on their arrow, else the region under the pointer (added to the picked ones of its sketch)."""
-        feats = self.doc.features
-        if self.mode != "model" or self._session is not None:
+        feats = self.win.doc.features
+        if self.win.mode != "model" or self.win._session is not None:
             return None
         if on_arrow:
-            i = self.region_sketch
+            i = self.win.region_sketch
             if not (0 <= i < len(feats) and feats[i].kind == "sketch"):
                 return None
             points = list(feats[i].sketch.selection)
         else:
-            if self.view.sel_faces and self.view.pick_face(x, y) in self.view.sel_faces:
+            if self.win.view.sel_faces and self.win.view.pick_face(x, y) in self.win.view.sel_faces:
                 return None  # a picked face drags as push/pull
-            hit = self._pick_region(x, y)
+            hit = self.win._pick_region(x, y)
             if hit is None:
                 return None
             i, r, uv = hit
             sk = feats[i].sketch
-            if self._picking_regions_of(i) or (i == self.region_sketch and r in sk.selected_regions()):
+            if self.win._picking_regions_of(i) or (i == self.win.region_sketch and r in sk.selected_regions()):
                 points = list(sk.selection) + ([] if r in sk.selected_regions() else [tuple(uv)])
             else:
                 points = [tuple(uv)]
@@ -77,97 +80,97 @@ class ModelToolsMixin:
 
     def on_region_extrude(self, dist: float, target: dict):
         """A sketch region was dragged: extrude the regions it carried by the dragged distance."""
-        self._value_feature = None
+        self.win._value_feature = None
         if abs(dist) < 0.01:
-            self.view.dismiss_value_box()
+            self.win.view.dismiss_value_box()
             return
-        self._settle_session()
+        self.win._settle_session()
         i = target["sketch"]
-        feats = self.doc.features
+        feats = self.win.doc.features
         if not (0 <= i < len(feats) and feats[i].kind == "sketch"):
-            self.view.dismiss_value_box()
+            self.win.view.dismiss_value_box()
             return
         profiles = [list(p) for p in target["profiles"]]
-        op = self.doc.drag_operation(i, float(dist), profiles)
-        had_model = self.doc.part is not None and bool(self.doc.part.solids())
+        op = self.win.doc.drag_operation(i, float(dist), profiles)
+        had_model = self.win.doc.part is not None and bool(self.win.doc.part.solids())
         feature = Feature("extrude", sketch_ref=i, value=float(dist), cut=op == "cut", new_body=op == "new",
                           profiles=profiles)
-        if self.commit(feature):
-            self._value_feature = feature
-            self._last_extrude = float(dist)
+        if self.win.commit(feature):
+            self.win._value_feature = feature
+            self.win._last_extrude = float(dist)
             feats[i].sketch.selection = []  # the regions are inside the new body now
-            self._update_regions()
+            self.win._update_regions()
             if had_model:  # (the first body has nothing to add to or cut)
-                self.view.extrude_op = op  # Add · Cut · New body beside the size, to change it
-                self.view.update()
+                self.win.view.extrude_op = op  # Add · Cut · New body beside the size, to change it
+                self.win.view.update()
             what = {"add": "added to the model", "cut": "cut from the model", "new": "a new body"}[op]
-            self.statusBar().showMessage(f"Extruded {self.unit.fmt(abs(dist))}: {what}. Type a size, or pick "
+            self.win.statusBar().showMessage(f"Extruded {self.win.unit.fmt(abs(dist))}: {what}. Type a size, or pick "
                                          "Add, Cut or New body beside it.", 8000)
         else:
-            self.view.dismiss_value_box()
+            self.win.view.dismiss_value_box()
 
     def on_region_arrow_click(self, target: dict):
         """A click on the regions' extrude arrow: extrude them by the last distance used."""
-        dist = self._last_extrude
+        dist = self.win._last_extrude
         c, n = np.asarray(target["center"], float), np.asarray(target["normal"], float)
-        self.view._value_post = {"kind": "extrude", "base": c, "dir": n, "value": dist}
+        self.win.view._value_post = {"kind": "extrude", "base": c, "dir": n, "value": dist}
         self.on_region_extrude(dist, target)
 
     def set_extrude_operation(self, op: str):
         """Add, Cut or New body picked beside a dragged extrude's size."""
-        f = self._value_feature
-        if f is None or f.kind != "extrude" or not any(x is f for x in self.doc.features):
-            self.view.dismiss_value_box()
+        f = self.win._value_feature
+        if f is None or f.kind != "extrude" or not any(x is f for x in self.win.doc.features):
+            self.win.view.dismiss_value_box()
             return
         before = (f.cut, f.new_body, f.auto)
         if before == (op == "cut", op == "new", False):
             return
-        self._push_undo()
+        self.win._push_undo()
         f.cut, f.new_body, f.auto = op == "cut", op == "new", False
         f.version += 1
-        self.rebuild()
-        idx = next(k for k, x in enumerate(self.doc.features) if x is f)
-        if idx in self.doc.errors:
-            msg = self.doc.errors[idx]
+        self.win.rebuild()
+        idx = next(k for k, x in enumerate(self.win.doc.features) if x is f)
+        if idx in self.win.doc.errors:
+            msg = self.win.doc.errors[idx]
             f.cut, f.new_body, f.auto = before
             f.version += 1
-            self._undo.pop()
-            self.rebuild()
-            self.view.extrude_op = "cut" if f.cut else "new" if f.new_body else "add"
-            self.view.update()
-            QMessageBox.warning(self, "Operation failed", msg)
+            self.win._undo.pop()
+            self.win.rebuild()
+            self.win.view.extrude_op = "cut" if f.cut else "new" if f.new_body else "add"
+            self.win.view.update()
+            QMessageBox.warning(self.win, "Operation failed", msg)
             return
-        self.view.extrude_op = op
-        self.view.update()
+        self.win.view.extrude_op = op
+        self.win.view.update()
 
     def on_wheel_adjust(self, x, y, delta, mods):
-        edge = self.view.hover_edge
-        if edge is None and self.view.sel_edges:
-            edge = sorted(self.view.sel_edges)[0]
-        feat_i = self._feature_for_edge(edge)
+        edge = self.win.view.hover_edge
+        if edge is None and self.win.view.sel_edges:
+            edge = sorted(self.win.view.sel_edges)[0]
+        feat_i = self.win._feature_for_edge(edge)
         if feat_i is None:
-            row = self._current_step()
-            if row is not None and self.doc.features[row].kind in ("fillet", "chamfer"):
+            row = self.win._current_step()
+            if row is not None and self.win.doc.features[row].kind in ("fillet", "chamfer"):
                 feat_i = row
             else:
-                candidates = [i for i, f in enumerate(self.doc.features) if f.kind in ("fillet", "chamfer")]
+                candidates = [i for i, f in enumerate(self.win.doc.features) if f.kind in ("fillet", "chamfer")]
                 feat_i = candidates[-1] if candidates else None
         if feat_i is None:
             return
-        self._push_undo()
-        f = self.doc.features[feat_i]
+        self.win._push_undo()
+        f = self.win.doc.features[feat_i]
         step = 0.5 if not (mods & Qt.ShiftModifier) else 0.1
         f.value = max(1e-4, f.value + (delta / 120.0) * step)
         f.version += 1
-        self.rebuild()
-        self.statusBar().showMessage(f"{f.kind.title()} {self.unit.fmt(f.value)}", 2000)
+        self.win.rebuild()
+        self.win.statusBar().showMessage(f"{f.kind.title()} {self.win.unit.fmt(f.value)}", 2000)
 
     def _sketch_for_extrude(self) -> int | None:
-        feats = self.doc.features
-        if 0 <= self.region_sketch < len(feats) and feats[self.region_sketch].kind == "sketch" \
-                and feats[self.region_sketch].sketch.selected_regions():
-            return self.region_sketch
-        row = self._current_step()
+        feats = self.win.doc.features
+        if 0 <= self.win.region_sketch < len(feats) and feats[self.win.region_sketch].kind == "sketch" \
+                and feats[self.win.region_sketch].sketch.selected_regions():
+            return self.win.region_sketch
+        row = self.win._current_step()
         if row is not None and feats[row].kind == "sketch":
             return row
         idx = [i for i, f in enumerate(feats) if f.kind == "sketch"]
@@ -176,31 +179,31 @@ class ModelToolsMixin:
     def extrude(self):
         i = self._sketch_for_extrude()
         if i is None:
-            QMessageBox.information(self, "⇈", "Create a sketch with a closed profile first.")
+            QMessageBox.information(self.win, "⇈", "Create a sketch with a closed profile first.")
             return
-        sk = self.doc.features[i].sketch
+        sk = self.win.doc.features[i].sketch
         if len(sk.separate_shapes()) > 1 and not sk.selected_regions():
-            self.enter_sketch(i)
-            self.statusBar().showMessage("Click the regions to extrude (Ctrl+click for several), then press Extrude. "
+            self.win.enter_sketch(i)
+            self.win.statusBar().showMessage("Click the regions to extrude (Ctrl+click for several), then press Extrude. "
                                          "With nothing highlighted, every region is extruded.", 15000)
             return
         self._extrude_sketch(i)
 
     def extrude_from_sketch(self):
-        i = self.sketch_index
-        self.finish_sketch()
+        i = self.win.sketch_index
+        self.win.finish_sketch()
         self._extrude_sketch(i)
 
     def _extrude_sketch(self, i: int):
-        sk = self.doc.features[i].sketch
+        sk = self.win.doc.features[i].sketch
         if not sk.regions():
-            QMessageBox.information(self, "⇈", "The sketch has no closed profile.")
+            QMessageBox.information(self.win, "⇈", "The sketch has no closed profile.")
             return
         chosen = sorted(sk.selected_regions())
         profiles = [list(next(p for p in sk.selection if sk.region_at(*p) == r)) for r in chosen] or None
         title = f"Extrude {len(profiles)} region(s)" if profiles else "Extrude"
-        show_mode = self.doc.part is not None
-        self._extrude_session(Feature("extrude", sketch_ref=i, value=self._last_extrude, auto=True,
+        show_mode = self.win.doc.part is not None
+        self._extrude_session(Feature("extrude", sketch_ref=i, value=self.win._last_extrude, auto=True,
                                       profiles=profiles), title, new=True, show_mode=show_mode)
 
     # ---- tool settings bar sessions
@@ -222,12 +225,12 @@ class ModelToolsMixin:
             f.auto, f.cut, f.new_body = mode == "auto", mode == "cut", mode == "new"
 
         def done(f):
-            self._last_extrude = f.value
+            self.win._last_extrude = f.value
 
-        self._begin_session(title, items, f, new, apply, done)
+        self.win._begin_session(title, items, f, new, apply, done)
 
     def _revolve_session(self, f: Feature, title: str, new: bool):
-        steps = [(f"ref:{i}", name) for i, name in self.axis_steps(self._step_position(f, new))]
+        steps = [(f"ref:{i}", name) for i, name in self.win.axis_steps(self.win._step_position(f, new))]
         items = [Number("angle", "Angle", f.value, "angle", lo=-360.0 * MAX_TURNS, hi=360.0 * MAX_TURNS),
                  Number("pitch", "Pitch", f.pitch, lo=-1e5, hi=1e5),  # travel per turn: past 360° it coils
                  Choice("axis", "Axis", self.REVOLVE_AXES + steps,
@@ -243,7 +246,7 @@ class ModelToolsMixin:
             else:
                 f.axis, f.datum_ref = v["axis"], -1
 
-        self._begin_session(title, items, f, new, apply)
+        self.win._begin_session(title, items, f, new, apply)
 
     MOVE_COPY = [("move", "Move"), ("copy", "Copy")]
     ROT_AXES = [("x", "X axis"), ("y", "Y axis"), ("z", "Z axis")]
@@ -252,14 +255,14 @@ class ModelToolsMixin:
     def _bodies_and_face(self):
         """(bodies, face): the bodies whose every face is selected, and one more flat face selected
         with them (or None); (None, None) when the selection isn't that."""
-        v, mesh = self.view, self.doc.mesh
-        if mesh is None or not v.sel_faces or v.sel_edges or v.sel_verts or self.mode != "model":
+        v, mesh = self.win.view, self.win.doc.mesh
+        if mesh is None or not v.sel_faces or v.sel_edges or v.sel_verts or self.win.mode != "model":
             return None, None
         faces = {f for f in v.sel_faces if 0 <= f < len(mesh.faces)}
-        bodies = [b for b in sorted({mesh.face_body[f] for f in faces}) if self._body_faces(b) <= faces]
+        bodies = [b for b in sorted({mesh.face_body[f] for f in faces}) if self.win._body_faces(b) <= faces]
         if not bodies:
             return None, None
-        left = faces - set().union(*(self._body_faces(b) for b in bodies))
+        left = faces - set().union(*(self.win._body_faces(b) for b in bodies))
         if not left:
             return bodies, None
         if len(left) == 1 and mesh.faces[next(iter(left))].normal is not None:
@@ -271,21 +274,21 @@ class ModelToolsMixin:
         face selected too: across that face's plane), or None (with a hint) if none are."""
         bodies, face = self._bodies_and_face()
         if kind == "combine" and bodies and (face is not None or len(bodies) < 2):
-            QMessageBox.information(self, "Combine", "Select two or more bodies: double-click one, then "
+            QMessageBox.information(self.win, "Combine", "Select two or more bodies: double-click one, then "
                                                      "Ctrl+double-click the others (Ctrl+A selects all).")
             return None
         if not bodies or (face is not None and kind == "move"):
             extra = "" if kind == "move" else " Select a flat face too to use its plane."
-            QMessageBox.information(self, kind.title(), "Select a body first: double-click it (Ctrl adds more), "
+            QMessageBox.information(self.win, kind.title(), "Select a body first: double-click it (Ctrl adds more), "
                                                         "or Ctrl+A for all of them." + extra)
             return None
-        solids = self.doc.part.solids()
+        solids = self.win.doc.part.solids()
         sigs = [refs.body_signature(solids[b]) for b in bodies if b < len(solids)]
         if face is not None:
-            sigs.append(refs.face_signature(refs.Topology(self.doc.part), self.doc.mesh._face_shapes[face]))
+            sigs.append(refs.face_signature(refs.Topology(self.win.doc.part), self.win.doc.mesh._face_shapes[face]))
         f = Feature(kind, ref_sigs=sigs, copy=kind == "mirror", plane="face" if face is not None else "YZ")
-        self._clear_model_selection()  # the faces renumber as the bodies move
-        self._update_regions()
+        self.win._clear_model_selection()  # the faces renumber as the bodies move
+        self.win._update_regions()
         return f
 
     def move_bodies(self):
@@ -303,7 +306,7 @@ class ModelToolsMixin:
     def split_bodies(self):
         """Cut the selected bodies in two along a plane: a flat face selected with them, the selected
         construction plane, or a world plane (at first through the bodies' middle)."""
-        sel = self.plane_step(self.view.sel_plane)
+        sel = self.win.plane_step(self.win.view.sel_plane)
         f = self._body_feature("split")
         if f is None:
             return
@@ -344,10 +347,10 @@ class ModelToolsMixin:
             if at:  # this body first: the others are taken from it
                 order.insert(0, order.pop(at))
                 f.ref_sigs.insert(0, f.ref_sigs.pop(at))
-            self.tool_bar.show_item("first", f.op == "subtract")
-            self.tool_bar.show_item("copy", f.op != "union")
+            self.win.tool_bar.show_item("first", f.op == "subtract")
+            self.win.tool_bar.show_item("copy", f.op != "union")
 
-        self._begin_session(title, items, f, new, apply)
+        self.win._begin_session(title, items, f, new, apply)
 
     KEEP_TOOLS = [("use", "Use up"), ("keep", "Keep")]
 
@@ -365,7 +368,7 @@ class ModelToolsMixin:
         """A mirror's or split's planes: the world planes, the plane steps before it, and the face
         picked with the bodies (if one was)."""
         face = [("face", "Picked face")] if any(g.get("kind") == "face" for g in f.ref_sigs) else []
-        return face + self.MIRROR_PLANES + self.plane_steps(self._step_position(f, new))
+        return face + self.MIRROR_PLANES + self.plane_steps(self.win._step_position(f, new))
 
     def _split_session(self, f: Feature, title: str, new: bool):
         items = [Choice("plane", "By", self._plane_choices(f, new), self._ref_choice(f.plane, f)),
@@ -376,14 +379,14 @@ class ModelToolsMixin:
             plane = self._take_ref(f, v["plane"])
             if plane != f.plane and plane in Document.PLANE_NORMALS:  # another world plane: through the middle
                 v["offset"] = self._bodies_middle(f, plane)
-                field = self.tool_bar.fields["offset"]
+                field = self.win.tool_bar.fields["offset"]
                 field.blockSignals(True)
                 field.set_value(v["offset"])
                 field.blockSignals(False)
             f.plane, f.value, f.keep = plane, v["offset"], v["keep"]
-            self.tool_bar.show_item("offset", plane in Document.PLANE_NORMALS)
+            self.win.tool_bar.show_item("offset", plane in Document.PLANE_NORMALS)
 
-        self._begin_session(title, items, f, new, apply)
+        self.win._begin_session(title, items, f, new, apply)
 
     @staticmethod
     def _ref_choice(value: str, f: Feature) -> str:
@@ -401,12 +404,12 @@ class ModelToolsMixin:
 
     def plane_steps(self, before: int) -> list[tuple[str, str]]:
         """("ref:<step>", name) of the construction plane steps before position `before`."""
-        return [(f"ref:{i}", g.name or f"Plane #{i}") for i, g in enumerate(self.doc.features[:before])
+        return [(f"ref:{i}", g.name or f"Plane #{i}") for i, g in enumerate(self.win.doc.features[:before])
                 if g.kind == "plane"]
 
     def _move_session(self, f: Feature, title: str, new: bool):
         dx, dy, dz = f.offset
-        axes = self.ROT_AXES + [(f"ref:{i}", name) for i, name in self.axis_steps(self._step_position(f, new))]
+        axes = self.ROT_AXES + [(f"ref:{i}", name) for i, name in self.win.axis_steps(self.win._step_position(f, new))]
         items = [Number("x", "X", dx, lo=-1e5, hi=1e5), Number("y", "Y", dy, lo=-1e5, hi=1e5),
                  Number("z", "Z", dz, lo=-1e5, hi=1e5),
                  Number("angle", "Rotate", f.angle, "angle", lo=-360.0, hi=360.0),
@@ -418,8 +421,8 @@ class ModelToolsMixin:
             f.angle, f.copy = v["angle"], v["copy"] == "copy"
             f.rot_axis = self._take_ref(f, v["rot_axis"])
 
-        self._begin_session(title, items, f, new, apply)
-        self.gimbal_for(f, "move")  # arrows and rings on the model set these too
+        self.win._begin_session(title, items, f, new, apply)
+        self.win.gimbal_for(f, "move")  # arrows and rings on the model set these too
 
     def _mirror_session(self, f: Feature, title: str, new: bool):
         planes = self._plane_choices(f, new)
@@ -430,9 +433,9 @@ class ModelToolsMixin:
         def apply(f, v):
             f.value, f.copy = v["offset"], v["copy"] == "copy"
             f.plane = self._take_ref(f, v["plane"])
-            self.tool_bar.show_item("offset", f.plane not in ("ref", "face"))  # a plane step or face is where it is
+            self.win.tool_bar.show_item("offset", f.plane not in ("ref", "face"))  # a plane step or face is where it is
 
-        self._begin_session(title, items, f, new, apply)
+        self.win._begin_session(title, items, f, new, apply)
 
     def mirror_step(self, step: int | None = None):
         """Mirror a step's change (a hole, a cut, a boss…) across a plane: a world plane (at first
@@ -442,7 +445,7 @@ class ModelToolsMixin:
             return
         p = patterns.new_pattern("mirror")
         f = Feature("pattern", section_refs=[step], pattern=p)
-        sel = self.plane_step(self.view.sel_plane)  # a construction plane (it is before the new step)
+        sel = self.win.plane_step(self.win.view.sel_plane)  # a construction plane (it is before the new step)
         if sel is not None:
             p["plane"], f.datum_ref = "ref", sel
         else:
@@ -451,41 +454,41 @@ class ModelToolsMixin:
 
     def _middle(self, plane: str) -> float:
         """Where the world plane `plane` halves the part (along its normal)."""
-        if self.doc.part is None:
+        if self.win.doc.part is None:
             return 0.0
-        c = self.doc.part.bounding_box().center()
+        c = self.win.doc.part.bounding_box().center()
         n = patterns.PLANE_NORMALS[plane]
         return float(round(c.X * n[0] + c.Y * n[1] + c.Z * n[2], 6))
 
     def _mirror_step_session(self, f: Feature, title: str, new: bool):
         p = f.pattern
-        planes = self.MIRROR_PLANES + self.plane_steps(self._step_position(f, new))
+        planes = self.MIRROR_PLANES + self.plane_steps(self.win._step_position(f, new))
         items = [Choice("plane", "Across", planes, self._ref_choice(p["plane"], f)),
                  Number("offset", "At", p["offset"], lo=-1e5, hi=1e5)]
 
         def apply(f, v):
             p = f.pattern
             plane = self._take_ref(f, v["plane"])
-            field = self.tool_bar.fields["offset"]
+            field = self.win.tool_bar.fields["offset"]
             if plane != p["plane"] and plane != "ref":  # another world plane: through the part's middle again
                 v["offset"] = self._middle(plane)
                 field.blockSignals(True)
                 field.set_value(v["offset"])
                 field.blockSignals(False)
             p["plane"], p["offset"] = plane, v["offset"]
-            self.tool_bar.show_item("offset", plane != "ref")
+            self.win.tool_bar.show_item("offset", plane != "ref")
 
-        self._begin_session(title, items, f, new, apply)
+        self.win._begin_session(title, items, f, new, apply)
 
     def revolve(self):
         i = self._sketch_for_extrude()
         if i is None:
-            QMessageBox.information(self, "Revolve", "Create a sketch with a closed profile first.")
+            QMessageBox.information(self.win, "Revolve", "Create a sketch with a closed profile first.")
             return
-        sketch = self.doc.features[i].sketch
+        sketch = self.win.doc.features[i].sketch
         if len(sketch.profile_faces()) > 1 and not sketch.selected_regions():
-            self.enter_sketch(i)
-            self.statusBar().showMessage("Click the regions to revolve (Ctrl+click for several), then finish the sketch.",
+            self.win.enter_sketch(i)
+            self.win.statusBar().showMessage("Click the regions to revolve (Ctrl+click for several), then finish the sketch.",
                                          12000)
             return
         chosen = sorted(sketch.selected_regions())
@@ -496,29 +499,29 @@ class ModelToolsMixin:
     def sweep(self):
         profile_ref = self._sketch_for_extrude()
         if profile_ref is None:
-            QMessageBox.information(self, "Sweep", "Create a sketch with one closed profile first.")
+            QMessageBox.information(self.win, "Sweep", "Create a sketch with one closed profile first.")
             return
-        profile = self.doc.features[profile_ref].sketch
+        profile = self.win.doc.features[profile_ref].sketch
         picked = [list(p) for p in profile.selection] or None
         if len(profile.profile_faces(picked)) != 1:
-            QMessageBox.information(self, "Sweep", "Sweep currently requires exactly one closed profile region.")
+            QMessageBox.information(self.win, "Sweep", "Sweep currently requires exactly one closed profile region.")
             return
-        paths = [(i, f"{i}: {f.name}") for i, f in enumerate(self.doc.features)
+        paths = [(i, f"{i}: {f.name}") for i, f in enumerate(self.win.doc.features)
                  if f.kind == "sketch" and i != profile_ref and f.sketch.lines]
         if not paths:
-            QMessageBox.information(self, "Sweep", "Create another sketch with connected path lines first.")
+            QMessageBox.information(self.win, "Sweep", "Create another sketch with connected path lines first.")
             return
         f = Feature("sweep", sketch_ref=profile_ref, path_ref=paths[0][0], profiles=picked)
         self._sweep_session(f, "Sweep", new=True)
 
     def sweep_paths(self, f: Feature, before: int) -> list[tuple[int, str]]:
         """(step, name) of the sketches before `before` a sweep can follow (any with lines)."""
-        return [(i, f"{i}: {g.name}") for i, g in enumerate(self.doc.features[:before])
+        return [(i, f"{i}: {g.name}") for i, g in enumerate(self.win.doc.features[:before])
                 if g.kind == "sketch" and i != f.sketch_ref and g.sketch.lines]
 
     def _sweep_session(self, f: Feature, title: str, new: bool):
         """Which sketch the profile follows, and Add or Cut; previewed as it changes."""
-        paths = self.sweep_paths(f, self._step_position(f, new))
+        paths = self.sweep_paths(f, self.win._step_position(f, new))
         if f.path_ref not in [i for i, _ in paths]:
             paths.append((f.path_ref, f"{f.path_ref}: (gone)"))
         items = [Choice("path", "Along", [(str(i), name) for i, name in paths], str(f.path_ref), menu=len(paths) > 2),
@@ -527,26 +530,26 @@ class ModelToolsMixin:
         def apply(f, v):
             f.path_ref, f.cut = int(v["path"]), v["op"] == "cut"
 
-        self._begin_session(title, items, f, new, apply)
+        self.win._begin_session(title, items, f, new, apply)
 
     def loft_sections(self, before: int) -> list[tuple[int, str]]:
         """(step, name) of the sketches before `before` with one closed profile (loft sections)."""
-        return [(i, f"{i}: {g.name}") for i, g in enumerate(self.doc.features[:before])
+        return [(i, f"{i}: {g.name}") for i, g in enumerate(self.win.doc.features[:before])
                 if g.kind == "sketch" and len(g.sketch.profile_faces()) == 1]
 
     def loft(self):
-        sections = self.loft_sections(self.doc.applied)
+        sections = self.loft_sections(self.win.doc.applied)
         if len(sections) < 2:
-            QMessageBox.information(self, "Loft", "Create at least two sketches with one closed profile each.")
+            QMessageBox.information(self.win, "Loft", "Create at least two sketches with one closed profile each.")
             return
         first = sections[0][0]
-        plane = self.doc.features[first].sketch.plane
-        apart = next((i for i, _ in sections[1:] if self.doc.features[i].sketch.plane != plane), sections[1][0])
+        plane = self.win.doc.features[first].sketch.plane
+        apart = next((i for i, _ in sections[1:] if self.win.doc.features[i].sketch.plane != plane), sections[1][0])
         self._loft_session(Feature("loft", section_refs=[first, apart]), "Loft", new=True)
 
     def _loft_session(self, f: Feature, title: str, new: bool):
         """The sections in order: From, Then… (— ends the list), To; Add or Cut; previewed as it changes."""
-        sections = self.loft_sections(self._step_position(f, new))
+        sections = self.loft_sections(self.win._step_position(f, new))
         known = {i for i, _ in sections}
         sections += [(i, f"{i}: (gone)") for i in f.section_refs if i not in known]
         options = [(str(i), name) for i, name in sections]
@@ -571,30 +574,30 @@ class ModelToolsMixin:
         def apply(f, v):
             f.section_refs, f.cut = picked(v), v["op"] == "cut"
 
-        self._begin_session(title, items, f, new, apply, validate=validate)
+        self.win._begin_session(title, items, f, new, apply, validate=validate)
 
     def hole(self):
         """A screw hole in the selected planar face, where it was clicked (else its middle)."""
-        if len(self.view.sel_faces) != 1:
-            QMessageBox.information(self, "Hole", "Select one flat face, clicking where the hole goes.")
+        if len(self.win.view.sel_faces) != 1:
+            QMessageBox.information(self.win, "Hole", "Select one flat face, clicking where the hole goes.")
             return
-        face = next(iter(self.view.sel_faces))
-        info = self.doc.mesh.faces[face]
+        face = next(iter(self.win.view.sel_faces))
+        info = self.win.doc.mesh.faces[face]
         if info.normal is None:
-            QMessageBox.information(self, "Hole", "Holes go in flat faces.")
+            QMessageBox.information(self.win, "Hole", "Holes go in flat faces.")
             return
-        click = getattr(self, "_face_click", None)
+        click = getattr(self.win, "_face_click", None)
         at = click[1] if click and click[0] == face else tuple(map(float, info.center))
-        size, kind = self._last_hole
+        size, kind = self.win._last_hole
         h = holes.new_hole(size, kind)
-        h["from"] = holes.measure(self.doc.part, at, info.normal)
+        h["from"] = holes.measure(self.win.doc.part, at, info.normal)
         f = Feature("hole", face=(at, tuple(map(float, info.normal))), hole=h)
-        self._hole_session(f, "Hole", new=True)
+        self.win._hole_session(f, "Hole", new=True)
 
     def _step_of_face(self, face: int) -> int | None:
         """The latest step that made this face of the model (None: none found)."""
-        for i in range(self.doc.applied - 1, -1, -1):
-            if self.doc.features[i].kind != "sketch" and face in self.doc.step_outline(i)[0]:
+        for i in range(self.win.doc.applied - 1, -1, -1):
+            if self.win.doc.features[i].kind != "sketch" and face in self.win.doc.step_outline(i)[0]:
                 return i
         return None
 
@@ -602,15 +605,15 @@ class ModelToolsMixin:
         """The step a pattern or mirror repeats: given, or the one that made the selected face, or the
         one picked in the History panel. None (with a hint) if there is none that can be."""
         if step is None:
-            faces = sorted(self.view.sel_faces)
-            step = self._step_of_face(faces[0]) if faces else self._current_step()
-        if (step is None or not 0 <= step < len(self.doc.features)
-                or self.doc.features[step].kind in ("sketch", "plane", "axis")):
-            QMessageBox.information(self, title, "Select a face of the hole, cut or boss to repeat (or pick "
+            faces = sorted(self.win.view.sel_faces)
+            step = self._step_of_face(faces[0]) if faces else self.win._current_step()
+        if (step is None or not 0 <= step < len(self.win.doc.features)
+                or self.win.doc.features[step].kind in ("sketch", "plane", "axis")):
+            QMessageBox.information(self.win, title, "Select a face of the hole, cut or boss to repeat (or pick "
                                     "its step in the History panel).")
             return None
-        if step >= self.doc.applied:
-            QMessageBox.information(self, title, "That step is rolled back: roll forward past it first.")
+        if step >= self.win.doc.applied:
+            QMessageBox.information(self.win, title, "That step is rolled back: roll forward past it first.")
             return None
         return step
 
@@ -622,66 +625,66 @@ class ModelToolsMixin:
         if step is None:
             return
         point = direction = None
-        m = self.doc.mesh
-        for e in sorted(self.view.sel_edges):
+        m = self.win.doc.mesh
+        for e in sorted(self.win.view.sel_edges):
             circle = refs._circle(m._edge_shapes[e]) if m is not None and e < len(m._edge_shapes) else None
             if circle is not None:
                 point, direction = tuple(map(float, circle[0])), tuple(map(float, circle[1]))
                 break
         p = patterns.new_pattern("circular" if direction is not None else "linear", point, direction)
-        self._pattern_session(Feature("pattern", section_refs=[step], pattern=p), "Pattern", new=True)
+        self.win._pattern_session(Feature("pattern", section_refs=[step], pattern=p), "Pattern", new=True)
 
     def _picked_face_sigs(self) -> list | None:
         """Signatures of the selected model faces (to find them again on rebuild), or None."""
-        m = self.doc.mesh
-        faces = sorted(f for f in self.view.sel_faces if m is not None and 0 <= f < len(m._face_shapes))
+        m = self.win.doc.mesh
+        faces = sorted(f for f in self.win.view.sel_faces if m is not None and 0 <= f < len(m._face_shapes))
         if not faces:
             return None
-        topo = refs.Topology(self.doc.part)
+        topo = refs.Topology(self.win.doc.part)
         return [refs.face_signature(topo, m._face_shapes[f]) for f in faces]
 
     def shell(self):
         """Hollow out the body the selected faces are on, leaving them open."""
         sigs = self._picked_face_sigs()
         if not sigs:
-            QMessageBox.information(self, "Shell", "Select the faces to leave open (Ctrl+click for more).")
+            QMessageBox.information(self.win, "Shell", "Select the faces to leave open (Ctrl+click for more).")
             return
-        self._shell_session(Feature("shell", value=self._last_shell, ref_sigs=sigs), "Shell", new=True)
+        self.win._shell_session(Feature("shell", value=self.win._last_shell, ref_sigs=sigs), "Shell", new=True)
 
     def thicken(self):
         """Grow the selected faces (flat or curved) by a thickness."""
         sigs = self._picked_face_sigs()
         if not sigs:
-            QMessageBox.information(self, "Thicken", "Select the faces to thicken (Ctrl+click for more).")
+            QMessageBox.information(self.win, "Thicken", "Select the faces to thicken (Ctrl+click for more).")
             return
-        self._shell_session(Feature("thicken", value=self._last_shell, ref_sigs=sigs), "Thicken", new=True)
+        self.win._shell_session(Feature("thicken", value=self.win._last_shell, ref_sigs=sigs), "Thicken", new=True)
 
     def offset_faces(self):
         """Move the selected faces (flat or curved) out or in, the faces around them following."""
         sigs = self._picked_face_sigs()
         if not sigs:
-            QMessageBox.information(self, "Offset face", "Select the faces to move (Ctrl+click for more).")
+            QMessageBox.information(self.win, "Offset face", "Select the faces to move (Ctrl+click for more).")
             return
-        self._value_session(Feature("offset_face", value=1.0, ref_sigs=sigs), "Offset face", "Distance (+ out)",
+        self.win._value_session(Feature("offset_face", value=1.0, ref_sigs=sigs), "Offset face", "Distance (+ out)",
                             new=True, lo=-1e5, hi=1e5, nonzero=True)
 
     def tilt_face(self):
         """Turn the selected flat face about one of its straight edges (the selected edge, if one of
         the face's is selected too), the faces around it following."""
-        m = self.doc.mesh
-        faces = [k for k in self.view.sel_faces if m is not None and 0 <= k < len(m._face_shapes)]
+        m = self.win.doc.mesh
+        faces = [k for k in self.win.view.sel_faces if m is not None and 0 <= k < len(m._face_shapes)]
         shape = m._face_shapes[faces[0]] if len(faces) == 1 else None
         if shape is None or shape.geom_type.name != "PLANE":
-            QMessageBox.information(self, "Tilt face", "Select one flat face (and, if you like, the edge of it "
+            QMessageBox.information(self.win, "Tilt face", "Select one flat face (and, if you like, the edge of it "
                                                        "to turn about).")
             return
         mid = None
-        for e in self.view.sel_edges:
+        for e in self.win.view.sel_edges:
             if 0 <= e < len(m._edge_shapes) and any(m._edge_shapes[e].wrapped.IsSame(g.wrapped) for g in shape.edges()):
                 mid = tuple(map(float, m.edges[e].mid))
         pivot = kernel.pivot_edge(shape, mid)
         if pivot is None:
-            QMessageBox.information(self, "Tilt face", "That face has no straight edge to turn about.")
+            QMessageBox.information(self.win, "Tilt face", "That face has no straight edge to turn about.")
             return
         sigs = self._picked_face_sigs()
         f = Feature("tilt_face", value=5.0, ref_sigs=sigs, edges=[tuple(map(float, tuple(pivot @ 0.5)))])
@@ -690,9 +693,9 @@ class ModelToolsMixin:
     def _tilt_session(self, f: Feature, title: str, new: bool):
         """The angle (> 0 leans the face out) and which of its straight edges it turns about; a ring on
         that edge turns it too."""
-        i = next((k for k, x in enumerate(self.doc.features) if x is f), None)
-        part = self.doc.step_shapes(i)[0] if i is not None else self.doc.part
-        part = part if part is not None else self.doc.part
+        i = next((k for k, x in enumerate(self.win.doc.features) if x is f), None)
+        part = self.win.doc.step_shapes(i)[0] if i is not None else self.win.doc.part
+        part = part if part is not None else self.win.doc.part
         try:
             shape = refs.resolve_any_face(refs.Topology(part), f.ref_sigs[0], "its face")
         except Exception:
@@ -717,9 +720,9 @@ class ModelToolsMixin:
         rings = {str(k): (mids[k], axes[k]) for k in range(len(mids))}
         if shape is not None:  # construction axes: on the face's plane it leans out (+) or in (−) about
             size = max(shape.bounding_box().diagonal, 1.0)  # them; off it, it turns right-handed about them
-            for j, name in self.axis_steps(self._step_position(f, new)):
-                at = (self.doc.features[j].datum or {}).get("at")
-                if j in self.doc.errors or not at:
+            for j, name in self.win.axis_steps(self.win._step_position(f, new)):
+                at = (self.win.doc.features[j].datum or {}).get("at")
+                if j in self.win.doc.errors or not at:
                     continue
                 p, a = np.asarray(at["point"], float), np.asarray(at["dir"], float)
                 a /= np.linalg.norm(a)
@@ -748,19 +751,19 @@ class ModelToolsMixin:
             elif mids:
                 f.datum_ref = -1
                 f.edges = [mids[int(key)]]
-            if key in rings and self._gimbal is not None and self._gimbal["feature"] is f:
-                self._gimbal["centre"], self._gimbal["axis"] = rings[key]
+            if key in rings and self.win._gimbal is not None and self.win._gimbal["feature"] is f:
+                self.win._gimbal["centre"], self.win._gimbal["axis"] = rings[key]
 
-        self._begin_session(title, items, f, new, apply)
+        self.win._begin_session(title, items, f, new, apply)
         if start in rings:
-            self.gimbal_for(f, "tilt", axis=rings[start][1], centre=rings[start][0])
+            self.win.gimbal_for(f, "tilt", axis=rings[start][1], centre=rings[start][0])
 
     def _one_flat_face_sigs(self, title: str, what: str):
         """Signatures of the one selected flat face, or None (after saying what to select)."""
-        m = self.doc.mesh
-        faces = [k for k in self.view.sel_faces if m is not None and 0 <= k < len(m._face_shapes)]
+        m = self.win.doc.mesh
+        faces = [k for k in self.win.view.sel_faces if m is not None and 0 <= k < len(m._face_shapes)]
         if len(faces) != 1 or m._face_shapes[faces[0]].geom_type.name != "PLANE":
-            QMessageBox.information(self, title, f"Select one flat face ({what}).")
+            QMessageBox.information(self.win, title, f"Select one flat face ({what}).")
             return None
         return self._picked_face_sigs()
 
@@ -774,14 +777,14 @@ class ModelToolsMixin:
         moving with it."""
         sigs = self._one_flat_face_sigs("Slide face", "the top of a boss or the floor of a pocket")
         if sigs:
-            step = self.unit.snap * self.unit.mm * 5
+            step = self.win.unit.snap * self.win.unit.mm * 5
             self._slide_session(Feature("slide_face", ref_sigs=sigs, offset=(step, 0.0, 0.0)), "Slide face", new=True)
 
     def _face_of(self, f: Feature, new: bool):
         """Step f's (first) picked face on the model as it is before f, or None."""
-        i = next((k for k, x in enumerate(self.doc.features) if x is f), None)
-        part = self.doc.step_shapes(i)[0] if i is not None else self.doc.part
-        part = part if part is not None else self.doc.part
+        i = next((k for k, x in enumerate(self.win.doc.features) if x is f), None)
+        part = self.win.doc.step_shapes(i)[0] if i is not None else self.win.doc.part
+        part = part if part is not None else self.win.doc.part
         try:
             return refs.resolve_any_face(refs.Topology(part), f.ref_sigs[0], "its face")
         except Exception:
@@ -813,16 +816,16 @@ class ModelToolsMixin:
         def validate(v):
             return "Slide it some way" if abs(v["u"]) < 1e-9 and abs(v["v"]) < 1e-9 else None
 
-        self._begin_session(title, items, f, new, apply, validate=validate)
+        self.win._begin_session(title, items, f, new, apply, validate=validate)
         if frame is not None:
-            self.gimbal_for(f, "slide", frame=frame, centre=centre)
+            self.win.gimbal_for(f, "slide", frame=frame, centre=centre)
 
     def curve_face(self):
         """Replace the selected flat face with a dome or a barrel through its farthest points."""
         sigs = self._one_flat_face_sigs("Curve face", "the one to make curved")
         if sigs:
-            m = self.doc.mesh
-            face = m._face_shapes[next(k for k in self.view.sel_faces if 0 <= k < len(m._face_shapes))]
+            m = self.win.doc.mesh
+            face = m._face_shapes[next(k for k in self.win.view.sel_faces if 0 <= k < len(m._face_shapes))]
             f = Feature("curve_face", ref_sigs=sigs, value=self.default_curve_radius(face), axis="ball")
             self._curve_session(f, "Curve face", new=True)
 
@@ -842,21 +845,21 @@ class ModelToolsMixin:
             f.value = v["radius"] if v["way"] == "out" else -v["radius"]
             f.axis = v["shape"]
 
-        self._begin_session(title, items, f, new, apply)
+        self.win._begin_session(title, items, f, new, apply)
 
     def flush_face(self):
         """Line the selected flat face up with another selected flat face (or a construction plane):
         it moves, and turns if need be, onto that plane, the faces around it following."""
-        m = self.doc.mesh
-        faces = sorted(k for k in self.view.sel_faces if m is not None and 0 <= k < len(m._face_shapes))
+        m = self.win.doc.mesh
+        faces = sorted(k for k in self.win.view.sel_faces if m is not None and 0 <= k < len(m._face_shapes))
         flat = [k for k in faces if m._face_shapes[k].geom_type.name == "PLANE"]
-        planes = self.plane_steps(self.doc.applied)
+        planes = self.plane_steps(self.win.doc.applied)
         if len(flat) != len(faces) or not 1 <= len(flat) <= 2 or (len(flat) == 1 and not planes):
-            QMessageBox.information(self, "Flush", "Select two flat faces: the one to move and the one to line it "
+            QMessageBox.information(self.win, "Flush", "Select two flat faces: the one to move and the one to line it "
                                                    "up with (or one face, with a construction plane to line it "
                                                    "up with).")
             return
-        topo = refs.Topology(self.doc.part)
+        topo = refs.Topology(self.win.doc.part)
         sigs = [refs.face_signature(topo, m._face_shapes[k]) for k in flat]
         f = Feature("flush_face", ref_sigs=sigs)
         if len(flat) == 1:
@@ -868,7 +871,7 @@ class ModelToolsMixin:
         far off it to stop (the gap)."""
         two = len(f.ref_sigs) == 2
         sigs = list(f.ref_sigs)
-        planes = self.plane_steps(self._step_position(f, new))
+        planes = self.plane_steps(self.win._step_position(f, new))
         targets = ([("face", "The other face")] if two else []) + planes
         items = [Number("gap", "Gap", f.value, lo=-1e5, hi=1e5)]
         if two:
@@ -883,32 +886,32 @@ class ModelToolsMixin:
             to = v.get("to", targets[0][0])
             f.datum_ref = int(to[4:]) if to.startswith("ref:") else -1
 
-        self._begin_session(title, items, f, new, apply)
+        self.win._begin_session(title, items, f, new, apply)
 
     def delete_faces(self):
         """Remove the selected faces; the faces around them extend to close the gap."""
         sigs = self._picked_face_sigs()
         if not sigs:
-            QMessageBox.information(self, "Delete face", "Select the faces to remove, e.g. all of a fillet's or "
+            QMessageBox.information(self.win, "Delete face", "Select the faces to remove, e.g. all of a fillet's or "
                                                          "a hole's faces (Ctrl+click for more).")
             return
-        self._clear_model_selection()  # they are gone once it's done
-        self._begin_session("Delete face", [], Feature("delete_face", ref_sigs=sigs), True, lambda f, v: None)
+        self.win._clear_model_selection()  # they are gone once it's done
+        self.win._begin_session("Delete face", [], Feature("delete_face", ref_sigs=sigs), True, lambda f, v: None)
 
     THREAD_HANDS = [("right", "Right-hand"), ("left", "Left-hand")]
     ON_OFF = [("on", "On"), ("off", "Off")]
 
     def thread(self):
         """An ISO thread on the selected round face: outside on a rod, inside a hole."""
-        m = self.doc.mesh
-        faces = [f for f in self.view.sel_faces if m is not None and 0 <= f < len(m._face_shapes)]
+        m = self.win.doc.mesh
+        faces = [f for f in self.win.view.sel_faces if m is not None and 0 <= f < len(m._face_shapes)]
         shape = m._face_shapes[faces[0]] if len(faces) == 1 else None
         if shape is None or shape.geom_type.name != "CYLINDER":
-            QMessageBox.information(self, "Thread", "Select one round face: the outside of a rod or the "
+            QMessageBox.information(self.win, "Thread", "Select one round face: the outside of a rod or the "
                                                     "wall of a hole.")
             return
         size = threads.default_size(shape)
-        sig = refs.face_signature(refs.Topology(self.doc.part), shape)
+        sig = refs.face_signature(refs.Topology(self.win.doc.part), shape)
         f = Feature("thread", thread=threads.new_thread(size), value=0.0, ref_sigs=[sig])
         f.thread["span"] = threads.Round(shape).t1 - threads.Round(shape).t0
         self._thread_session(f, "Thread", new=True)
@@ -926,131 +929,131 @@ class ModelToolsMixin:
             f.value = 0.0 if v["length"] >= whole - 1e-6 else v["length"]  # all of it follows the face
             f.thread = {**f.thread, "size": v["size"], "left": v["hand"] == "left", "lead_in": v["lead_in"] == "on"}
 
-        self._begin_session(title, items, f, new, apply)
+        self.win._begin_session(title, items, f, new, apply)
 
     def pushpull(self):
         """Push or pull the selected face: a flat one moves along its normal (the sides follow); a
         curved one moves out or in along its normal everywhere (an Offset face step)."""
-        if len(self.view.sel_faces) != 1:
-            QMessageBox.information(self, "↕️", "Select exactly one face.")
+        if len(self.win.view.sel_faces) != 1:
+            QMessageBox.information(self.win, "↕️", "Select exactly one face.")
             return
-        info = self.doc.mesh.faces[next(iter(self.view.sel_faces))]
+        info = self.win.doc.mesh.faces[next(iter(self.win.view.sel_faces))]
         if info.normal is None:
             sigs = self._picked_face_sigs()
-            self._value_session(Feature("offset_face", value=1.0, ref_sigs=sigs), "Push/pull (curved face)",
+            self.win._value_session(Feature("offset_face", value=1.0, ref_sigs=sigs), "Push/pull (curved face)",
                                 "Distance (+ out)", new=True, lo=-1e5, hi=1e5, nonzero=True)
             return
         f = Feature("pushpull", value=5.0, face=(tuple(map(float, info.center)), tuple(map(float, info.normal))))
-        self._value_session(f, "Push/pull", "Distance (+ out)", new=True, lo=-1e5, hi=1e5, nonzero=True)
+        self.win._value_session(f, "Push/pull", "Distance (+ out)", new=True, lo=-1e5, hi=1e5, nonzero=True)
 
     def on_extrude_commit(self, dist: float, center: tuple, normal: tuple):
         """Drag-to-extrude: commit a pushpull feature from the drag distance."""
-        self._value_feature = None
+        self.win._value_feature = None
         if abs(dist) < 0.01:
-            self.view.dismiss_value_box()
+            self.win.view.dismiss_value_box()
             return
         feature = Feature("pushpull", value=dist, face=(center, normal))
-        if self.commit(feature):
-            self._value_feature = feature
+        if self.win.commit(feature):
+            self.win._value_feature = feature
         else:
-            self.view.dismiss_value_box()
+            self.win.view.dismiss_value_box()
 
     def on_offset_commit(self, dist: float, face: int):
         """Push/pull on a curved face: it moves out (or in) by the drag distance along its normal
         everywhere (an Offset face step), the faces around it following."""
-        self._value_feature = None
-        m = self.doc.mesh
+        self.win._value_feature = None
+        m = self.win.doc.mesh
         if abs(dist) < 0.01 or m is None or not 0 <= face < len(m._face_shapes):
-            self.view.dismiss_value_box()
+            self.win.view.dismiss_value_box()
             return
-        sig = refs.face_signature(refs.Topology(self.doc.part), m._face_shapes[face])
+        sig = refs.face_signature(refs.Topology(self.win.doc.part), m._face_shapes[face])
         feature = Feature("offset_face", value=dist, ref_sigs=[sig])
-        if self.commit(feature):
-            self._value_feature = feature
+        if self.win.commit(feature):
+            self.win._value_feature = feature
         else:
-            self.view.dismiss_value_box()
+            self.win.view.dismiss_value_box()
 
     def on_value_edit(self, kind: str, value: float):
         """A size typed into the value box left on the model after a drag."""
-        f = self._value_feature
+        f = self.win._value_feature
         expected = {"extrude": ("pushpull", "extrude", "offset_face"), "fillet": ("fillet",), "chamfer": ("chamfer",)}.get(kind, ())
-        if f is None or f.kind not in expected or not any(x is f for x in self.doc.features):
-            self._value_feature = None  # gone (undo, delete, reload): nothing to edit
-            self.view.dismiss_value_box()
+        if f is None or f.kind not in expected or not any(x is f for x in self.win.doc.features):
+            self.win._value_feature = None  # gone (undo, delete, reload): nothing to edit
+            self.win.view.dismiss_value_box()
             return
-        scrub, self._scrub_prev = self._scrub_prev, None
+        scrub, self.win._scrub_prev = self.win._scrub_prev, None
         if scrub is not None and scrub[0] is not f:
             scrub = None
         prev = scrub[1] if scrub is not None else f.value
         if (kind in ("fillet", "chamfer") and value <= 1e-4) or abs(value) < 0.01:
-            self.statusBar().showMessage("Value too small", 5000)
+            self.win.statusBar().showMessage("Value too small", 5000)
             if scrub is not None:  # put back the size from before the scrub
                 f.value = prev
                 f.version += 1
-                self._undo.pop()
-                self.rebuild()
-            self.view.set_post_value(f.value)
+                self.win._undo.pop()
+                self.win.rebuild()
+            self.win.view.set_post_value(f.value)
             return
         if scrub is None:  # a scrub already saved the undo snapshot
-            self._push_undo()
+            self.win._push_undo()
         f.value = float(value)
         f.version += 1
-        self.rebuild()
-        idx = next(i for i, x in enumerate(self.doc.features) if x is f)
-        if idx in self.doc.errors:
-            msg = self.doc.errors[idx]
+        self.win.rebuild()
+        idx = next(i for i, x in enumerate(self.win.doc.features) if x is f)
+        if idx in self.win.doc.errors:
+            msg = self.win.doc.errors[idx]
             f.value = prev
             f.version += 1
-            self._undo.pop()
-            self.rebuild()
-            self.view.set_post_value(prev)
-            QMessageBox.warning(self, "Operation failed", msg)
+            self.win._undo.pop()
+            self.win.rebuild()
+            self.win.view.set_post_value(prev)
+            QMessageBox.warning(self.win, "Operation failed", msg)
         if f.kind == "fillet":
             f.result_edges = self._fillet_result_edges(f)
 
     def on_value_scrub(self, kind: str, value: float):
         """Live size while the value box left after a drag is scrubbed; on_value_edit finishes it."""
-        f = self._value_feature
+        f = self.win._value_feature
         expected = {"extrude": ("pushpull", "extrude", "offset_face"), "fillet": ("fillet",), "chamfer": ("chamfer",)}.get(kind, ())
-        if f is None or f.kind not in expected or not any(x is f for x in self.doc.features):
+        if f is None or f.kind not in expected or not any(x is f for x in self.win.doc.features):
             return
         if (kind in ("fillet", "chamfer") and value <= 1e-4) or abs(value) < 0.01:
             return
-        if self._scrub_prev is None or self._scrub_prev[0] is not f:
-            self._scrub_prev = (f, f.value)
-            self._push_undo()
+        if self.win._scrub_prev is None or self.win._scrub_prev[0] is not f:
+            self.win._scrub_prev = (f, f.value)
+            self.win._push_undo()
         f.value = float(value)
         f.version += 1
-        self.rebuild()
+        self.win.rebuild()
 
     def on_fillet_cancel(self):
         """Esc during a fillet drag: put the history back as it was before the drag."""
-        idx = self._fillet_live_idx
+        idx = self.win._fillet_live_idx
         if idx is None:
             return
-        f = self.doc.features[idx]
-        was_mod = self._fillet_is_mod
+        f = self.win.doc.features[idx]
+        was_mod = self.win._fillet_is_mod
         if was_mod:
-            f.value = float(self._fillet_mod_prev)
-            f.kind = self._fillet_mod_prev_kind or "fillet"
+            f.value = float(self.win._fillet_mod_prev)
+            f.kind = self.win._fillet_mod_prev_kind or "fillet"
             f.version += 1
         else:
-            self.doc.delete(idx)
-        if self._undo:
-            self._undo.pop()  # the snapshot pushed when the live preview started
-        self._fillet_live_idx = None
-        self._fillet_preview_r = None
-        self._fillet_is_mod = False
-        self._fillet_mod_prev = None
-        self._fillet_mod_prev_kind = None
-        self._fillet_preview_kind = None
-        self.rebuild()
+            self.win.doc.delete(idx)
+        if self.win._undo:
+            self.win._undo.pop()  # the snapshot pushed when the live preview started
+        self.win._fillet_live_idx = None
+        self.win._fillet_preview_r = None
+        self.win._fillet_is_mod = False
+        self.win._fillet_mod_prev = None
+        self.win._fillet_mod_prev_kind = None
+        self.win._fillet_preview_kind = None
+        self.win.rebuild()
         if was_mod:
             f.result_edges = self._fillet_result_edges(f)
 
     def _fillet_edge_dirs(self, mids: list) -> list:
         """Aligned unit directions of picked edges; curved edges have no direction."""
-        mesh = self.doc.mesh
+        mesh = self.win.doc.mesh
         if mesh is None:
             return []
         dirs = []
@@ -1075,7 +1078,7 @@ class ModelToolsMixin:
 
     def _fillet_edge_refs(self, mids: list) -> list:
         """Sampled path for each picked mesh edge, preserving selection order."""
-        mesh = self.doc.mesh
+        mesh = self.win.doc.mesh
         if mesh is None:
             return []
         refs = []
@@ -1110,12 +1113,12 @@ class ModelToolsMixin:
         separates one fillet's arcs from another's, so a drag on a rounded
         arc maps back to its own fillet feature.
         """
-        if f.kind != "fillet" or self.doc.mesh is None:
+        if f.kind != "fillet" or self.win.doc.mesh is None:
             return []
-        mids = [tuple(map(float, e.mid)) for e in self.doc.mesh.edges
+        mids = [tuple(map(float, e.mid)) for e in self.win.doc.mesh.edges
                 if len(e.polyline) > 2]
         if f.edge_refs:
-            fillets = [(i, feature) for i, feature in enumerate(self.doc.features)
+            fillets = [(i, feature) for i, feature in enumerate(self.win.doc.features)
                        if feature.kind == "fillet" and feature.edge_refs]
             target_index = next((i for i, feature in fillets if feature is f), None)
             result = []
@@ -1159,7 +1162,7 @@ class ModelToolsMixin:
         a saved model kept them forever.  Re-derive for all fillets on every
         rebuild and after load.
         """
-        for f in self.doc.features:
+        for f in self.win.doc.features:
             if f.kind == "fillet":
                 f.result_edges = self._fillet_result_edges(f)
 
@@ -1167,7 +1170,7 @@ class ModelToolsMixin:
         """Index of the fillet feature whose rounded edges contain `mid`, else None."""
         m = np.asarray(mid, float)
         best, best_d = None, 1e-4  # require an exact-ish match (within ~0.1mm)
-        for i, f in enumerate(self.doc.features):
+        for i, f in enumerate(self.win.doc.features):
             if f.kind != "fillet" or not f.result_edges:
                 continue
             for re in f.result_edges:
@@ -1190,65 +1193,65 @@ class ModelToolsMixin:
           value; dragging to ~0 removes the fillet.
         """
         mids = [tuple(map(float, m)) for m in mids]
-        self._value_feature = None
+        self.win._value_feature = None
         f = self._fillet_commit_feature(radius, mids, kind)
         # The value box stays on the model only if the feature exists at the dragged size.
-        if (f is not None and any(x is f for x in self.doc.features) and abs(f.value - radius) < 1e-9
+        if (f is not None and any(x is f for x in self.win.doc.features) and abs(f.value - radius) < 1e-9
                 and f.kind == kind):
-            self._value_feature = f
+            self.win._value_feature = f
         else:
-            self.view.dismiss_value_box()
+            self.win.view.dismiss_value_box()
 
     def _fillet_commit_feature(self, radius: float, mids: list, kind: str = "fillet"):
         """on_fillet_commit's work; returns the fillet/chamfer feature it made or edited, if any."""
-        if self._fillet_live_idx is not None:
-            idx = self._fillet_live_idx
-            f = self.doc.features[idx]
-            if self._fillet_is_mod:
+        if self.win._fillet_live_idx is not None:
+            idx = self.win._fillet_live_idx
+            f = self.win.doc.features[idx]
+            if self.win._fillet_is_mod:
                 if radius > 1e-4:
                     f.kind = kind
                     f.value = float(radius)
                     f.version += 1
-                    self.rebuild()
-                    if idx in self.doc.errors:
+                    self.win.rebuild()
+                    if idx in self.win.doc.errors:
                         # New size invalid: back to the pre-drag fillet.
-                        f.value = float(self._fillet_mod_prev or f.value)
-                        f.kind = self._fillet_mod_prev_kind or "fillet"
+                        f.value = float(self.win._fillet_mod_prev or f.value)
+                        f.kind = self.win._fillet_mod_prev_kind or "fillet"
                         f.version += 1
-                        self.rebuild()
+                        self.win.rebuild()
                         f.result_edges = self._fillet_result_edges(f)
-                        QMessageBox.warning(self, f"Edit {kind}", "Reverted (it failed at the new size).")
+                        QMessageBox.warning(self.win, f"Edit {kind}", "Reverted (it failed at the new size).")
                     else:
                         f.result_edges = self._fillet_result_edges(f)
                 else:
                     # Dragged to ~0: remove the fillet.
-                    self.doc.delete(idx)
-                    self.rebuild()
+                    self.win.doc.delete(idx)
+                    self.win.rebuild()
             else:
                 if radius > 1e-4:
                     f.kind = kind
                     f.value = float(radius)
                     f.version += 1
-                    self.rebuild()
-                    if idx in self.doc.errors:
-                        self.doc.delete(idx)
-                        self.rebuild()
+                    self.win.rebuild()
+                    if idx in self.win.doc.errors:
+                        self.win.doc.delete(idx)
+                        self.win.rebuild()
                     else:
                         f.result_edges = self._fillet_result_edges(f)
                 else:
-                    self.doc.delete(idx)
-                    self.rebuild()
-            self._fillet_live_idx = None
-            self._fillet_preview_r = None
-            self._fillet_is_mod = False
-            self._fillet_mod_prev = None
-            self._fillet_mod_prev_kind = None
-            self._fillet_preview_kind = None
+                    self.win.doc.delete(idx)
+                    self.win.rebuild()
+            self.win._fillet_live_idx = None
+            self.win._fillet_preview_r = None
+            self.win._fillet_is_mod = False
+            self.win._fillet_mod_prev = None
+            self.win._fillet_mod_prev_kind = None
+            self.win._fillet_preview_kind = None
             return f
         if radius > 1e-4:
             feature = Feature(kind, value=float(radius), edges=mids,
                               edge_dirs=self._fillet_edge_dirs(mids), edge_refs=self._fillet_edge_refs(mids))
-            if self.commit(feature):
+            if self.win.commit(feature):
                 feature.result_edges = self._fillet_result_edges(feature)
                 return feature
         return None
@@ -1266,45 +1269,45 @@ class ModelToolsMixin:
         result_edges so the next drag can find it again.
         """
         mids = [tuple(map(float, m)) for m in mids]
-        if self._fillet_live_idx is None:
-            self._push_undo()  # remember the pre-drag history
+        if self.win._fillet_live_idx is None:
+            self.win._push_undo()  # remember the pre-drag history
             mod_idx = self._find_fillet_by_edge(mids[0])
             if mod_idx is not None:
-                self._fillet_live_idx = mod_idx
-                self._fillet_is_mod = True
-                self._fillet_mod_prev = self.doc.features[mod_idx].value
-                self._fillet_mod_prev_kind = self.doc.features[mod_idx].kind
+                self.win._fillet_live_idx = mod_idx
+                self.win._fillet_is_mod = True
+                self.win._fillet_mod_prev = self.win.doc.features[mod_idx].value
+                self.win._fillet_mod_prev_kind = self.win.doc.features[mod_idx].kind
             else:
-                self._fillet_live_idx = self.doc.add(Feature(kind, value=float(radius), edges=mids,
+                self.win._fillet_live_idx = self.win.doc.add(Feature(kind, value=float(radius), edges=mids,
                                                              edge_dirs=self._fillet_edge_dirs(mids),
                                                              edge_refs=self._fillet_edge_refs(mids)))
-            self._fillet_preview_r = None
-        elif (self._fillet_preview_r is not None and abs(radius - self._fillet_preview_r) < 0.05
-              and kind == self._fillet_preview_kind):
+            self.win._fillet_preview_r = None
+        elif (self.win._fillet_preview_r is not None and abs(radius - self.win._fillet_preview_r) < 0.05
+              and kind == self.win._fillet_preview_kind):
             return  # not worth a rebuild this frame
-        f = self.doc.features[self._fillet_live_idx]
+        f = self.win.doc.features[self.win._fillet_live_idx]
         f.kind = kind
         f.value = float(radius)
         f.version += 1
-        sel_edges = set(self.view.sel_edges)
-        sel_faces = set(self.view.sel_faces)
-        self.rebuild()  # runs the kernel + refresh (clears selection); re-apply it
-        self.view.sel_edges = sel_edges
-        self.view.sel_faces = sel_faces
-        if self._fillet_is_mod:
+        sel_edges = set(self.win.view.sel_edges)
+        sel_faces = set(self.win.view.sel_faces)
+        self.win.rebuild()  # runs the kernel + refresh (clears selection); re-apply it
+        self.win.view.sel_edges = sel_edges
+        self.win.view.sel_faces = sel_faces
+        if self.win._fillet_is_mod:
             f.result_edges = self._fillet_result_edges(f)
-        self._fillet_preview_r = radius
-        self._fillet_preview_kind = kind
+        self.win._fillet_preview_r = radius
+        self.win._fillet_preview_kind = kind
 
     def _edge_feature(self, kind):
-        if not self.view.sel_edges:
-            QMessageBox.information(self, kind.title(), "Select one or more edges first (Ctrl+click for several).")
+        if not self.win.view.sel_edges:
+            QMessageBox.information(self.win, kind.title(), "Select one or more edges first (Ctrl+click for several).")
             return
-        mids = [tuple(map(float, self.doc.mesh.edges[i].mid)) for i in sorted(self.view.sel_edges)]
+        mids = [tuple(map(float, self.win.doc.mesh.edges[i].mid)) for i in sorted(self.win.view.sel_edges)]
         dirs = self._fillet_edge_dirs(mids) if kind == "fillet" else []
         refs = self._fillet_edge_refs(mids) if kind == "fillet" else []
         f = Feature(kind, value=1.0, edges=mids, edge_dirs=dirs, edge_refs=refs)
-        self._value_session(f, kind.title(), "Radius" if kind == "fillet" else "Size", new=True, lo=1e-4, hi=1e4)
+        self.win._value_session(f, kind.title(), "Radius" if kind == "fillet" else "Size", new=True, lo=1e-4, hi=1e4)
 
     def fillet(self):
         self._edge_feature("fillet")
