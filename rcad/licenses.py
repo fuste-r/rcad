@@ -20,7 +20,8 @@ import sys
 # what rCad itself asks for (pyproject.toml's dependencies)
 REQUIREMENTS = ["PySide6", "build123d", "PyOpenGL", "numpy", "py-slvs"]
 
-# package -> (licence as reviewed, what it means for a distributed rCad):
+# package -> (licence as reviewed (or a tuple of the ways its versions state it), what it means for a
+# distributed rCad):
 #   "permissive" (keep the notice), "weak copyleft" (LGPL/MPL: keep it replaceable, offer its source),
 #   "strong copyleft" (GPL: the whole program, when distributed with it, under GPL-3.0-compatible terms)
 REVIEWED = {
@@ -29,6 +30,8 @@ REVIEWED = {
     "shiboken6": ("LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only", "weak copyleft"),
     "pyside6-essentials": ("LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only", "weak copyleft"),
     "pyside6-addons": ("LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only", "weak copyleft"),
+    "pyside6-pdf": ("LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only", "weak copyleft"),
+    "pyside6-webengine": ("LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only", "weak copyleft"),
     "certifi": ("MPL-2.0", "weak copyleft"),
     "build123d": ("Apache-2.0", "permissive"),
     "cadquery-ocp-novtk": ("Apache-2.0", "permissive"),  # (bundles OpenCascade: LGPL-2.1 + exception)
@@ -40,7 +43,7 @@ REVIEWED = {
     "requests": ("Apache-2.0", "permissive"),
     "threejs-materials": ("Apache-2.0", "permissive"),
     "packaging": ("Apache-2.0 OR BSD-2-Clause", "permissive"),
-    "bd-materials": ("not stated", "permissive"),  # (none in its package: see LICENSES.md)
+    "bd-materials": (("not stated", "Apache-2.0"), "permissive"),  # (0.2.4 states none; its repository and 0.2.6: Apache-2.0)
     "numpy": ("BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0", "permissive"),
     "pyopengl": ("BSD", "permissive"),
     "scipy": ("BSD", "permissive"),
@@ -48,7 +51,7 @@ REVIEWED = {
     "sympy": ("BSD", "permissive"),
     "mpmath": ("BSD", "permissive"),
     "ipython": ("BSD-3-Clause", "permissive"),
-    "ipython-pygments-lexers": ("BSD", "permissive"),
+    "ipython-pygments-lexers": (("BSD", "BSD-3-Clause"), "permissive"),
     "traitlets": ("BSD-3-Clause", "permissive"),
     "matplotlib-inline": ("BSD-3-Clause", "permissive"),
     "prompt-toolkit": ("BSD", "permissive"),
@@ -183,6 +186,12 @@ def dependencies(roots=REQUIREMENTS) -> dict[str, tuple[str, str]]:
     return found
 
 
+def reviewed_as(k: str) -> tuple[str, ...]:
+    """The ways package k's licence may be stated, as reviewed."""
+    lic = REVIEWED[k][0]
+    return lic if isinstance(lic, tuple) else (lic,)
+
+
 def unreviewed(found: dict | None = None) -> list[str]:
     """What isn't on the reviewed list, or has a licence other than the one reviewed."""
     found = dependencies() if found is None else found
@@ -190,8 +199,8 @@ def unreviewed(found: dict | None = None) -> list[str]:
     for k, (version, lic) in sorted(found.items()):
         if k not in REVIEWED:
             out.append(f"{k} {version}: {lic} (not reviewed)")
-        elif REVIEWED[k][0] != lic:
-            out.append(f"{k} {version}: {lic} (reviewed as {REVIEWED[k][0]})")
+        elif lic not in reviewed_as(k):
+            out.append(f"{k} {version}: {lic} (reviewed as {' or '.join(reviewed_as(k))})")
     return out
 
 
@@ -203,9 +212,13 @@ TEXTS = {
     "shiboken6": ["LGPL-3.0-only", "GPL-3.0"],
     "pyside6-essentials": ["LGPL-3.0-only", "GPL-3.0"],
     "pyside6-addons": ["LGPL-3.0-only", "GPL-3.0"],
+    "pyside6-pdf": ["LGPL-3.0-only", "GPL-3.0"],
+    "pyside6-webengine": ["LGPL-3.0-only", "GPL-3.0"],
     # OCP's bindings are Apache-2.0; the OpenCascade inside is LGPL-2.1 with the Open CASCADE exception
     "cadquery-ocp-novtk": ["Apache-2.0", "LGPL-2.1-only", "OCCT-exception-1.0"],
     "cadquery-ocp-proxy": ["Apache-2.0"],
+    "bd-materials": ["bd-materials-LICENSE"],  # (Apache-2.0, from its repository)
+    "pyopengl": ["PyOpenGL-license"],  # (BSD, from its source distribution)
 }
 SOURCES = {  # where the source of the copyleft parts is
     "rcad": "https://github.com/fuste-r/rcad (the tag or commit this build was made from)",

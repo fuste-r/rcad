@@ -11,7 +11,6 @@ from PySide6.QtWidgets import QApplication, QPushButton
 from rcad import about, licenses
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-KNOWN_GAPS = {"bd-materials", "cadquery-ocp-novtk", "pyopengl"}  # (LICENSES.md: to settle before a release)
 
 
 def load(name):
@@ -24,8 +23,10 @@ def load(name):
 def test_a_build_carries_every_licence_text_it_can_and_names_the_rest(tmp_path):
     dest = str(tmp_path / "licenses")
     missing = licenses.collect(dest, ROOT)
-    assert {m.split(":")[0].split(" ")[0] for m in missing} == KNOWN_GAPS
-    assert any("OCCT-exception-1.0" in m for m in missing)
+    assert missing == []
+    assert "OCCT-exception-1.0.txt" in os.listdir(os.path.join(dest, "cadquery-ocp-novtk"))
+    assert "bd-materials-LICENSE.txt" in os.listdir(os.path.join(dest, "bd-materials"))
+    assert "PyOpenGL-license.txt" in os.listdir(os.path.join(dest, "pyopengl"))
     with open(os.path.join(dest, "rcad", "LICENSE"), encoding="utf-8") as fh:
         assert "GNU GENERAL PUBLIC LICENSE" in fh.read(200)
     assert os.path.exists(os.path.join(dest, "rcad", "LICENSES.md"))
@@ -51,10 +52,12 @@ def test_the_standard_texts_are_there_and_whole():
         assert text.startswith(first) and len(text) > 5000
 
 
-def test_a_release_build_stops_on_missing_licences(capsys):
+def test_a_release_build_stops_on_missing_licences(capsys, monkeypatch):
     build = load("build")
+    assert build.check_licences(dev=False) == []  # (every text is there)
+    monkeypatch.setitem(licenses.TEXTS, "pyopengl", ["No-such-licence"])
     problems = build.check_licences(dev=False)
-    assert len(problems) == len(KNOWN_GAPS)
+    assert len(problems) == 1 and "No-such-licence" in problems[0]
     assert "A release build needs these settled first" in capsys.readouterr().out
     assert build.platform_name().count("-") >= 1 and build.version() == "0.1.0"
 

@@ -17,9 +17,9 @@ This is an engineering review, not legal advice.
 - **Everything else is compatible with that.** The rest is permissive (Apache-2.0, BSD, MIT, ISC,
   PSF) or weak copyleft (LGPL-3.0 for Qt/PySide6, LGPL-2.1 with an exception for OpenCascade,
   MPL-2.0 for certifi). All of these can go into a GPL-3.0 program.
-- **One package states no licence.** `bd-materials` (pulled in and imported by build123d) has no
-  licence in its metadata and no licence file. Check its repository
-  (github.com/bernhard-42/bd_materials) or ask its author before shipping it.
+- **One package states no licence in its wheel.** `bd-materials` (pulled in and imported by
+  build123d) has none in its metadata and no licence file, but its repository
+  (github.com/bernhard-42/bd_materials) is Apache-2.0 with a LICENSE file; builds carry that file.
 
 ## Choosing rCad's licence
 
@@ -44,7 +44,7 @@ GPL-3.0-or-later was chosen (5 December 2026). The options that were weighed:
 
 | Package | Licence | Notes |
 |---|---|---|
-| PySide6, Shiboken6 6.12 (Qt 6) | LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only | A GPL-3.0 rCad can use them under the GPL-3.0; under the LGPL, Qt's libraries must stay replaceable |
+| PySide6, Shiboken6 6.12 (Qt 6; with pyside6-essentials, pyside6-addons, pyside6-pdf and pyside6-webengine from PyPI) | LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only | A GPL-3.0 rCad can use them under the GPL-3.0; under the LGPL, Qt's libraries must stay replaceable |
 | OpenCascade 8.0.1 (inside cadquery-ocp-novtk) | LGPL-2.1 with the OCCT exception | The wheel's own licence (Apache-2.0) covers only the OCP bindings |
 | certifi | MPL-2.0 | Ship it unchanged and say where its source is |
 
@@ -65,7 +65,7 @@ pyparsing (MIT).
 
 | Package | Notes |
 |---|---|
-| bd-materials 0.2.4 | No licence in the package. Needed by build123d and loaded at start, so a build would ship it |
+| bd-materials 0.2.4 | (0.2.6 states Apache-2.0 itself.) No licence in the 0.2.4 package; its repository's LICENSE is Apache-2.0 (copied into `packaging/licenses/`, and into builds) |
 
 ### Native libraries inside the OpenCascade wheel
 
@@ -93,13 +93,9 @@ build's `licenses/` folder (rCad's, each package's own files, and from `packagin
 standard LGPL-3.0, LGPL-2.1, Apache-2.0 and MPL-2.0 texts for packages whose wheels carry none),
 writes `THIRD-PARTY.txt` and `SOURCE.txt`, keeps Qt and OpenCascade as separate libraries (a
 one-folder build), and the app's ℹ About window names them. A release build stops while any text is
-missing. Three are missing now, so only `--dev` builds can be made until they are settled:
-
-| Missing | What to do |
-|---|---|
-| bd-materials: no licence at all | Ask its author to add one (github.com/bernhard-42/bd_materials), or find it |
-| The Open CASCADE LGPL exception (version 1.0) | Put its exact text, from OpenCascade's source (`OCCT_LGPL_EXCEPTION.txt`), in `packaging/licenses/OCCT-exception-1.0.txt` |
-| PyOpenGL's BSD notice: its wheel has none | Put its `license.txt` from PyOpenGL's source in `packaging/licenses/` and name it in `TEXTS` in `rcad/licenses.py` |
+missing. None is missing now: the texts the wheels leave out (the Open CASCADE exception,
+bd-materials' Apache-2.0 LICENSE, PyOpenGL's BSD notice) were taken from their sources into
+`packaging/licenses/` (its README says from where).
 
 Publish each build next to the source it was made from (a release on the same tag): that is how
 `SOURCE.txt` offers the source (GPL-3.0 §6(d)).
@@ -115,4 +111,5 @@ These apply to every build that includes libslvs, Qt and OpenCascade:
    build does this; don't link them statically.
 4. Say in the app or its documentation that it uses Qt, OpenCascade and SolveSpace, under which
    licences, and where their source is.
-5. Settle bd-materials first: find its licence, or have the author add one.
+5. The Open CASCADE exception asks for a prominent notice that rCad uses Open CASCADE Technology:
+   the About window and the README say so.
