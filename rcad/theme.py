@@ -62,13 +62,20 @@ def apply_choice(choice: str) -> Theme:
         _SYSTEM["style"] = QApplication.style().objectName()
         _SYSTEM["palette"] = QApplication.palette()
     if choice == "system":
-        QApplication.setStyle(_SYSTEM["style"])
-        QApplication.setPalette(_SYSTEM["palette"])
+        _set(_SYSTEM["style"], _SYSTEM["palette"])
         return DARK if _SYSTEM["palette"].window().color().lightness() < 128 else LIGHT
     theme = THEMES[choice]
-    QApplication.setStyle("Fusion")
-    QApplication.setPalette(qt_palette(theme))
+    _set("Fusion", qt_palette(theme))
     return theme
+
+
+def _set(style: str, palette: QPalette):
+    """The application's style and palette, changed only if they differ: changing either restyles
+    every widget of every window, which is slow with many open (each new window applies the theme)."""
+    if QApplication.style().objectName().lower() != style.lower():
+        QApplication.setStyle(style)
+    if QApplication.palette() != palette:
+        QApplication.setPalette(palette)
 
 
 def qt_palette(theme: Theme) -> QPalette:
