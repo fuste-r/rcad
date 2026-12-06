@@ -10,12 +10,26 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Callable
 
-from PySide6.QtCore import QEvent, QObject, Qt, Signal
+from PySide6.QtCore import QEvent, QObject, QSize, Qt, Signal
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QSlider, QToolButton,
                                QWidget)
 
+from . import icons
 from .units import Unit
 from .value_box import ANGLE_STEP, SCRUB_START_PX, NumberField
+
+
+WHITE, BLUE = "#ffffff", "#8fc1ff"  # (icons over the bar's dark glass, whatever the theme)
+
+
+def set_button_text(b, text: str):
+    """A button's text with its drawn icon in place of the symbol it starts with ("▶ Play" → ▶ icon,
+    "Play"); text without an icon is shown as it is. The text given is kept as its "label"."""
+    b.setProperty("label", text)
+    name = icons.for_action(text)
+    b.setText(icons.label(text) if name else text)
+    b.setIcon(icons.icon(name, WHITE, BLUE) if name else QIcon())
 
 
 @dataclass
@@ -158,7 +172,8 @@ class ToolSettingsBar(QFrame):
         first = None
         for item in items:
             if isinstance(item, Button):
-                b = QPushButton(item.label, self)
+                b = QPushButton(self)
+                set_button_text(b, item.label)
                 b.setToolTip(item.tip or item.label)
                 b.clicked.connect(lambda _=False, run=item.run: run())
                 self.buttons[item.key] = b
@@ -197,7 +212,9 @@ class ToolSettingsBar(QFrame):
                     b.setToolTip("Click to pick one")
                     m = QMenu(b)
                     for value, word in item.options:
-                        m.addAction(word, lambda k=item.key, v=value: (self._set_choice(k, v), self._changed()))
+                        a = m.addAction(word, lambda k=item.key, v=value: (self._set_choice(k, v), self._changed()))
+                        if isinstance(value, str) and value in icons.CHOICES:
+                            a.setIcon(icons.icon(icons.CHOICES[value]))
                     b.setMenu(m)
                 else:
                     b.setToolTip("Click to switch: " + " / ".join(word for _v, word in item.options))
@@ -211,10 +228,14 @@ class ToolSettingsBar(QFrame):
         self._layout.addWidget(self.error_label)
         self.tick = QToolButton(self)
         self.tick.setText("✓")
+        self.tick.setIcon(icons.icon("ok", WHITE, BLUE))
+        self.tick.setIconSize(QSize(20, 20))
         self.tick.setToolTip("Done (Enter)")
         self.tick.clicked.connect(self.finish)
         self.cross = QToolButton(self)
         self.cross.setText("✕")
+        self.cross.setIcon(icons.icon("cancel", WHITE, BLUE))
+        self.cross.setIconSize(QSize(20, 20))
         self.cross.setToolTip("Cancel (Esc)")
         self.cross.clicked.connect(self.cancel)
         self._layout.addWidget(self.tick)
@@ -359,6 +380,8 @@ class ToolSettingsBar(QFrame):
         b, item = self.choices[key]
         item.current = value
         b.setText(dict(item.options)[value])
+        name = icons.CHOICES.get(value) if isinstance(value, str) else None
+        b.setIcon(icons.icon(name, WHITE, BLUE) if name else QIcon())
 
     def _update_tick(self, *_):
         if self.active:

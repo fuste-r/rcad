@@ -11,7 +11,7 @@ from PySide6.QtGui import QColor, QFont, QImage, QPainter
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QRubberBand, QToolButton, QWidget
 
-from . import datum, display, gimbal, navigation, viewcube
+from . import datum, display, gimbal, icons, navigation, viewcube
 from .camera import Camera, FOV_TAN, point_segment_dist, ray_plane, ray_triangles
 from .kernel import MeshData
 from .sketch import Sketch
@@ -43,6 +43,8 @@ class OperationButtons(QWidget):
         for key, text in self.CHOICES:
             b = QToolButton(self)
             b.setText(text)
+            b.setIcon(icons.icon(icons.CHOICES[key]))
+            b.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
             b.setCheckable(True)
             b.setFocusPolicy(Qt.NoFocus)
             b.setToolTip({"add": "Join it to the bodies it touches", "cut": "Take it away from the bodies",

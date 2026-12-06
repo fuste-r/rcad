@@ -6,7 +6,7 @@ import numpy as np
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import QMenu
 
-from . import datum, mass, measure, refs, sketch_measure
+from . import datum, icons, mass, measure, refs, sketch_measure
 from .camera import ray_plane
 
 
@@ -665,7 +665,9 @@ class Selection:
             for label, slot, tip in group:
                 if label == "🗑":
                     label = "🗑 Delete"
-                a = menu.addAction(label)
+                name = icons.for_action(label)
+                a = menu.addAction(icons.icon(name), icons.label(label)) if name else menu.addAction(label)
+                a.setData(label)
                 a.setToolTip(tip)
                 a.triggered.connect(lambda _=False, s=slot: s())
         self.win.selection_menu = menu

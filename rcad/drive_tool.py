@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 
 from . import drive
 from .kernel import JOINTS, interference
-from .tool_bar import Button, Choice, Number
+from .tool_bar import Button, Choice, Number, set_button_text
 
 PLAY_MS = 40  # between frames while playing
 PLAY_FRAMES = 60  # frames from one end to the other
@@ -111,14 +111,14 @@ class DriveTool:
             self.timer.start()
             b = self.win.tool_bar.buttons.get("play")
             if b is not None:
-                b.setText("⏸ Stop")
+                set_button_text(b, "⏸ Stop")
 
     def stop(self):
         was = self.timer.isActive()
         self.timer.stop()
         b = self.win.tool_bar.buttons.get("play")
         if b is not None:
-            b.setText("▶ Play")
+            set_button_text(b, "▶ Play")
         if was and self.active():
             self._check_now()
 

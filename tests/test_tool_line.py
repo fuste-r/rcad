@@ -140,3 +140,35 @@ def test_the_theme_recolours_the_icons_and_panels(qapp, monkeypatch):
     w.features.setCurrentRow(1)
     assert not w.features.item(1).icon().isNull()
     assert "Extrude" in w.step_info.text() and "Built from" in w.step_info.text()
+
+
+def test_the_right_click_menu_and_the_settings_bar_have_icons_too(qapp, monkeypatch):
+    w = _window(monkeypatch)
+    w.new_sketch()
+    w.sketch.add_rect(0, 0, 40, 30)
+    w.sketch.solve()
+    w.finish_sketch()
+    w.extrude()
+    w.tool_bar.finish()
+    from rcad.tool_bar import Choice
+    bar = w.tool_bar
+    bar.begin("Try", [Choice("mode", "Operation", w.model_tools.EXTRUDE_MODES, "auto")],
+              lambda v: None, lambda: None, lambda: None)
+    button, item = bar.choices["mode"]
+    assert not bar.tick.icon().isNull() and not bar.cross.icon().isNull()
+    assert button.icon().isNull()  # (Auto: a word only)
+    shown = {}
+    for _ in range(3):  # each operation with its own icon
+        bar._cycle("mode")
+        shown[item.current] = button.icon().pixmap(20, 20).toImage()
+    assert set(shown) == {"add", "cut", "new"} and not button.icon().isNull()
+    assert shown["add"] != shown["cut"] and shown["cut"] != shown["new"]
+    bar.end()
+    # the selection's tools: every one with an icon, its name without the symbol
+    top = next(i for i, f in enumerate(w.doc.mesh.faces) if f.normal is not None and f.normal[2] > 0.9)
+    w.view.sel_faces = {top}
+    assert w.selector._open_selection_menu(500, 350)
+    acts = [a for a in w.selection_menu.actions() if not a.isSeparator()]
+    assert acts and all(not a.icon().isNull() for a in acts)
+    assert all(a.text() == icons.label(a.data()) for a in acts)
+    assert all(icons.for_action(l) in icons.ICONS for l in ["📏 Scale", "━ Normal geometry", "⟀ Tilt", "⏸ Stop"])

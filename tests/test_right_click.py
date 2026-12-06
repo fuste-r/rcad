@@ -36,7 +36,7 @@ def _right(w, p):
 
 
 def _menu(w):
-    return [a.text() for a in w.selection_menu.actions() if not a.isSeparator()]
+    return [a.data() for a in w.selection_menu.actions() if not a.isSeparator()]
 
 
 def _sketching():
@@ -93,7 +93,7 @@ def test_right_click_on_sketch_geometry_offers_its_tools(qapp, quiet):
     assert w.view.sketch_sel == {("l", 0)} and w.mode == "sketch"
     assert _menu(w) == ["Distance", "Horizontal", "Vertical", "┄ Construction", "⧉ Offset", "✥ Move", "⁂ Pattern", "🗑 Delete"]
     n = len(w.sketch.lines)
-    next(a for a in w.selection_menu.actions() if a.text() == "🗑 Delete").trigger()
+    next(a for a in w.selection_menu.actions() if a.data() == "🗑 Delete").trigger()
     assert len(w.sketch.lines) == n - 1
 
 

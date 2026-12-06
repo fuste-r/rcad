@@ -90,6 +90,22 @@ ICONS: dict[str, str] = {
                    + _p("M9 6 3 18h6z") + _p("M15 6l6 12h-6z", _AF),
     "split": _p("M4 8h16v10H4z") + _p("M14 4l-4 18", _A),
     "combine": _c(9, 12, 6) + _c(15, 12, 6, _AF),
+    "union": _p("M9 6a6 6 0 1 0 3 11.2A6 6 0 1 0 12 6.8 6 6 0 0 0 9 6z", _AF),
+    "subtract": _p("M12 6.8A6 6 0 1 0 12 17.2 6 6 0 0 1 12 6.8z", _AF) + _c(15, 12, 6),
+    "intersect": _c(9, 12, 6) + _c(15, 12, 6) + _p("M12 6.8a6 6 0 0 1 0 10.4 6 6 0 0 1 0-10.4z", _AF),
+    "scale": _p("M4 20V10h10v10z") + _p("M4 10 4 4h16v16h-6", 'fill="none" stroke="F" stroke-width="1.4" stroke-dasharray="2 2"')
+             + _p("M11 13l8-8M14 5h5v5", _A),
+    "ok": _p("M5 12.5l4.5 4.5L19 7", _A),
+    "cancel": _p("M6 6l12 12M18 6 6 18"),
+    "normal": _p("M4 20 20 4") + _c(4, 20, 1.6, _AFS) + _c(20, 4, 1.6, _AFS),
+    "add": _p("M12 5v14M5 12h14", _A),
+    "cut": _c(6, 17, 3) + _c(18, 17, 3) + _p("M8 15 17 4M16 15 7 4", _A),
+    "new_body": _p(BOX) + _p("M17 3v6M14 6h6", _A),
+    "copy": _p("M8 8h12v12H8z") + _p("M4 16V4h12", _A),
+    "play": _p("M7 4v16l13-8z", _AF),
+    "pause": _p("M7 5h3v14H7zM14 5h3v14h-3z", _AF),
+    "flip": _p("M12 3v18", 'fill="none" stroke="F" stroke-width="1.4" stroke-dasharray="2 2"')
+            + _p("M9 7 4 12l5 5V7z") + _p("M15 7l5 5-5 5V7z", _AF),
     "delete": _p("M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13") + _p("M10 11v6M14 11v6", _A),
     # construction
     "plane": _p("M3 15l9-6 9 6-9 6z", _AF) + _p("M12 15V3", _S),
@@ -174,6 +190,7 @@ ICONS: dict[str, str] = {
 
 # a tool's name (as its action shows it) → its icon; the emoji keep model and sketch tools apart
 BY_TEXT = {
+    "⟳ Sweep": "interference", "▶ Play": "play", "⏸ Stop": "pause",
     "✏️ On XY (floor)": "sketch_xy", "✏️ On XZ (front)": "sketch_xz", "✏️ On YZ (side)": "sketch_yz",
     "✏️ On selected face": "sketch_face", "✏️ Sketch on plane": "sketch_plane",
     "⇈ Extrude": "extrude", "⟳ Revolve": "revolve", "↝ Sweep": "sweep", "⌁ Loft": "loft",
@@ -235,9 +252,14 @@ def label(text: str) -> str:
 # tools named without their symbol (the quick buttons' "Sketch", "Push/Pull"…) → icons, beyond BY_TEXT's
 MORE_LABELS = {"sketch": "sketch_face", "delete": "delete", "push/pull": "pushpull", "offset": "offset_face",
                "mirror": "mirror_body", "split": "split", "material…": "rendered", "colour…": "smooth",
-               "isolate": "fit", "see-through": "shaded", "mass…": "mass", "joint": "joint", "union": "combine",
-               "subtract": "combine", "intersect": "combine", "move": "move", "pattern": "pattern",
-               "extrude": "extrude", "revolve": "revolve", "loop": "select", "tangent chain": "select"}
+               "isolate": "fit", "see-through": "shaded", "mass…": "mass", "joint": "joint", "union": "union",
+               "subtract": "subtract", "intersect": "intersect", "move": "move", "pattern": "pattern",
+               "extrude": "extrude", "revolve": "revolve", "loop": "select", "tangent chain": "select",
+               "curve": "curve", "edit image": "ref_image", "edit text": "text", "flush": "flush",
+               "normal geometry": "normal", "scale": "scale", "slide": "slide", "tilt": "tilt", "play": "play"}
+# the settings bar's choice words → icons (their value first: "add", "cut"…; else their word)
+CHOICES = {"add": "add", "cut": "cut", "new": "new_body", "union": "union", "subtract": "subtract",
+           "intersect": "intersect", "move": "move", "copy": "copy", "keep": "copy"}
 _BY_LABEL: dict[str, str] = {}
 
 
@@ -291,4 +313,4 @@ def colours_for(dark: bool) -> tuple[str, str]:
     return ("#e3e5ea", "#5aa2f0") if dark else (FG, ACC)
 
 
-__all__ = ["ICONS", "BY_TEXT", "BY_KIND", "icon", "label", "for_action", "set_colours", "colours_for"]
+__all__ = ["ICONS", "BY_TEXT", "BY_KIND", "CHOICES", "icon", "label", "for_action", "set_colours", "colours_for"]

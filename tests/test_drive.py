@@ -105,12 +105,12 @@ def test_driving_with_the_slider_playing_and_sweeping(w):
     assert bool(w.drive_tool.overlaps) != overlapping_at_90  # (one way it digs in, the other it lies down)
     # play: a few frames move it on from -90, turning back at the end
     w.drive_tool.toggle_play()
-    assert w.drive_tool.timer.isActive() and bar.buttons["play"].text() == "⏸ Stop"
+    assert w.drive_tool.timer.isActive() and bar.buttons["play"].property("label") == "⏸ Stop"
     for _ in range(3):
         w.drive_tool._tick()
     assert f.angle == pytest.approx(-90.0 + 3 * 180.0 / 60)
     w.drive_tool.toggle_play()
-    assert not w.drive_tool.timer.isActive() and bar.buttons["play"].text() == "▶ Play"
+    assert not w.drive_tool.timer.isActive() and bar.buttons["play"].property("label") == "▶ Play"
     # sweep: says where they overlap, and leaves the joint where it was
     lines = w.drive_tool.run_sweep()
     assert lines[0].startswith("Turning -90° to 90°:") and "overlap at" in lines[1]

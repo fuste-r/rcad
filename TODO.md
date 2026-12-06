@@ -130,7 +130,7 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 - [ ] Macros as history steps: a script that builds its shape again on every rebuild, with the variables at hand.
 
 - [x] Rework the window: a ribbon of tabs along the top (every tool a labelled button with its icon, the sketch's own tabs while sketching), one set of drawn icons for light and dark, a History panel with each step's icon and the picked step's details, and a refreshed light and dark look.
-- [ ] Icons for the selection's right-click menu and the settings bar's choices (they still use the emoji).
+- [x] Icons for the selection's right-click menu and the settings bar's choices and buttons.
 
 ## Foundations and release readiness
 
