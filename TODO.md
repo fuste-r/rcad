@@ -124,7 +124,7 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 - [x] Replace immediate-mode OpenGL rendering of the model with buffered geometry and shaders (vertex, normal, colour and index buffers; edges as one multi-draw; per-pixel lighting; falls back to the old way), keeping selection and overlays as they were.
 - [x] Move the overlays (sketch geometry, previews, grid, plane outlines, gimbals) onto buffers too: gathered with numpy and drawn a batch at a time.
 - [x] Picking on the graphics card for big models (a triangle-number buffer read back once a view; the hit worked out exactly from the triangles round the pointer).
-- [ ] Pick edges and corners on the graphics card too, and pick through a section's cut on the card (both still use numpy).
+- [x] Pick edges and corners on the graphics card too (a buffer of the edges and corners that can be seen), and pick through a section's cut on the card.
 - [x] Split the large application module into focused UI, interaction, and document modules without changing behavior (mixins on MainWindow: `constraints`, `selection`, `model_tools`, `sessions`, `files`, `dialogs`).
 - [x] The sketch editor is an object of its own (`sketch_editor.SketchEditor`, `MainWindow.sketcher`): it holds what is being drawn and reaches the window through `win`; the window keeps its commands as one-line calls and `tool`/`pending` as properties.
 - [x] Constraints are an object of their own too (`constraints.ConstraintEditor`, `MainWindow.constraint_editor`), with the mirror (symmetry) state; the window keeps its commands as one-line calls.

@@ -58,6 +58,65 @@ def compare_picks(v):
     return out
 
 
+def compare_edges(v):
+    """Corners and edges picked on the card (EdgeMap) and the old way: on and beside every edge and
+    corner, shaded and in wireframe, with a body hidden and with a section on; and faces picked
+    through a section's cut."""
+    import numpy as np
+    w, h = v.width(), v.height()
+
+    def spots():
+        out = []
+        for e in v.mesh.edges:
+            q = v.camera.project(np.asarray(e.polyline, float), w, h)
+            for k in range(0, max(len(q) - 1, 1), max((len(q) - 1) // 3, 1)):
+                a, b = q[k], q[min(k + 1, len(q) - 1)]
+                if np.isnan(a).any() or np.isnan(b).any():
+                    continue
+                m = (a + b) / 2
+                d = b - a
+                n = np.array([-d[1], d[0]]) / max(float(np.linalg.norm(d)), 1e-9)
+                out += [tuple(m), tuple(m + 3 * n), tuple(m - 5 * n)]
+        for s in v.camera.project(np.asarray(v.mesh.points, float), w, h):
+            if not np.isnan(s).any():
+                out += [tuple(s), tuple(s + (2.0, 1.0))]
+        return [(x, y) for x, y in out if 0 <= x < w and 0 <= y < h]
+
+    out = {"tried": 0, "found": 0, "differ": 0, "faces_differ": 0, "face_hits": 0}
+    cases = [("shaded", set(), None), ("wireframe", set(), None), ("shaded", {1}, None),
+             ("shaded", set(), {"origin": [20.0, 15.0, 5.0], "normal": [0.0, -1.0, 0.0]})]
+    for style, hide, cut in cases:
+        v.set_display(style)
+        v.set_looks({}, hide)
+        v.section = cut
+        pts = spots()
+        v.gpu_pick_min = 0
+        card = [v.pick_corner_or_edge(x, y) for x, y in pts]
+        v.gpu_pick_min = 10 ** 9
+        old = [v.pick_corner_or_edge(x, y) for x, y in pts]
+        out["tried"] += len(pts)
+        out["found"] += sum(c != (None, None) for c in old)
+        out["differ"] += sum(a != b for a, b in zip(card, old))
+        out.setdefault("examples", []).extend([style, sorted(hide), cut is not None, [round(x), round(y)], a, b]
+                                              for (x, y), a, b in zip(pts, card, old) if a != b)
+        out["examples"] = out["examples"][:12]
+        if cut is not None:  # faces through the cut
+            xs, ys = np.meshgrid(np.linspace(5, w - 5, 31), np.linspace(5, h - 5, 23))
+            grid = list(zip(xs.ravel(), ys.ravel()))
+            v.gpu_pick_min = 0
+            fa = [v.pick_face_hit(x, y)[0] for x, y in grid]
+            v.gpu_pick_min = 10 ** 9
+            fb = [v.pick_face_hit(x, y)[0] for x, y in grid]
+            out["face_hits"] += sum(f is not None for f in fb)
+            out["faces_differ"] += sum(a != b for a, b in zip(fa, fb))
+    v.section = None
+    v.set_looks({}, set())
+    v.set_display("shaded")
+    v.gpu_pick_min = 0
+    out["failed"] = v.edge_map.failed
+    return out
+
+
 def main():
     fmt = QSurfaceFormat()
     fmt.setDepthBufferSize(24)
@@ -113,6 +172,7 @@ def main():
     v.grabFramebuffer()
     out["uploads_new_mesh"] = v.gpu.uploads - before
     out["picks"] = compare_picks(v)
+    out["edge_picks"] = compare_edges(v)
     # a sketch being drawn: its curves, points and a preview, streamed in batches
     sk = Sketch(standard_plane("XY"))
     sk.add_rect(0, 0, 40, 30)

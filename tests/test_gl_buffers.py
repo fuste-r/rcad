@@ -48,6 +48,11 @@ def test_buffers_draw_what_the_old_way_drew():
     assert picks["hits"] > 100 and picks["faces_differ"] <= 3 and picks["points_off"] < 1e-6
     assert picks["hidden_differ"] == 0
     assert picks["renders_all"] == 1 and picks["renders_hidden"] == 1 and picks["renders_after_turn"] == 1
+    edges = got["edge_picks"]  # corners and edges (and faces through a section) the same on the card
+    assert not edges["failed"], edges["failed"]
+    assert edges["tried"] > 300 and edges["found"] > 150, edges
+    assert edges["differ"] <= edges["tried"] // 100, edges
+    assert edges["face_hits"] > 20 and edges["faces_differ"] <= 1, edges
     for style, (off, total) in got["diffs"].items():
         # (lit per pixel, not per corner: a few pixels of highlight shift on shaded faces)
         assert off <= total * 0.001, (style, off)

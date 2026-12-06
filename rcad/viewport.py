@@ -18,12 +18,14 @@ from .sketch import Sketch
 from .theme import LIGHT, Theme
 from .units import MM, Unit
 from . import reference_images_gl, rendering, section_view
-from .gpu_pick import MIN_TRIANGLES, PickMap
+from .gpu_pick import MIN_TRIANGLES, EdgeMap, PickMap
+
 from .gl_buffers import Buffers, draw_strips, plane_points
 from .touch import TouchMixin
 from .value_box import ValueBox, format_angle
 
 DRAG_PX = 4
+EDGE_REACH = 12  # pixels round the pointer an edge is looked for in (as far as _edge_hit looks)
 
 
 class OperationButtons(QWidget):
@@ -205,6 +207,7 @@ class Viewport(TouchMixin, QOpenGLWidget):
         self.gpu = Buffers()  # the model on the graphics card (see gl_buffers)
         self.use_gpu = os.environ.get("RCAD_NO_GPU_BUFFERS", "") == ""  # (set it to draw the old way)
         self.pick_map = PickMap()  # picking on the card for big models (see gpu_pick)
+        self.edge_map = EdgeMap()  # (the same for their edges and corners)
         self.gpu_pick_min = MIN_TRIANGLES  # triangles from which it is used
         self._pick_gl = (None, False)  # (context, whether PyOpenGL can use it) for picking outside paintGL
         self._pick_vertex_ids = (None, None)
@@ -483,6 +486,10 @@ class Viewport(TouchMixin, QOpenGLWidget):
             return None
         w, h = self.width(), self.height()
         keep = self._pick_segs if self._pick_segs is not None else np.arange(len(self._segs))
+        if self.edge_map.usable(self):  # only the edges seen near the pointer (gpu_pick.EdgeMap)
+            near = self.edge_map.near(self, x, y, EDGE_REACH)
+            if near is not None:
+                keep = keep[np.isin(self._seg_edge[keep], near[0])]
         if self.section is not None and len(keep):  # edges cut away by the section can't be picked
             keep = keep[~section_view.cut_away(self.section, self._segs[keep].reshape(-1, 3)).reshape(-1, 2).all(1)]
         if not len(keep):
@@ -508,7 +515,10 @@ class Viewport(TouchMixin, QOpenGLWidget):
             ab = b[k] - a[k]
             t = float(np.clip(np.dot(np.array([x, y]) - a[k], ab) / max(float(ab @ ab), 1e-12), 0, 1))
             p0, p1 = self._segs[keep[k]]
-            if self._visible(p0 + (p1 - p0) * t):
+            at = p0 + (p1 - p0) * t
+            if self.section is not None and section_view.cut_away(self.section, at.reshape(1, 3))[0]:
+                continue  # (that part of it is cut away, so not shown; another part may be)
+            if self._visible(at):
                 return edge, float(dist[k])
             tried.add(edge)
         return None
@@ -522,8 +532,16 @@ class Viewport(TouchMixin, QOpenGLWidget):
         s = self.camera.project(m.points, w, h)
         d = np.linalg.norm(s - np.array([x, y]), axis=1)
         d[np.isnan(d)] = np.inf
+        if self.edge_map.usable(self):  # only the corners seen near the pointer (gpu_pick.EdgeMap)
+            near = self.edge_map.near(self, x, y, px + 1)
+            if near is not None:
+                seen = np.zeros(len(d), bool)
+                seen[near[1][near[1] < len(d)]] = True
+                d[~seen] = np.inf
         if self._point_body is not None:
             d[np.isin(self._point_body, np.array(sorted(self.hidden_bodies), int))] = np.inf
+        if self.section is not None:  # (a corner the section cuts away isn't shown)
+            d[section_view.cut_away(self.section, m.points)] = np.inf
         for k in np.argsort(d)[:4]:
             if d[k] > px:
                 break
@@ -623,6 +641,7 @@ class Viewport(TouchMixin, QOpenGLWidget):
     def initializeGL(self):
         self.gpu = Buffers()  # (a new context: nothing of ours is on the card yet)
         self.pick_map = PickMap()
+        self.edge_map = EdgeMap()
         ctx = self.context()
         if ctx is not None:
             ctx.aboutToBeDestroyed.connect(self._release_gpu)
@@ -638,6 +657,7 @@ class Viewport(TouchMixin, QOpenGLWidget):
         self.makeCurrent()
         self.gpu.release()
         self.pick_map.release()
+        self.edge_map.release()
         self.doneCurrent()
 
     def _reset_gl_state(self):
