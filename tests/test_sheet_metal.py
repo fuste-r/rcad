@@ -214,3 +214,66 @@ def test_the_flat_pattern_on_a_drawing_sheet(w):
     w_, h_ = w.doc.flat_pattern(1)["size"]
     assert flat.box[2] - flat.box[0] == pytest.approx(w_) and flat.box[3] - flat.box[1] == pytest.approx(h_)
     dlg.close()
+
+
+def test_a_flange_on_part_of_its_edge_with_bend_reliefs():
+    face = outline()
+    fl = {"at": [40, 0], "length": 15, "angle": 90, "up": True, "from": 10, "to": 20}
+    none = sm.build(face, {**sheet(k=0.5, flanges=[fl]), "bend_relief": {"shape": "none"}})
+    # the plate, and the flange over 50 of the 80 (its section: its middle's length × t)
+    assert none.volume == pytest.approx(80 * 50 * 2 + (math.pi / 2 * 3 + 15) * 2 * 50, rel=1e-6)
+    square = sm.build(face, sheet(k=0.5, flanges=[fl]))  # (square reliefs unless said: t wide, r + t deep)
+    assert square.volume == pytest.approx(none.volume - 2 * (2 * 4 * 2), rel=1e-6)
+    rnd = sm.build(face, {**sheet(k=0.5, flanges=[fl]), "bend_relief": {"shape": "round", "size": 3}})
+    assert none.volume - 2 * 3 * 4 * 2 < rnd.volume < none.volume
+    flat = sm.flat_pattern(face, sheet(k=0.5, flanges=[fl]))
+    assert len(flat["outline"]) == 1 and len(flat["outline"][0]) == 12  # (the strip, and a slot either side)
+    a, b, _up, _ang = flat["bends"][0]
+    assert sorted([a[0], b[0]]) == pytest.approx([10, 60])
+    with pytest.raises(ValueError, match="none of its edge"):
+        sm.build(face, sheet(flanges=[{**fl, "from": 50, "to": 40}]))
+
+
+def test_tabs_off_a_flanges_side_edges():
+    face = outline()
+    wall = {"at": [40, 0], "length": 20, "angle": 90, "up": True, "from": 10, "to": 10,
+            "tabs": [{"end": "start", "length": 8, "angle": 90}, {"end": "end", "length": 8, "angle": 90}]}
+    plain = sm.build(face, sheet(k=0.5, flanges=[{k: v for k, v in wall.items() if k != "tabs"}]))
+    b = sm.build(face, sheet(k=0.5, flanges=[wall]))
+    tab = (math.pi / 2 * 3 + 8) * 2 * 20  # (each tab's section × the wall's flat height)
+    assert b.is_valid and len(b.solids()) == 1 and b.volume == pytest.approx(plain.volume + 2 * tab, rel=1e-6)
+    bb = b.bounding_box()
+    assert bb.min.Y == pytest.approx(-4) and (bb.min.X, bb.max.X) == pytest.approx((0, 80))  # (bent in, over the plate)
+    out = sm.build(face, sheet(flanges=[{**wall, "tabs": [{"end": "start", "length": 8, "inward": False}]}]))
+    assert out.bounding_box().min.Y < -10  # (bent out)
+    flat = sm.flat_pattern(face, sheet(k=0.5, flanges=[wall]))
+    assert len(flat["bends"]) == 6 and len(flat["outline"]) == 1
+    width = flat["size"][0]
+    reach = math.pi / 2 * 3 + 8  # (each tab unrolled out from the wall's end, 10 in from the plate's)
+    assert width == pytest.approx(80 + 2 * (reach - 10))
+    with pytest.raises(ValueError, match="flat parts"):
+        sm.check(sheet(flanges=[{**wall, "tabs": [{"end": "start", "leg": 3}]}]))
+
+
+def test_insets_and_tabs_in_the_window(w):
+    assert w.sheet_metal()
+    w.tool_bar.finish()
+    assert w.add_flange([(40, 0, 2)])
+    bar = w.tool_bar
+    assert not bar.fields["tab_length"].isVisibleTo(bar)
+    bar.set_values({"length": 15.0, "from": 10.0, "to": 10.0, "tabs": "both", "tab_length": 6.0})
+    fl = w.doc.features[1].sheet["flanges"][0]
+    assert fl["from"] == fl["to"] == 10 and [tab["end"] for tab in fl["tabs"]] == ["start", "end"]
+    assert all(tab["inward"] and tab["length"] == 6 for tab in fl["tabs"]) and bar.fields["tab_length"].isVisibleTo(bar)
+    bar.finish()
+    assert not w.doc.errors, w.doc.errors
+    # the plate's bend reliefs: round, 3 wide
+    w.sheet_tool.session(w.doc.features[1], "Edit sheet metal", new=False)
+    bar.set_values({"bend_relief": "round", "bend_relief_size": 3.0})
+    bar.finish()
+    assert w.doc.features[1].sheet["bend_relief"] == {"shape": "round", "size": 3.0} and not w.doc.errors
+    # changed back to the whole edge, no tabs: the keys go
+    assert w.add_flange([(40, 0, 0)])
+    bar.set_values({"from": 0.0, "to": 0.0, "tabs": "none"})
+    bar.finish()
+    assert set(w.doc.features[1].sheet["flanges"][0]) == {"at", "length", "angle", "up"}

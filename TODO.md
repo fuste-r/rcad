@@ -132,7 +132,7 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 - [x] Wall thickness and clearance checks: faces coloured where a wall is too thin or a gap too narrow.
 
 - [x] Standard parts: threads drawn on them (as the Thread tool makes), and inch sizes (UNC threads in the Thread tool too).
-- [ ] Sheet metal: flanges on part of an edge (with bend reliefs), and on a flange's side edges.
+- [x] Sheet metal: flanges on part of an edge (with bend reliefs), and on a flange's side edges (tabs).
 - [x] The test suite back to a few minutes: a new window no longer restyles every window already open.
 
 - [ ] Standard parts: inch dowel pins and bearings, and metric fine threads.

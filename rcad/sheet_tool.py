@@ -3,7 +3,9 @@
 ▭ Sheet metal: the sketch's closed outline as a plate (thickness, inside bend radius, K-factor), a
 body of its own when there is a model already.
 ⊓ Flange: on the selected straight edges of a sheet metal part, flanges bent up or down (length,
-angle), added to its step; the bend radius is the part's. Then, on a flange's far edge: another
+angle), added to its step; the bend radius is the part's; In from one end / and the other: on part
+of the edge (a bend relief cut beside an end it stops short of); Side tabs: flanges off its side
+edges (to close a box's corners, say). Then, on a flange's far edge: another
 flange, a hem folded back (the gap between its layers) or a jog stepping it over (its offset). An edge
 with a flange already (or one of the flange's own edges) changes that flange.
 📄 Flat pattern…: the part unfolded, saved as DXF (the outline to cut, the bend lines dashed).
@@ -57,7 +59,11 @@ class SheetTool:
                  Number("r", "Bend radius", s["r"], lo=0.0, hi=1e4),
                  Number("k", "K-factor", s.get("k", sheet_metal.K_STEEL), "ratio", lo=0.0, hi=1.0),
                  Choice("relief", "Corner relief", sheet_metal.RELIEFS, relief.get("shape", "none")),
-                 Number("relief_size", "Its size (0: the bend's)", float(relief.get("size", 0.0)), lo=0.0, hi=1e4)]
+                 Number("relief_size", "Its size (0: the bend's)", float(relief.get("size", 0.0)), lo=0.0, hi=1e4),
+                 Choice("bend_relief", "Bend relief", sheet_metal.BEND_RELIEFS,
+                        (s.get("bend_relief") or {}).get("shape", "square")),
+                 Number("bend_relief_size", "Its width (0: the thickness)",
+                        float((s.get("bend_relief") or {}).get("size", 0.0)), lo=0.0, hi=1e4)]
         if self.win.doc.part is not None or not new:
             items.append(Choice("body", "Makes", [("new", "A body of its own"), ("add", "Added to the model")],
                                 "new" if f.new_body else "add"))
@@ -67,6 +73,9 @@ class SheetTool:
             if v["relief"] != "none" or f.sheet.get("relief"):
                 f.sheet["relief"] = {"shape": v["relief"], "size": float(v["relief_size"])}
             self.win.tool_bar.show_item("relief_size", v["relief"] != "none")
+            if v["bend_relief"] != "square" or v["bend_relief_size"] or f.sheet.get("bend_relief"):
+                f.sheet["bend_relief"] = {"shape": v["bend_relief"], "size": float(v["bend_relief_size"])}
+            self.win.tool_bar.show_item("bend_relief_size", v["bend_relief"] != "none")
             if "body" in v:
                 f.new_body = v["body"] == "new"
 
@@ -99,6 +108,13 @@ class SheetTool:
 
     THEN = [("none", "Nothing"), ("flange", "A flange"), ("hem", "A hem"), ("jog", "A jog")]
     THEN_WAYS = [("same", "The same way"), ("back", "The other way")]
+    TABS = [("none", "None"), ("start", "At one end"), ("end", "At the other"), ("both", "At both ends")]
+    TAB_WAYS = [("in", "Inward"), ("out", "Outward")]
+
+    @staticmethod
+    def _tabs_now(fl: dict) -> str:
+        ends = {tab.get("end") for tab in fl.get("tabs", [])}
+        return "both" if ends == {"start", "end"} else ends.pop() if ends else "none"
 
     def flange(self, mids: list | None = None) -> bool:
         """Flanges on the outline edges under the selected edges (or at `mids`, world points); an edge
@@ -148,6 +164,7 @@ class SheetTool:
         start = first if first is not None else {"length": self.last["length"], "angle": self.last["angle"],
                                                  "up": self.last["up"]}
         more = (start.get("more") or [{}])[0]
+        tab0 = (start.get("tabs") or [{}])[0]
         n = len(targets)
         items = [Number("length", "Length", float(start.get("length", 0.0)), lo=0.0, hi=1e5),
                  Number("angle", "Angle", float(start.get("angle", 90.0)), "angle", lo=1.0, hi=180.0),
@@ -157,7 +174,13 @@ class SheetTool:
                  Number("then_length", "Its length", float(more.get("length", 10.0)), lo=0.0, hi=1e5),
                  Number("then_angle", "Its angle", float(more.get("angle", 90.0)), "angle", lo=1.0, hi=180.0),
                  Number("gap", "Gap", float(more.get("gap", f.sheet["t"])), lo=1e-3, hi=1e3),
-                 Number("offset", "Offset", float(more.get("offset", 3 * f.sheet["t"])), lo=0.0, hi=1e4)]
+                 Number("offset", "Offset", float(more.get("offset", 3 * f.sheet["t"])), lo=0.0, hi=1e4),
+                 Number("from", "In from one end", float(start.get("from", 0.0)), lo=0.0, hi=1e5),
+                 Number("to", "and the other", float(start.get("to", 0.0)), lo=0.0, hi=1e5),
+                 Choice("tabs", "Side tabs", self.TABS, self._tabs_now(start)),
+                 Number("tab_length", "Tab length", float(tab0.get("length", 10.0)), lo=0.0, hi=1e5),
+                 Number("tab_angle", "Tab angle", float(tab0.get("angle", 90.0)), "angle", lo=1.0, hi=180.0),
+                 Choice("tab_way", "Tabs bend", self.TAB_WAYS, "in" if tab0.get("inward", True) else "out")]
 
         def apply(f, v):  # (the step's other flanges as they were; these with the values)
             then = v["then"]
@@ -171,15 +194,25 @@ class SheetTool:
                 if then == "jog":
                     m["offset"] = float(v["offset"])
                 extra = [m]
-            mine = {"length": float(v["length"]), "angle": float(v["angle"]), "up": v["way"] == "up"}
+            mine = {"length": float(v["length"]), "angle": float(v["angle"]), "up": v["way"] == "up",
+                    "from": float(v["from"]), "to": float(v["to"])}
+            tabs = [{"end": end, "length": float(v["tab_length"]), "angle": float(v["tab_angle"]),
+                     "inward": v["tab_way"] == "in"} for end in {"start": ["start"], "end": ["end"],
+                                                             "both": ["start", "end"]}.get(v["tabs"], [])]
+            mine["tabs"] = tabs
             out = copy.deepcopy(keep)
             for tg in targets:
                 if isinstance(tg, int):
                     out[tg] = {**out[tg], **mine, "more": extra + list(out[tg].get("more", []))[1:]}
-                    if not out[tg]["more"]:
-                        del out[tg]["more"]
                 else:
-                    out.append({"at": tg["at"], **mine, **({"more": extra} if extra else {})})
+                    out.append({"at": tg["at"], **mine, "more": extra})
+                fl = out[tg] if isinstance(tg, int) else out[-1]
+                for key in ("more", "tabs"):  # (kept out of the file when there are none)
+                    if not fl[key]:
+                        del fl[key]
+                for key in ("from", "to"):
+                    if not fl[key]:
+                        del fl[key]
             f.sheet = {**f.sheet, "flanges": out}
             bar = self.win.tool_bar
             bar.show_item("then_way", then != "none")
@@ -187,6 +220,8 @@ class SheetTool:
             bar.show_item("then_angle", then in ("flange", "jog"))
             bar.show_item("gap", then == "hem")
             bar.show_item("offset", then == "jog")
+            for key in ("tab_length", "tab_angle", "tab_way"):
+                bar.show_item(key, v["tabs"] != "none")
 
         def done(f):
             fl = f.sheet["flanges"][targets[0] if isinstance(targets[0], int) else -1]
@@ -195,8 +230,10 @@ class SheetTool:
         what = "Flange" if all(isinstance(tg, dict) for tg in targets) else "Change flange"
         win._begin_session(f"{what} ({n} edge{'s' if n != 1 else ''})", items, f, False, apply, done)
         then = items[3].current
+        tabs = self._tabs_now(start) != "none"
         for key, shown in (("then_way", then != "none"), ("then_length", then != "none"),
-                           ("then_angle", then in ("flange", "jog")), ("gap", then == "hem"), ("offset", then == "jog")):
+                           ("then_angle", then in ("flange", "jog")), ("gap", then == "hem"), ("offset", then == "jog"),
+                           ("tab_length", tabs), ("tab_angle", tabs), ("tab_way", tabs)):
             win.tool_bar.show_item(key, shown)
         return True
 

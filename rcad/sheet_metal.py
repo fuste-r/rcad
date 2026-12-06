@@ -7,7 +7,12 @@ A step's settings (Feature.sheet): {"t": thickness, "r": inside bend radius, "k"
 neutral layer is, from the inside of the bend: 0.44 is usual for steel, 0.5 the middle),
 "flanges": [{"at": [u, v] the middle of the outline edge it is on (sketch coordinates; the straight
 edge nearest it is used, so it follows the sketch as it changes), "length": the flat part beyond the
-bend, "angle": degrees bent (90: square), "up": bent toward the sketch plane's normal (True) or away}]}.
+bend, "angle": degrees bent (90: square), "up": bent toward the sketch plane's normal (True) or away,
+"from" / "to": how far in from the edge's ends it starts and stops (0: the whole edge; a bend relief
+is cut into the plate beside an end it stops short of), "more": bends on its far edge (see legs),
+"tabs": [{"end": "start" | "end", "leg": which of its flat parts (0: the first), "length", "angle",
+"inward": bent in over the plate (True) or out}] flanges off its side edges}], "relief": the corner reliefs, "bend_relief": {"shape": "square" |
+"round" | "none", "size": its width (0: the thickness)}}.
 
 The plate sits on the sketch plane and is `t` thick along its normal; a flange's bend starts at the
 outline's edge (the outline is the base's size, the flanges are added outside it). Everything here
@@ -61,6 +66,7 @@ def bend_allowance(angle: float, r: float, t: float, k: float) -> float:
 
 MORE_KINDS = {"flange": "Flange", "hem": "Hem", "jog": "Jog"}
 RELIEFS = [("none", "None"), ("square", "Square"), ("round", "Round")]
+BEND_RELIEFS = [("square", "Square"), ("round", "Round"), ("none", "None")]
 
 
 def legs(fl: dict, r: float, t: float) -> list[tuple[float, int, float, float]]:
@@ -100,7 +106,22 @@ def check(sheet: dict) -> None:
     relief = sheet.get("relief") or {}
     if relief.get("shape", "none") not in dict(RELIEFS) or float(relief.get("size", 0.0)) < 0:
         raise ValueError("a corner relief is none, square or round, and its size 0 (as the bend) or more")
+    bend = sheet.get("bend_relief") or {}
+    if bend.get("shape", "square") not in dict(BEND_RELIEFS) or float(bend.get("size", 0.0)) < 0:
+        raise ValueError("a bend relief is square, round or none, and its width 0 (the thickness) or more")
     for fl in sheet.get("flanges", []):
+        if float(fl.get("from", 0.0)) < 0 or float(fl.get("to", 0.0)) < 0:
+            raise ValueError("a flange's insets can't be below 0")
+        for tab in fl.get("tabs", []):
+            if tab.get("end") not in ("start", "end"):
+                raise ValueError("a tab is on a flange's start or end")
+            ls = legs(fl, r, t)
+            j = int(tab.get("leg", 0))
+            if not 0 <= j < len(ls) or ls[j][2] <= 1e-9:
+                raise ValueError("a tab goes on one of a flange's flat parts")
+            for angle, _way, length, rr in legs(tab, r, t):
+                if not 0 < angle <= 180 or length < 0:
+                    raise ValueError("a tab bends between 0° and 180°, its length 0 or more")
         for angle, _way, length, rr in legs(fl, r, t):
             if not 0 < angle <= 180:
                 raise ValueError("a flange bends between 0° and 180°")
@@ -221,7 +242,7 @@ def _reliefs(face: Face, sheet: dict, items: list[dict]) -> tuple[Face, list[dic
     for it in items:
         it["a"], it["b"] = it["p"], it["q"]
     if shape == "none" or len(items) < 2:
-        return face, items
+        return _insets(face, sheet, items)
     rho = relief_size(sheet)
     ends: dict[tuple, list[tuple[dict, str]]] = {}
     for it in items:
@@ -254,7 +275,99 @@ def _reliefs(face: Face, sheet: dict, items: list[dict]) -> tuple[Face, list[dic
     faces = face.faces() if hasattr(face, "faces") else [face]
     if len(faces) != 1:
         raise ValueError("the corner reliefs cut the plate apart")
+    return _insets(faces[0], sheet, items)
+
+
+def _poly(pts) -> Face:
+    """A face from 2D corners, counter-clockwise."""
+    pts = [np.asarray(c, float) for c in pts]
+    area = sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(pts, pts[1:] + pts[:1]))
+    if area < 0:
+        pts = pts[::-1]
+    return Face(Wire.make_polygon([Vector(float(c[0]), float(c[1]), 0) for c in pts], close=True))
+
+
+def _insets(face: Face, sheet: dict, items: list[dict]) -> tuple[Face, list[dict]]:
+    """Flanges on part of their edge: their ends moved in ("from", "to"), and beside an end that stops
+    short of the edge's, a bend relief cut into the plate (as wide as the thickness unless given, as deep
+    as the bend: r + t), so the bend can't tear the plate there."""
+    t, r = float(sheet["t"]), float(sheet["r"])
+    bend = sheet.get("bend_relief") or {}
+    shape = bend.get("shape", "square")
+    width = float(bend.get("size", 0.0)) or t
+    depth = r + t
+    cuts = []
+    for it in items:
+        fl = it["fl"]
+        e = (it["q"] - it["p"]) / np.linalg.norm(it["q"] - it["p"])
+        start, stop = float(fl.get("from", 0.0)), float(fl.get("to", 0.0))
+        if start <= 1e-9 and stop <= 1e-9:
+            continue
+        a = it["p"] + e * start
+        b = it["q"] - e * stop
+        if float((a - it["a"]) @ e) > 0:
+            it["a"] = a
+        if float((it["b"] - b) @ e) > 0:
+            it["b"] = b
+        if float((it["b"] - it["a"]) @ e) < 1e-6:
+            raise ValueError("a flange's insets leave none of its edge")
+        for end, inset, out in ((it["a"], start, -e), (it["b"], stop, e)):
+            if inset <= 1e-9 or shape == "none":
+                continue
+            # the slot: from the flange's end outward along the edge, into the plate (against n)
+            deep = depth - width / 2 if shape == "round" else depth
+            cuts.append(_poly([end, end + out * width, end + out * width - it["n"] * deep, end - it["n"] * deep]))
+            if shape == "round":
+                c = end + out * width / 2 - it["n"] * deep
+                cuts.append(Face(Wire.make_circle(width / 2).moved(Location(Vector(c[0], c[1], 0)))))
+    for c in cuts:
+        face = face.cut(c).clean()
+    faces = face.faces() if hasattr(face, "faces") else [face]
+    if len(faces) != 1:
+        raise ValueError("the bend reliefs cut the plate apart")
     return faces[0], items
+
+
+def _leg_line(fl: dict, j: int, r: float, t: float):
+    """Flat part j of a flange (its index in legs) in its section: (start, end) of its middle line."""
+    parts, _b = section_path(fl, r, t)
+    lines = [p for p in parts if p[0] == "line"]
+    k = sum(1 for leg in legs(fl, r, t)[:j] if leg[2] > 1e-9)
+    return lines[k][1], lines[k][2]
+
+
+def _tab(fl: dict, tab: dict, r: float, t: float) -> dict:
+    """A tab as a flange of its own: "up" (toward its flat part's top face) from "inward" (in over the
+    plate, as the flat part leans)."""
+    p0, p1 = _leg_line(fl, int(tab.get("leg", 0)), r, t)
+    up_out = _left((p1 - p0) / np.linalg.norm(p1 - p0))[0]  # (the top face's way, out from the edge)
+    inward = bool(tab.get("inward", True))
+    up = inward if up_out < -1e-9 else (not inward) if up_out > 1e-9 else inward
+    return {**tab, "up": up}
+
+
+def tab_solid(it: dict, tab: dict, t: float, r: float) -> Solid:
+    """A tab: a flange off the side edge (at the flange's start or end) of one of its flat parts."""
+    from build123d import Plane
+    fl = it["fl"]
+    a, b, n2 = it["a"], it["b"], it["n"]
+    e2 = (b - a) / np.linalg.norm(b - a)
+    p0, p1 = _leg_line(fl, int(tab.get("leg", 0)), r, t)
+    d = (p1 - p0) / np.linalg.norm(p1 - p0)
+    up = _left(d)
+    n3, z3, e3 = np.array([n2[0], n2[1], 0.0]), np.array([0.0, 0.0, 1.0]), np.array([e2[0], e2[1], 0.0])
+    to3 = lambda q, w: np.array([w[0], w[1], 0.0]) + q[0] * n3 + q[1] * z3
+    at = a if tab["end"] == "start" else b
+    x3 = -e3 if tab["end"] == "start" else e3
+    y3 = d[0] * n3 + d[1] * z3
+    zz = up[0] * n3 + up[1] * z3
+    origin = to3(p0 - up * t / 2, at)
+    length = float(np.linalg.norm(p1 - p0))
+    if float(np.cross(x3, y3) @ zz) < 0:  # (the edge runs the other way: from the leg's far end)
+        origin, y3 = to3(p1 - up * t / 2, at), -y3
+    local = flange_solid((0.0, 0.0), (0.0, length), (1.0, 0.0), _tab(fl, tab, r, t), t, r)
+    plane = Plane(origin=tuple(map(float, origin)), x_dir=tuple(map(float, x3)), z_dir=tuple(map(float, zz)))
+    return plane.from_local_coords(local)
 
 
 def build(face: Face, sheet: dict) -> Solid:
@@ -265,6 +378,8 @@ def build(face: Face, sheet: dict) -> Solid:
     solid = extrude(face, amount=t)
     for it in items:
         solid = solid.fuse(flange_solid(it["a"], it["b"], it["n"], it["fl"], t, r)).clean()
+        for tab in it["fl"].get("tabs", []):
+            solid = solid.fuse(tab_solid(it, tab, t, r)).clean()
     solids = solid.solids()
     if len(solids) != 1:
         raise ValueError("the flanges don't join the plate")
@@ -293,6 +408,22 @@ def flat_pattern(face: Face, sheet: dict) -> dict:
             corners.reverse()
         strip = Face(Wire.make_polygon([Vector(c[0], c[1], 0) for c in corners], close=True))
         blank = blank.fuse(strip).clean()
+        e = (q - p) / np.linalg.norm(q - p)
+        steps = legs(fl, r, t)
+        for tab in fl.get("tabs", []):  # off the strip's end, beside the flat part it is on
+            j = int(tab.get("leg", 0))
+            u0 = sum(bend_allowance(ang, rr, t, k) + ln for ang, _w, ln, rr in steps[:j])
+            u0 += bend_allowance(steps[j][0], steps[j][3], t, k)
+            u1 = u0 + steps[j][2]
+            at, out_e = (p, -e) if tab["end"] == "start" else (q, e)
+            reach = 0.0
+            for angle, way, length, rr in legs(_tab(fl, tab, r, t), r, t):
+                ba = bend_allowance(angle, rr, t, k)
+                for s_ in (reach, reach + ba):
+                    bends.append((at + out_e * s_ + n * u0, at + out_e * s_ + n * u1, way > 0, angle))
+                reach += ba + length
+            blank = blank.fuse(_poly([at + n * u0, at + n * u1, at + n * u1 + out_e * reach,
+                                      at + n * u0 + out_e * reach])).clean()
     faces = blank.faces() if hasattr(blank, "faces") else [blank]
     outline = []
     for f in faces:
