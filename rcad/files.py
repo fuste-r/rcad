@@ -137,6 +137,7 @@ class FilesMixin:
         if path:
             try:
                 self.doc.export(path)
+                getattr(self, "tutorial_note", lambda _n: None)("export")
             except Exception as e:  # kernel or I/O error
                 QMessageBox.warning(self, "Export failed", str(e))
 

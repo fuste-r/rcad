@@ -49,6 +49,7 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 - [x] Run rebuilds off the UI thread, with a "Working…" indicator and a Stop button that cancels the rebuild and reverts the change that started it.
 - [x] A keyboard shortcut set for the model and the sketch, with a cheat sheet (? or F1).
 - [x] A short built-in tutorial that walks through a first part (🎓 Tutorial: eight steps that tick off as they are done).
+- [x] Tutorials for the major features (🎓 Tutorials…: eleven, each from a project made for it), with a why on each step, the named ribbon button outlined, finished ones ticked and the next one offered.
 
 ## P1: Modeling
 

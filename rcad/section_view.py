@@ -216,6 +216,7 @@ class SectionMixin:
         """◧ Section: open the cut's settings (plane, where along it, which side shows)."""
         if self.mode != "model":
             return
+        getattr(self, "tutorial_note", lambda _n: None)("section")
         self._settle_session()
         s = dict(getattr(self, "_section_settings", None) or {})
         picked = self._section_picked()

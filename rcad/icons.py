@@ -210,7 +210,7 @@ BY_TEXT = {
     "🗑 Delete feature": "delete", "▱ Plane": "plane", "⟋ Axis": "axis", "⊕ Component…": "component",
     "⚙ Joint": "joint", "⧉ Mate": "mate", "▶ Drive": "drive", "⟳ Update components": "update",
     "⚠ Interference": "interference", "⚖ Mass": "mass", "💥 Explode": "explode", "⛶ Fit": "fit",
-    "◧ Section": "section", "🐍 Console": "console", "⌨ Keys": "keys", "🎓 Tutorial": "tutorial",
+    "◧ Section": "section", "🐍 Console": "console", "⌨ Keys": "keys", "🎓 Tutorial": "tutorial", "🎓 Tutorials…": "tutorial",
     "Shaded with edges": "shaded_edges", "Shaded": "shaded", "Hidden lines (edges behind dashed)": "hidden_lines",
     "Wireframe": "wireframe", "Rendered (materials, lights and a shadow)": "rendered", "Smooth shading": "smooth",
     "Variable tags": "var_tags", "📷 Save image…": "save_image", "📐 Draft analysis…": "draft",

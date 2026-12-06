@@ -135,6 +135,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
         return self.split_tool.start()
 
     def mass_properties(self):
+        getattr(self, "tutorial_note", lambda _n: None)("mass")
         return self.mass_tool.show()
 
     def analyse(self, kind: str = "draft") -> bool:
@@ -147,7 +148,10 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
         return self.sheet_tool.flange(mids)
 
     def save_flat_pattern(self, path: str | None = None) -> str | None:
-        return self.sheet_tool.save_flat(path)
+        saved = self.sheet_tool.save_flat(path)
+        if saved:
+            getattr(self, "tutorial_note", lambda _n: None)("flat_pattern")
+        return saved
 
     def open_console(self):
         return self.console.show()
@@ -186,6 +190,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
         return self.assembly.exploded_mesh(spread, along)
 
     def check_interference(self) -> list[tuple[int, int, float]]:
+        getattr(self, "tutorial_note", lambda _n: None)("interference")
         return self.assembly.check_interference()
 
     @property
@@ -199,7 +204,10 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
         self.doc.exploded = float(spread)
 
     def drive_joint(self, i: int | None = None) -> bool:
-        return self.drive_tool.start(i)
+        started = self.drive_tool.start(i)
+        if started:
+            getattr(self, "tutorial_note", lambda _n: None)("drive")
+        return started
 
     def __init__(self):
         super().__init__()
@@ -606,8 +614,8 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
             act("⌨ Keys", lambda: self.cheat_sheet.show_for(self.mode), "The keyboard shortcuts (? or F1)"),
             act("⚙ Settings…", lambda: self.open_settings(), "The theme, units for new projects, autosave, and "
                 "changing the keyboard shortcuts (Ctrl+,)"),
-            act("🎓 Tutorial", self.start_tutorial, "A short walk through a first part, step by step (starts a "
-                "new project)"),
+            act("🎓 Tutorials…", self.open_tutorials, "Step-by-step walks through a first part and each of rCad's "
+                "major features (each starts a new project)"),
         ])
 
         # sketch page
@@ -686,8 +694,8 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
         line.add_group("sketch", "Tools", [
             "Help",
             act("⌨ Keys", lambda: self.cheat_sheet.show_for(self.mode), "The keyboard shortcuts (? or F1)"),
-            act("🎓 Tutorial", self.start_tutorial, "A short walk through a first part, step by step (starts a "
-                "new project)"),
+            act("🎓 Tutorials…", self.open_tutorials, "Step-by-step walks through a first part and each of rCad's "
+                "major features (each starts a new project)"),
         ])
 
         # a tool's settings bar takes the line's place while it is open

@@ -36,6 +36,7 @@ class AnalysisTool:
         if mesh is None or not len(mesh.tris):
             win.statusBar().showMessage("Make a body first: the analysis colours the model's faces.", 4000)
             return False
+        getattr(win, "tutorial_note", lambda _n: None)(kind)
         self.kind = kind
         way, angle = self.settings[kind]
         if kind == "draft":

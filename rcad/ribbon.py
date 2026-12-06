@@ -384,6 +384,28 @@ class Ribbon(QWidget):
         super().resizeEvent(event)
         self._fit()
 
+    def find_button(self, page: str, tab: str, name: str) -> QToolButton | None:
+        """The button of the tool shown as `name` in a tab of the page (tab "": at its right)."""
+        group = self.groups.get((page, tab))
+        area = group.body if group is not None else None if tab else self.pages.get(page)
+        if area is None:
+            return None
+        return next((b for b in area.findChildren(QToolButton) if b.defaultAction() is not None
+                     and b.defaultAction().iconText() == name), None)
+
+    def hint(self, where: tuple[str, str, str] | None):
+        """Light up one tool's button (a tutorial's step names it): (page, tab, name), or None for none."""
+        b = self.find_button(*where) if where is not None else None
+        old = getattr(self, "_hinted", None)
+        if old is b:
+            return
+        for x in (old, b):
+            if x is not None:
+                x.setProperty("hint", x is b)
+                x.style().unpolish(x)
+                x.style().polish(x)
+        self._hinted = b
+
     def set_suppressed(self, suppressed: bool):
         """(The old tool line hid while a settings bar was open; the ribbon stays.)"""
         self._suppressed = suppressed
@@ -425,6 +447,7 @@ def style_sheet(dark: bool) -> str:
 #ribbon QToolButton:hover {{ background: {hover}; }}
 #ribbon QToolButton:checked {{ background: {checked}; border-color: {checked}; }}
 #ribbon QToolButton[big="true"] {{ padding: 3px 6px 2px 6px; }}
+#ribbon QToolButton[hint="true"] {{ border: 2px solid #f0a030; background: {hover}; }}
 #ribbon QToolButton::menu-indicator {{ image: none; width: 0; }}
 #fileButton {{ font-weight: 600; padding: 4px 10px; }}
 #ribbonRule {{ color: {line}; }}
