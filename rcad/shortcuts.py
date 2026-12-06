@@ -1,5 +1,6 @@
 """Single-key shortcuts for the model and the sketch. One table drives both the keys and the
-cheat sheet (? or F1), so the sheet always lists what the keys do.
+cheat sheet (? or F1), so the sheet always lists what the keys do. The keys can be changed (Settings →
+Keys): the changes are kept between runs, by mode and action, and the table as changed is `current()`.
 
 A key only reaches here from the model view, never while a field or a value box is being typed in.
 Keys with Ctrl, Alt or Meta are left to the menus (Ctrl+Z, Ctrl+S…)."""
@@ -63,6 +64,97 @@ SHORTCUTS = [
 ]
 
 DIMENSIONS = ("distance", "diameter", "radius", "angle", "spacing")
+FIXED = ("Enter", "Home", "Esc", "? or F1")  # (keys that stay as they are)
+_overrides: dict[str, str] = {}  # "mode|action" -> key, the user's changes (see load / set_key)
+
+
+def entry_id(mode: str, action: str | None) -> str:
+    return f"{mode}|{action}"
+
+
+def changeable(entry) -> bool:
+    m, k, _what, action = entry
+    return action is not None and k not in FIXED
+
+
+def current() -> list[tuple]:
+    """SHORTCUTS with the user's keys in place of the defaults."""
+    return [(m, _overrides.get(entry_id(m, a), k) if changeable((m, k, w, a)) else k, w, a)
+            for m, k, w, a in SHORTCUTS]
+
+
+def normalize(text: str) -> str | None:
+    """A typed key as SHORTCUTS writes it ("l" → "L", "shift+a" → "Shift+A", "del" → "Delete"), or
+    None if it can't be a single-key shortcut (a letter, Shift and a letter, or Delete)."""
+    t = text.strip().replace(" ", "")
+    if not t:
+        return None
+    shift = t.lower().startswith("shift+")
+    body = t[6:] if shift else t
+    if len(body) == 1 and body.isalpha() and body.isascii():
+        return f"Shift+{body.upper()}" if shift else body.upper()
+    if not shift and body.lower() in ("delete", "del"):
+        return "Delete"
+    return None
+
+
+def clash(mode: str, action: str, key: str) -> str | None:
+    """What else the key does where this action's key works (None if it is free)."""
+    for m, k, what, a in current():
+        if a == action and m == mode:
+            continue
+        if k == key and (m == mode or "both" in (m, mode)):
+            return what
+    return None
+
+
+def set_key(mode: str, action: str, key: str) -> str | None:
+    """Give an action a new key; None if done, else why not."""
+    entry = next((e for e in SHORTCUTS if e[0] == mode and e[3] == action), None)
+    if entry is None or not changeable(entry):
+        return "That key can't be changed."
+    k = normalize(key)
+    if k is None:
+        return "A shortcut is a letter, Shift and a letter, or Delete."
+    other = clash(mode, action, k)
+    if other is not None:
+        return f"{k} already does: {other}"
+    if k == entry[1]:
+        _overrides.pop(entry_id(mode, action), None)
+    else:
+        _overrides[entry_id(mode, action)] = k
+    save()
+    return None
+
+
+def reset():
+    _overrides.clear()
+    save()
+
+
+def load():
+    """The user's keys, as saved (anything not understood, or clashing, is left at its default)."""
+    import json
+    from PySide6.QtCore import QSettings
+    _overrides.clear()
+    try:
+        saved = json.loads(str(QSettings("rcad", "rcad").value("shortcuts", "{}")))
+    except (TypeError, ValueError):
+        return
+    if not isinstance(saved, dict):
+        return
+    for ident, key in saved.items():
+        mode, _, action = str(ident).partition("|")
+        entry = next((e for e in SHORTCUTS if e[0] == mode and e[3] == action), None)
+        k = normalize(str(key))
+        if entry is not None and changeable(entry) and k is not None and clash(mode, action, k) is None:
+            _overrides[ident] = k
+
+
+def save():
+    import json
+    from PySide6.QtCore import QSettings
+    QSettings("rcad", "rcad").setValue("shortcuts", json.dumps(_overrides))
 
 
 def key_name(event) -> str | None:
@@ -85,14 +177,14 @@ def key_name(event) -> str | None:
 
 def lookup(mode: str, key: str) -> str | None:
     """The action for a key in a mode ("model" or "sketch"), or None."""
-    for m, k, _, action in SHORTCUTS:
+    for m, k, _, action in current():
         if k == key and m in (mode, "both") and action is not None:
             return action
     return None
 
 
 def sheet_html(mode: str) -> str:
-    rows = [(k, what) for m, k, what, _ in SHORTCUTS if m in (mode, "both")]
+    rows = [(k, what) for m, k, what, _ in current() if m in (mode, "both")]
     title = "Sketch shortcuts" if mode == "sketch" else "Model shortcuts"
     body = "".join(f"<tr><td style='padding:2px 14px 2px 0'><b>{k}</b></td><td>{what}</td></tr>" for k, what in rows)
     return (f"<div style='font-size:13px'><b>{title}</b><br><table>{body}</table>"
@@ -126,6 +218,7 @@ class ShortcutsMixin:
     """Mixed into MainWindow: runs the SHORTCUTS keys the model view passes on."""
 
     def _init_shortcuts(self):
+        load()
         self.cheat_sheet = CheatSheet(self.view)
         self.view.cheat_sheet = self.cheat_sheet
         self.view.shortcut_handler = self.on_shortcut_key

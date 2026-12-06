@@ -102,7 +102,8 @@ class FilesMixin:
 
     def file_new(self):
         if self._confirm_discard():
-            self._load(Document(), None)
+            from .settings_dialog import new_units
+            self._load(Document(units=new_units()), None)
             self.start_fresh()
 
     def file_open(self):

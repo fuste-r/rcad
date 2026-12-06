@@ -104,6 +104,8 @@ ICONS: dict[str, str] = {
     "copy": _p("M8 8h12v12H8z") + _p("M4 16V4h12", _A),
     "play": _p("M7 4v16l13-8z", _AF),
     "library": _p("M7 3h10l2 4-2 4H7L5 7z", _AF) + _p("M9 11v9l3 1.5 3-1.5v-9") + _p("M9 14l6-1.5M9 17l6-1.5"),
+    "settings": _c(12, 12, 3, _A) + _p("M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1")
+                + _c(12, 12, 6.5),
     "script": _p("M5 3h10l4 4v14H5z") + _p("M10 10l-3 3 3 3M14 10l3 3-3 3", _A),
     "pause": _p("M7 5h3v14H7zM14 5h3v14h-3z", _AF),
     "flip": _p("M12 3v18", 'fill="none" stroke="F" stroke-width="1.4" stroke-dasharray="2 2"')
@@ -195,7 +197,7 @@ ICONS: dict[str, str] = {
 # a tool's name (as its action shows it) → its icon; the emoji keep model and sketch tools apart
 BY_TEXT = {
     "⟳ Sweep": "interference", "▶ Play": "play", "⌨ Script step…": "script",
-    "🔩 Standard part…": "library", "⏸ Stop": "pause",
+    "🔩 Standard part…": "library", "⚙ Settings…": "settings", "⏸ Stop": "pause",
     "✏️ On XY (floor)": "sketch_xy", "✏️ On XZ (front)": "sketch_xz", "✏️ On YZ (side)": "sketch_yz",
     "✏️ On selected face": "sketch_face", "✏️ Sketch on plane": "sketch_plane",
     "⇈ Extrude": "extrude", "⟳ Revolve": "revolve", "↝ Sweep": "sweep", "⌁ Loft": "loft",

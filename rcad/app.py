@@ -53,6 +53,7 @@ from .analysis_tool import AnalysisTool
 from .console import ConsoleTool
 from .library_tool import LibraryTool
 from .script_tool import ScriptTool
+from . import settings_dialog
 from .sheet_tool import SheetTool
 from .saved_views import SavedViewsMixin
 from .onboarding import OnboardingMixin
@@ -220,7 +221,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
         self.sheet_tool = SheetTool(self)  # sheet metal: plates, flanges, flat patterns (see sheet_tool)
         self.script_tool = ScriptTool(self)  # script steps: shapes a Python script makes (see script_tool)
         self.library_tool = LibraryTool(self)  # standard parts: screws, nuts, washers, pins, bearings
-        self.doc = Document()
+        self.doc = Document(units=settings_dialog.new_units())
         self._init_rebuilding()
         self.path: str | None = None
         self.autosaver = Autosaver()
@@ -356,6 +357,8 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
 
         self._build_actions()
         self._init_shortcuts()
+        settings_dialog.apply_menu_keys(self)
+        self.autosave_timer.setInterval(settings_dialog.autosave_minutes() * 60_000)
         self._undo: list[dict] = []
         self._redo: list[dict] = []
         self._restoring = False
@@ -408,6 +411,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
         holder.addWidget(rb)
         self.addToolBar(Qt.TopToolBarArea, holder)
         file_actions = {}
+        self.key_actions = {}  # the window's Ctrl shortcuts: name -> (action, its own key), see settings_dialog
         for entry in [
                 ("new", "New project", self.file_new, QKeySequence.New, "A new project"),
                 ("open", "Open…", self.file_open, QKeySequence.Open, "Open a project"),
@@ -420,6 +424,8 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
                 ("drawing", "2D drawing…", self.open_drawing, QKeySequence("Ctrl+D"),
                  "2D drawing: the model's views with hidden lines and dimensions, saved as PDF, SVG or DXF (Ctrl+D)"),
                 None,
+                ("settings", "Settings…", lambda: self.open_settings(), QKeySequence("Ctrl+,"),
+                 "rCad's settings: the theme, units for new projects, autosave, and the keyboard shortcuts (Ctrl+,)"),
                 ("about", "About rCad", lambda: show_about(self), None,
                  "About rCad: its version, its licence (GPL-3.0-or-later) and the libraries it uses")]:
             if entry is None:
@@ -432,8 +438,12 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
             rb.add_file_action(a)
             self.addAction(a)
             file_actions[key] = a
+            if sc is not None:
+                self.key_actions[text.rstrip("…")] = (a, a.shortcut().toString())
         undo_a = self._act("Undo", self.undo, "Undo (Ctrl+Z)", shortcut=QKeySequence.Undo)
         redo_a = self._act("Redo", self.redo, "Redo (Ctrl+Shift+Z)", shortcut=QKeySequence.Redo)
+        self.key_actions["Undo"] = (undo_a, undo_a.shortcut().toString())
+        self.key_actions["Redo"] = (redo_a, redo_a.shortcut().toString())
         self.addAction(undo_a)
         self.addAction(redo_a)
         rb.add_quick(file_actions["save"], "save")
@@ -442,6 +452,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
         v_btn = self._act("Variables", self._edit_variables, "Edit parametric variables and expressions (Ctrl+Shift+V)",
                           shortcut="Ctrl+Shift+V")
         self.addAction(v_btn)
+        self.key_actions["Variables"] = (v_btn, v_btn.shortcut().toString())
         vb = QToolButton()
         vb.setDefaultAction(v_btn)
         vb.setProperty("icon_key", "variables")
@@ -593,6 +604,8 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
                 "macros: scripts kept with it, run in one undo step"),
             "Help",
             act("⌨ Keys", lambda: self.cheat_sheet.show_for(self.mode), "The keyboard shortcuts (? or F1)"),
+            act("⚙ Settings…", lambda: self.open_settings(), "The theme, units for new projects, autosave, and "
+                "changing the keyboard shortcuts (Ctrl+,)"),
             act("🎓 Tutorial", self.start_tutorial, "A short walk through a first part, step by step (starts a "
                 "new project)"),
         ])
@@ -721,6 +734,14 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
         self.view.unit_mm = u.mm
         self.view.unit = u
         self.refresh()
+
+    def open_settings(self):
+        self._settle_session()
+        if getattr(self, "settings_window", None) is None:
+            self.settings_window = settings_dialog.SettingsDialog(self)
+        self.settings_window.show()
+        self.settings_window.raise_()
+        return self.settings_window
 
     def set_units(self, name: str):
         if name in UNITS and name != self.doc.units:
