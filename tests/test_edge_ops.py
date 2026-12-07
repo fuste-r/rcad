@@ -104,8 +104,9 @@ def test_hole_edge_follows_a_moved_hole_but_not_to_another_hole():
     _edit_sketch(doc, lambda sk: sk.points.__setitem__(4, [23.0, 15.0]))  # hole moved 3 mm (< radius)
     assert not doc.errors, doc.errors
     assert np.allclose(doc.features[2].ref_sigs[0]["center"], (23, 15, 10))
-    _edit_sketch(doc, lambda sk: sk.points.__setitem__(4, [33.0, 15.0]))  # moved 10 mm: further than its size
-    assert 2 in doc.errors and "can't be found" in doc.errors[2]
+    _edit_sketch(doc, lambda sk: sk.points.__setitem__(4, [33.0, 15.0]))  # moved 10 mm: further than its size,
+    assert not doc.errors, doc.errors  # found by its likeness (the one hole like it)
+    assert np.allclose(doc.features[2].ref_sigs[0]["center"], (33, 15, 10))
 
     # two holes; the chamfered one is removed: the other is never used instead
     def two(sk):

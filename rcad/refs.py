@@ -14,7 +14,12 @@ faces around it. On rebuild the reference is found again in the new part:
    change), and fails for a look-alike face or edge somewhere else. A circle is
    local when its old centre lies inside the new circle, so a hole or boss can
    move, grow or shrink by less than its own radius;
-4. if nothing fits, or two candidates fit about equally well, the feature fails
+4. if nothing local fits, a face or edge that moved sideways (a boss or pocket
+   moved across the part) is found by its likeness: of the same type and
+   direction, the same size (a face's area and the lengths of its edges; an
+   edge's length, a circle's radius) and the same faces round it. It is taken
+   only if it is the one such look-alike in the part (`_look_alike`);
+5. if nothing fits, or two candidates fit about equally well, the feature fails
    with a message saying so, instead of silently using a different face or edge.
 
 After a successful match the caller stores the new signature, so references
@@ -99,7 +104,7 @@ def _line_dir(edge) -> np.ndarray | None:
     return d / n if n > 1e-12 else None
 
 
-def face_signature(topo: Topology, face) -> dict:
+def face_signature(topo: Topology, face, twins: bool = True) -> dict:
     nbr = []
     for e in face.edges():
         mid = e @ 0.5
@@ -107,7 +112,43 @@ def face_signature(topo: Topology, face) -> dict:
             if not g.wrapped.IsSame(face.wrapped):
                 nbr.append(_normal_at(g, mid))
     return {"kind": "face", "type": face.geom_type.name, "center": _vec(face.center()).tolist(),
-            "normal": _vec(face.normal_at()).tolist(), "area": float(face.area), "nbr": nbr}
+            "normal": _vec(face.normal_at()).tolist(), "area": float(face.area), "nbr": nbr,
+            "perim": _perimeter(face)} | ({"twins": _face_twins(topo, face, nbr)} if twins else {})
+
+
+def _face_twins(topo: Topology, face, nbr) -> list:
+    """Where the faces are that already look just like this one (see _look_alike)."""
+    if face.geom_type != GeomType.PLANE:
+        return []
+    n0 = _vec(face.normal_at())
+    sig = {"area": float(face.area), "perim": _perimeter(face), "nbr": nbr}
+    return [_vec(f.center()).tolist() for f in topo.faces
+            if f.geom_type == GeomType.PLANE and not f.wrapped.IsSame(face.wrapped)
+            and float(np.dot(_vec(f.normal_at()), n0)) > 0.999 and _face_alike(topo, sig, f)]
+
+
+def _perimeter(face) -> list[float]:
+    """A face's edge lengths, longest first: its outline's shape, wherever it is."""
+    return sorted((round(float(e.length), 6) for e in face.edges()), reverse=True)
+
+
+LIKE_SIZE = 0.01  # a look-alike's sizes (area, lengths, radius) are the same within this share
+
+
+def _same_size(a, b) -> bool:
+    if a is None or b is None:
+        return True
+    return abs(float(a) - float(b)) <= LIKE_SIZE * max(abs(float(a)), abs(float(b))) + 1e-6
+
+
+def _look_alike(found: list, what: str, error: RefError):
+    """The one look-alike of a face or edge that moved sideways, else the error it failed with (or one
+    saying how many look alike)."""
+    if len(found) == 1:
+        return found[0]
+    if len(found) > 1:
+        raise RefError(f"{what} moved, and {len(found)} in the part now look just like it (pick it again)")
+    raise error
 
 
 def edge_signature(topo: Topology, edge) -> dict:
@@ -119,7 +160,51 @@ def edge_signature(topo: Topology, edge) -> dict:
     circle = _circle(edge)
     if circle is not None:
         sig["center"], sig["axis"], sig["radius"] = circle[0].tolist(), circle[1].tolist(), circle[2]
+    convex = _convex(topo, edge)
+    if convex is not None:
+        sig["convex"] = convex
+    sig["twins"] = _edge_twins(topo, edge, sig)
     return sig
+
+
+def _edge_where(e, circle) -> np.ndarray:
+    """Where an edge is, for telling look-alikes apart: a circle's centre, else its middle."""
+    return circle[0] if circle is not None else _vec(e @ 0.5)
+
+
+def _edge_twins(topo: Topology, edge, sig) -> list:
+    """Where the edges are that already look just like this one (see _look_alike)."""
+    d0 = _line_dir(edge)
+    out = []
+    for e in topo.edges:
+        if e.geom_type != edge.geom_type or e.wrapped.IsSame(edge.wrapped) or not _same_size(e.length, edge.length):
+            continue
+        if d0 is not None:
+            d = _line_dir(e)
+            if d is None or abs(float(np.dot(d, d0))) < 0.999:
+                continue
+        circle = _circle(e) if sig.get("radius") is not None else None
+        if _edge_alike(topo, sig, e, circle):
+            out.append(_edge_where(e, circle).tolist())
+    return out
+
+
+def _convex(topo: Topology, edge) -> bool | None:
+    """Is the edge an outside corner (True) or an inside one (False)? None if it can't be told (not two
+    faces, or they meet flat)."""
+    faces = topo.faces_of(edge)
+    if len(faces) != 2:
+        return None
+    mid = edge @ 0.5
+    n1, n2 = (np.asarray(_normal_at(f, mid), float) for f in faces)
+    if float(np.linalg.norm(n1 - n2)) < 1e-3:
+        return None
+    step = n1 - n2
+    probe = _vec(mid) + step / float(np.linalg.norm(step)) * max(topo.tol * 10, 1e-3)
+    try:
+        return not topo.part.is_inside(tuple(map(float, probe)))
+    except Exception:
+        return None
 
 
 def vertex_signature(topo: Topology, vertex) -> dict:
@@ -208,9 +293,28 @@ def resolve_face(topo: Topology, sig: dict, what: str = "its face"):
         if not _on_plane_face(f, c0, topo.tol):
             continue  # a look-alike elsewhere, not this face moved or resized
         if "nbr" in sig:
-            s += 0.5 * _normals_mismatch(sig["nbr"], face_signature(topo, f)["nbr"])
+            s += 0.5 * _normals_mismatch(sig["nbr"], face_signature(topo, f, twins=False)["nbr"])
         scored.append((s, f))
-    return _pick(scored, what)
+    try:
+        return _pick(scored, what)
+    except RefError as e:
+        if "ambiguous" in str(e):
+            raise
+        if "twins" not in sig:
+            raise  # (an older signature: it doesn't know where its look-alikes were)
+        found = [f for f, c in same_dir if not _was_twin(c, sig["twins"], topo) and _face_alike(topo, sig, f)]
+        return _look_alike(found, what, e)
+
+
+def _face_alike(topo: Topology, sig: dict, f) -> bool:
+    """Is f the same face as `sig`, moved (the same area, outline and faces round it)?"""
+    if not _same_size(f.area, sig.get("area")):
+        return False
+    if "perim" in sig:
+        mine = _perimeter(f)
+        if len(mine) != len(sig["perim"]) or not all(_same_size(a, b) for a, b in zip(mine, sig["perim"])):
+            return False
+    return "nbr" not in sig or _normals_mismatch(sig["nbr"], face_signature(topo, f, twins=False)["nbr"]) == 0.0
 
 
 def resolve_any_face(topo: Topology, sig: dict, what: str = "its face"):
@@ -261,6 +365,8 @@ def resolve_edge(topo: Topology, sig: dict, what: str = "its edge"):
     cands.sort(key=lambda t: t[0])
     scored = []
     for s, e, circle in cands[:PRESELECT]:
+        if circle is not None and abs(float(np.dot(circle[1], a0 if a0 is not None else circle[1]))) < 0.999:
+            continue
         faces = topo.faces_of(e)
         if circle is not None:
             # local: the old centre, slid along the axis onto the new circle's plane, is inside it
@@ -274,7 +380,35 @@ def resolve_edge(topo: Topology, sig: dict, what: str = "its edge"):
             mid = e @ 0.5
             s += 0.5 * _normals_mismatch(sig["faces"], [_normal_at(f, mid) for f in faces])
         scored.append((s, e))
-    return _pick(scored, what)
+    try:
+        return _pick(scored, what)
+    except RefError as err:
+        if "ambiguous" in str(err):
+            raise
+        if "twins" not in sig:
+            raise
+        found = [e for _s, e, circle in cands
+                 if not _was_twin(_edge_where(e, circle), sig["twins"], topo) and _edge_alike(topo, sig, e, circle)]
+        return _look_alike(found, what, err)
+
+
+def _was_twin(at, twins: list, topo: Topology) -> bool:
+    """Is `at` where one of its look-alikes already was (another face or edge, not this one moved)?"""
+    return any(float(np.linalg.norm(np.asarray(at, float) - np.asarray(t, float))) < topo.tol for t in twins)
+
+
+def _edge_alike(topo: Topology, sig: dict, e, circle) -> bool:
+    """Is e the same edge as `sig`, moved (the same length or radius, the same faces either side)?"""
+    if not _same_size(e.length, sig.get("length")):
+        return False
+    if circle is not None and not _same_size(circle[2], sig.get("radius")):
+        return False
+    if not sig.get("faces"):
+        return False  # (an old signature without them: too little to know it by)
+    if "convex" in sig and _convex(topo, e) != sig["convex"]:
+        return False  # (an inside corner where it was an outside one)
+    mid = e @ 0.5
+    return _normals_mismatch(sig["faces"], [_normal_at(f, mid) for f in topo.faces_of(e)]) == 0.0
 
 
 # -- bodies
