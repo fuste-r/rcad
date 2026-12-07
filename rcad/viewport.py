@@ -318,13 +318,18 @@ class Viewport(TouchMixin, QOpenGLWidget):
             return
         self._tri_body = np.asarray(m.face_body, int)[m.tri_face] if len(m.face_body) else np.zeros(len(m.tris), int)
         hidden = np.array(sorted(self.hidden_bodies), int)
+        # a seam (where a rod's or hole's round face closes on itself) is no edge to pick: a click in the
+        # middle of a thin rod is on the rod
+        seam = np.asarray(m.edge_seam, bool) if len(m.edge_seam) == len(m.edges) else np.zeros(len(m.edges), bool)
         if not len(hidden):
-            self._pick_tris = self._pick_segs = None
+            self._pick_tris = None
+            self._pick_segs = np.where(~seam[self._seg_edge])[0] if seam.any() and len(self._seg_edge) else None
             self._point_body = None
             return
         self._pick_tris = np.where(~np.isin(self._tri_body, hidden))[0]
         edge_body = np.asarray(m.edge_body, int) if len(m.edge_body) else np.zeros(len(m.edges), int)
-        self._pick_segs = np.where(~np.isin(edge_body[self._seg_edge], hidden))[0] if len(self._seg_edge) else None
+        self._pick_segs = (np.where(~np.isin(edge_body[self._seg_edge], hidden) & ~seam[self._seg_edge])[0]
+                           if len(self._seg_edge) else None)
         vert_body = np.zeros(len(m.verts), int)
         vert_body[m.tris.reshape(-1)] = np.repeat(self._tri_body, 3)
         self._point_body = np.array([vert_body[int(np.argmin(np.linalg.norm(m.verts - p, axis=1)))]

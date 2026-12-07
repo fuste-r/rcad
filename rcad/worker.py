@@ -115,17 +115,17 @@ def _serve(conn):
         except EOFError:
             return
         kind = msg[0]
-        try:
+        try:  # (each answer says what it answers: the app never takes one for the other)
             if kind == "rebuild":
                 if msg[2]:
                     time.sleep(msg[2])  # tests: a slow rebuild, to stop
-                conn.send(("ok", builder.rebuild(msg[1])))
+                conn.send(("ok", "rebuild", builder.rebuild(msg[1])))
             elif kind == "shapes":
-                conn.send(("ok", builder.shapes(msg[1])))
+                conn.send(("ok", "shapes", builder.shapes(msg[1])))
             elif kind == "quit":
                 return
         except Exception as ex:  # the worker itself went wrong: say so, the app rebuilds in-process
-            conn.send(("fail", f"{type(ex).__name__}: {ex}"))
+            conn.send(("fail", kind, f"{type(ex).__name__}: {ex}"))
 
 
 # -- the app's side
@@ -136,6 +136,7 @@ class RebuildWorker:
         self._proc = None
         self._conn = None
         self.delay = 0.0  # tests: seconds each rebuild waits first
+        self.rebuilding = False  # a rebuild was sent and its answer hasn't been taken yet
 
     def start(self):
         if self._proc is not None and self._proc.is_alive():
@@ -149,26 +150,38 @@ class RebuildWorker:
     def submit(self, d: dict):
         self.start()
         self._conn.send(("rebuild", d, self.delay))
+        self.rebuilding = True
 
     def poll(self):
-        """None while working; then ("ok", result) or ("fail", message) (also if the process died)."""
+        """None while working; then ("ok", result) or ("fail", message) (also if the process died).
+        An answer to anything else (a late one to `shapes`) is passed over."""
         try:
-            if self._conn.poll():
-                return self._conn.recv()
+            while self._conn.poll():
+                status, kind, data = self._conn.recv()
+                if kind == "rebuild":
+                    self.rebuilding = False
+                    return (status, data)
         except (EOFError, OSError):
+            self.rebuilding = False
             return ("fail", "the rebuild process ended")
         if not self._proc.is_alive():
+            self.rebuilding = False
             return ("fail", "the rebuild process ended")
         return None
 
     def shapes(self, keys: list, timeout: float = 30.0) -> list:
-        """The shapes after the steps with these keys (None for any no longer cached)."""
+        """The shapes after the steps with these keys (None for any no longer cached, or while a
+        rebuild is under way: its answer must be left for it)."""
+        if self.rebuilding:
+            return [None] * len(keys)
         self.start()
         self._conn.send(("shapes", keys))
-        if not self._conn.poll(timeout):
-            return [None] * len(keys)
-        status, data = self._conn.recv()
-        return [shape_from_bytes(b) for b in data] if status == "ok" else [None] * len(keys)
+        end = time.monotonic() + timeout
+        while self._conn.poll(max(end - time.monotonic(), 0.0)):
+            status, kind, data = self._conn.recv()
+            if kind == "shapes":
+                return [shape_from_bytes(b) for b in data] if status == "ok" else [None] * len(keys)
+        return [None] * len(keys)
 
     def stop(self):
         """End the process now (whatever it is doing); the next request starts a new one."""
@@ -178,6 +191,7 @@ class RebuildWorker:
         if self._conn is not None:
             self._conn.close()
         self._proc = self._conn = None
+        self.rebuilding = False
 
     def close(self):
         if self._proc is not None and self._proc.is_alive():

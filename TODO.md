@@ -142,6 +142,7 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 - [x] Drawings: hole callouts (THRU, DEEP, counterbore, countersink, thread), centre lines and marks, numbered notes.
 - [x] Ribs from a sketched line, and lettering raised on or cut into a flat face or round a rod.
 - [x] A face or edge that moved sideways (a boss moved across the part) is found by its likeness, when it is the one look-alike.
+- [x] Every tutorial walked through with real clicks and keys: fixed what they found (a dimension typed a key at a time, the background rebuild mixing up answers, a rod's seam taking clicks, bolting a hole twice, rims for Pattern/Mirror/Thread, the steps' wording).
 
 - [x] Rework the window: a ribbon of tabs along the top (every tool a labelled button with its icon, the sketch's own tabs while sketching), one set of drawn icons for light and dark, a History panel with each step's icon and the picked step's details, and a refreshed light and dark look.
 - [x] The sketch's ribbon tabs fit without a scrollbar: Constrain in captioned columns of small tools, the tab bar sized for the bold open tab, and icons alone when a tab is still too wide.

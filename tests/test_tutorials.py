@@ -59,11 +59,11 @@ def round_faces(w, near=None):
     return found
 
 
-def rim(w, at):
-    """The round top edge of the hole at (x, y)."""
+def rim(w, at, z=10.0, r=3.2):
+    """The round top edge of the hole at (x, y) (its top at z, radius r)."""
     m = w.doc.mesh  # (the plate's top: 10 mm, below any screw head)
-    return min((i for i, e in enumerate(m.edges) if abs(e.mid[2] - 10.0) < 1e-6),
-               key=lambda i: abs(np.hypot(m.edges[i].mid[0] - at[0], m.edges[i].mid[1] - at[1]) - 3.2))
+    return min((i for i, e in enumerate(m.edges) if abs(e.mid[2] - z) < 1e-6),
+               key=lambda i: abs(np.hypot(m.edges[i].mid[0] - at[0], m.edges[i].mid[1] - at[1]) - r))
 
 
 def top(w):
@@ -137,6 +137,26 @@ def test_the_last_card_offers_the_next_tutorial(w):
     assert w.tutorial is tutorial.next_after("script") and w.tutorial_step == 0
 
 
+def test_a_size_typed_a_key_at_a_time_is_solved_from_where_it_started(w):
+    """Typing 100 into an angle passes through 1 and 10: each is solved from the sketch as it was when
+    the dimension opened, so the shape of 10° doesn't leave 100° out of reach."""
+    w.start_tutorial("sketch")
+    sk = w.sketch
+    pts = [sk.add_point(u, v) for u, v in [(0, 0), (50, 0), (60, 30), (25, 50), (-10, 30)]]
+    for a, b in zip(pts, pts[1:] + pts[:1]):
+        sk.add_line(a, b)
+    sk.constraints += [Constraint("horizontal", [0]), Constraint("phorizontal", [2, 4]), Constraint("equal", [1, 4])]
+    w.sketcher.solve()
+    w.view.sketch_sel = {("l", 0), ("l", 1)}
+    w.add_constraint("angle")
+    field = w.tool_bar.fields["value"]
+    for text in ("1", "10", "100"):
+        field.setText(text)
+    w.tool_bar.finish()
+    assert not w.tool_bar.active and sk.constraints[-1].kind == "angle" and sk.constraints[-1].value == 100
+    assert sk.solve() and "repeat" not in sk.status
+
+
 def test_sketching_and_constraints(w):
     w.start_tutorial("sketch")
     sk = w.sketch
@@ -199,18 +219,21 @@ def test_revolve(w):
 def test_holes_patterns_and_threads(w):
     w.start_tutorial("holes")
     select(w, faces=[top(w)])
+    w._face_click = (top(w), (15.0, 25.0, 12.0))  # (clicked near its left end)
     w.hole()
+    w.tool_bar.set_values({"size": "M6"})
     keep(w)
     advance(w)
-    select(w, faces=[round_faces(w)[0]])
+    select(w, edges=[rim(w, (15, 25), z=12.0, r=3.3)])  # (a rim names the hole, as its wall does)
     w.pattern()
+    assert w.tool_bar.choices["type"][1].current == "linear"  # (a rim alone isn't an axis to turn about)
     keep(w, count=3, spacing=20)
     advance(w)
-    select(w, faces=[round_faces(w)[0]])
+    select(w, edges=[rim(w, (15, 25), z=12.0, r=3.3)])
     w.mirror_step()
     keep(w)
     advance(w)
-    select(w, faces=[round_faces(w)[0]])
+    select(w, edges=[rim(w, (15, 25), z=12.0, r=3.3)])
     w.thread()
     keep(w)
     advance(w)
@@ -331,8 +354,10 @@ def test_standard_parts(w):
     w.library_tool.every.setChecked(True)
     w.library_tool.washer.setChecked(True)
     w.library_tool.nut.setChecked(True)
+    assert len(w.library_tool.like()) == 2  # (four holes: this one, and two of the others; one has its screw)
     w.library_tool._ok()
     advance(w)
+    assert not w.check_interference()  # (no second screw in the first hole)
     w.mass_properties()
     advance(w)
     w.check_interference()

@@ -139,3 +139,20 @@ def test_rib_and_lettering_steps_in_the_window(w, tmp_path):
     assert not w.tool_bar.active
     assert icons.for_action("⟋ Rib") == "rib" and icons.for_action("𝐀 Lettering") == "lettering"
     assert icons.BY_KIND["rib"] in icons.ICONS and icons.BY_KIND["lettering"] in icons.ICONS
+
+
+def test_a_rods_seam_is_no_edge_to_pick(w):
+    """A round face's seam (where it closes on itself) is in the mesh but can't be picked: a click on
+    the middle of a thin rod is on the rod."""
+    from rcad import imports
+    rod = Cylinder(3, 40)
+    w.doc = Document([Feature("import", "Rod", imported={"name": "rod", "format": "step", "bodies": 1,
+                                                          "brep": imports.pack(rod)})])
+    w.rebuild()
+    m = w.doc.mesh
+    assert len(m.edge_seam) == len(m.edges) and sum(m.edge_seam) == 1
+    seam = m.edge_seam.index(True)
+    assert m._edge_shapes[seam].geom_type.name == "LINE"
+    v = w.view
+    picked = set(v._seg_edge[v._pick_segs]) if v._pick_segs is not None else set(range(len(m.edges)))
+    assert seam not in picked and len(picked) == len(m.edges) - 1

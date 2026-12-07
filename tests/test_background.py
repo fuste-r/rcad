@@ -145,3 +145,32 @@ def test_if_the_worker_fails_it_is_rebuilt_here(win, monkeypatch):
     assert win.rebuild()
     assert win.doc.errors == {} and win.doc.part.volume < BLOCK + PEG
     assert len(win.doc.step_outline(2)[0]) == 1  # outlines come from the in-process rebuild
+
+
+def test_a_shapes_request_never_takes_a_rebuilds_answer():
+    """Outlining a step (shapes) while a rebuild is under way waits for nothing and takes nothing: the
+    rebuild's answer stays for it, and a late answer to shapes is passed over (each says what it answers)."""
+    import time
+    from rcad.worker import RebuildWorker
+    worker = RebuildWorker()
+    try:
+        worker.delay = 0.5
+        worker.submit(history(fillet_radius=2.0).to_dict())
+        assert worker.rebuilding and worker.shapes(["a", "b"]) == [None, None]  # (at once, not sent)
+        got, end = None, time.monotonic() + 60
+        while got is None and time.monotonic() < end:
+            got = worker.poll()
+            time.sleep(0.02)
+        status, result = got
+        assert status == "ok" and isinstance(result, dict) and "posts" in result and not worker.rebuilding
+        worker._conn.send(("shapes", ["no such key"]))  # an answer nobody waits for any more...
+        time.sleep(0.5)
+        worker.delay = 0.0
+        worker.submit(history(fillet_radius=3.0).to_dict())
+        got, end = None, time.monotonic() + 60
+        while got is None and time.monotonic() < end:
+            got = worker.poll()
+            time.sleep(0.02)
+        assert got[0] == "ok" and isinstance(got[1], dict)  # ...is skipped: the rebuild's own comes back
+    finally:
+        worker.close()

@@ -98,20 +98,21 @@ def _block(w, size=(80.0, 50.0, 12.0), holes=(), pin=None):
     base = Sketch(standard_plane("XY"))
     base.add_rect(0, 0, x, y)
     base.solve()
-    feats = [Feature("sketch", "Outline", sketch=base), Feature("extrude", "Block", sketch_ref=0, value=z)]
+    # (its sketches hidden: one drawn on a face would take the clicks meant for that face)
+    feats = [Feature("sketch", "Outline", sketch=base, visible=False), Feature("extrude", "Block", sketch_ref=0, value=z)]
     if holes:
         sk = Sketch(standard_plane("XY"))
         for (u, v, r) in holes:
             sk.add_circle(sk.add_point(u, v), r)
         sk.solve()
-        feats += [Feature("sketch", "Holes", sketch=sk),
+        feats += [Feature("sketch", "Holes", sketch=sk, visible=False),
                   Feature("extrude", "Holes cut", sketch_ref=len(feats), value=z, cut=True)]
     if pin is not None:
         u, v, r, h = pin
         sk = Sketch(standard_plane("XY"))
         sk.add_circle(sk.add_point(u, v), r)
         sk.solve()
-        feats += [Feature("sketch", "Pin outline", sketch=sk),
+        feats += [Feature("sketch", "Pin outline", sketch=sk, visible=False),
                   Feature("extrude", "Pin", sketch_ref=len(feats), value=h, new_body=True)]
     w._load(Document(feats, units=new_units()), None)
 
@@ -138,7 +139,7 @@ def _sketched_block(w):
     sk.constraints += [Constraint("distance", [a[0], a[1]], value=60.0),
                        Constraint("distance", [b[0], b[1]], value=40.0)]
     sk.solve()
-    w._load(Document([Feature("sketch", "Outline", sketch=sk),
+    w._load(Document([Feature("sketch", "Outline", sketch=sk, visible=False),
                       Feature("extrude", "Block", sketch_ref=0, value=10.0)], units=new_units()), None)
 
 
@@ -168,11 +169,12 @@ FIRST = Tutorial("first", "A first part",
              "corner turns to a standard view.",
          where="sketch//Exit sketch"),
     Step("Extrude it",
-         "Click inside the rectangle: an arrow appears. Drag it up, or type <b>10</b>, then Enter.",
+         "Click inside the rectangle: an arrow appears. Drag it up and let go, or while you drag type "
+         "<b>10</b> and press Enter.",
          lambda w, s: _new_steps(w, s, "extrude") and w.doc.part is not None,
          _count,
-         tip="E extrudes too, and Create → Extrude. Each thing you do is a step in the History on the left; "
-             "a step can be changed later and everything after it follows.",
+         tip="Or press <b>E</b>, type 10 and Enter. Each thing you do is a step in the History on the left; a "
+             "step can be changed later and everything after it follows.",
          where="model/Create/Extrude"),
     Step("Round an edge",
          "Click one of the top edges, then <b>Fillet</b> in the buttons beside it. Type <b>3</b> and Enter.",
@@ -191,7 +193,7 @@ FIRST = Tutorial("first", "A first part",
     Step("Cut a hole",
          "<b>✓ Exit sketch</b>, click inside the circle and drag the arrow <i>down</i> into the part (in "
          "cuts, out adds). Type <b>-10</b> (down 10 mm) to go right through, then Enter.",
-         lambda w, s: _new_steps(w, s, "extrude", lambda f: f.resolved_cut is True),
+         lambda w, s: _new_steps(w, s, "extrude", lambda f: f.cut or f.resolved_cut is True),
          _count,
          tip="Add · Cut · New body beside the size says what the drag will do; click it to choose.",
          where="sketch//Exit sketch"),
@@ -222,11 +224,12 @@ SKETCHING = Tutorial("sketch", "Sketching and constraints",
              "equal, tangent. The = mark beside each side shows it.",
          where="sketch/Constrain/Equal"),
     Step("Set an angle",
-         "Click two sides that meet, then <b>Angle</b> in Constrain. Type <b>90</b> and Enter.",
+         "Click two sides that meet (Ctrl+click the second), then <b>Angle</b> in Constrain. Type <b>100</b> "
+         "and Enter.",
          lambda w, s: _new_constraint(w, s, ("angle",), valued=True),
          _constraints,
          tip="Dragging a corner afterwards shows what is still free to move: whatever a constraint holds "
-             "stays put.",
+             "stays put. A size that would repeat what other constraints already say is refused, in red.",
          where="sketch/Constrain/Angle"),
     Step("Size a side",
          "Click a side, press <b>D</b>, type <b>50</b> and Enter.",
@@ -284,8 +287,8 @@ REVOLVE = Tutorial("revolve", "Turned parts: revolve",
          lambda w, s: _quiet(w) and any(f.kind == "revolve" and abs(f.value) < 359.9 for f in w.doc.features),
          tip="Every step opens again like this; the steps after it are built again from the new shape."),
     Step("Hollow it",
-         "Click one of the flat faces the cut-away left, then Modify → <b>Shell</b>. Set the wall to "
-         "<b>2</b> and ✓.",
+         "Click the flat face where the turn now stops (the other one has the sketch on it, and a click "
+         "there picks the sketch), then Modify → <b>Shell</b>. Set the wall to <b>2</b> and ✓.",
          lambda w, s: _new_steps(w, s, "shell"),
          _count,
          tip="The faces you select are left open; Ctrl+click for more than one.",
@@ -296,29 +299,30 @@ REVOLVE = Tutorial("revolve", "Turned parts: revolve",
 HOLES = Tutorial("holes", "Holes, patterns and threads",
                  "Drill a screw hole, repeat it in a row, mirror it across the part and give it a thread.", [
     Step("Drill a hole",
-         "Click the top face where a hole should go, then Modify → <b>Hole</b>. Pick a size (M6, say) and "
-         "the type, then ✓.",
+         "Click the top face near its left end, where the first hole goes, then Modify → <b>Hole</b>. Pick a "
+         "size (M6, say) and the type, then ✓.",
          lambda w, s: _new_steps(w, s, "hole"),
          _count,
          tip="A hole knows its standard: clearance or tap drill, counterbore or countersink, through or to a "
              "depth. It is placed where you clicked.",
          where="model/Modify/Hole"),
     Step("Repeat it in a row",
-         "Click the hole's wall, then Modify → <b>Pattern</b>. Set Count <b>3</b> and Spacing <b>20</b>, "
-         "and ✓.",
+         "Click the hole's rim (its round top edge), then Modify → <b>Pattern</b>. Set Count <b>3</b> and "
+         "Spacing <b>20</b>, and ✓.",
          lambda w, s: _new_steps(w, s, "pattern", lambda f: f.pattern and f.pattern.get("type") != "mirror"),
          _count,
          tip="A pattern repeats a step, not a shape: change the hole and every copy follows. Select a round "
              "edge too to turn the copies about it.",
          where="model/Modify/Pattern"),
     Step("Mirror it",
-         "Click a hole's wall again, then Modify → <b>Mirror step</b>. It mirrors across the middle of the "
+         "Click a hole's rim again, then Modify → <b>Mirror step</b>. It mirrors across the middle of the "
          "part; pick the plane in Across, and ✓.",
          lambda w, s: _new_steps(w, s, "pattern", lambda f: f.pattern and f.pattern.get("type") == "mirror"),
          _count,
          where="model/Modify/Mirror step"),
     Step("Thread one",
-         "Click a hole's wall, then Modify → <b>Thread</b>. It picks the size that fits the hole; ✓.",
+         "Click a hole's rim (or its wall), then Modify → <b>Thread</b>. It picks the size that fits the "
+         "hole; ✓.",
          lambda w, s: _new_steps(w, s, "thread"),
          _count,
          tip="Threads are modelled, so they print and show on drawings. A rod's outside takes a thread "
@@ -401,13 +405,13 @@ ASSEMBLY = Tutorial("assembly", "Assemblies: mates and joints",
                     "Fit a pin into a plate's hole, hinge it so it turns, drive it, and spread the parts out "
                     "to see how they go together.", [
     Step("Make an axis",
-         "Click the wall of the hole in the plate, then Construct → <b>Axis</b>, and ✓.",
+         "Click the rim of the hole in the plate (its round top edge), then Construct → <b>Axis</b>, and ✓.",
          lambda w, s: _new_steps(w, s, "axis"),
          _count,
          tip="A construction axis is something to turn about: a hinge, a circular pattern, a revolve.",
          where="model/Construct/Axis"),
     Step("Put the pin in the hole",
-         "Click the pin's round side, Ctrl+click the hole's wall, then Assemble → <b>Mate</b>. The pin "
+         "Click the pin's round side, Ctrl+click the hole's rim, then Assemble → <b>Mate</b>. The pin "
          "lines up with the hole; slide it with <b>Along</b>, and ✓.",
          lambda w, s: _new_steps(w, s, "joint", lambda f: (f.joint or {}).get("type") == "mate"),
          _count,

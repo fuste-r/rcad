@@ -810,7 +810,8 @@ class Sketch:
         if res != 0:
             bad = sorted({handle_to_constraint[h] for h in s.Failed if h in handle_to_constraint})
             self.failed = bad
-            why = {1: "inconsistent", 2: "did not converge", 3: "too many unknowns"}.get(res, f"error {res}")
+            why = {1: "inconsistent", 2: "did not converge", 3: "too many unknowns",
+                   REDUNDANT_OKAY: "some constraints repeat each other"}.get(res, f"error {res}")
             self.status = f"{why}" + (f" (constraints {bad})" if bad else "")
             return False
         for i, h in enumerate(pts):

@@ -467,8 +467,19 @@ class ConstraintEditor:
         if new:
             sk.constraints.append(c)
         self.win.view.set_dim_active(next((i for i, x in enumerate(sk.constraints) if x is c), None))
+        # each value is solved from the sketch as it was when the dimension opened, so typing 100 doesn't
+        # pass through the shapes of 1 and 10 on the way (and get stuck in one of them)
+        start = [list(p) for p in sk.points], list(sk.circles)
 
         quantity = QUANTITY.get(c.kind, "length")
+
+        def solve_from_start() -> bool:
+            last = [list(p) for p in sk.points], list(sk.circles)
+            sk.points, sk.circles = [list(p) for p in start[0]], list(start[1])
+            sk.variables = self.win.doc.variables
+            if not sk.solve():  # (quietly: a big change may still be reached from the last value)
+                sk.points, sk.circles = last
+            return self.win.sketcher.solve()
 
         def preview(values):
             old_value, points = c.value, [list(p) for p in sk.points]
@@ -481,7 +492,7 @@ class ConstraintEditor:
                 if c.group and other.group == c.group and other.value is not None:
                     other.value = c.value
             sk.version += 1
-            if not self.win.sketcher.solve():
+            if not solve_from_start():
                 return f"Can't solve the sketch ({sk.status})"
             if any(float(before[li] @ _direction(sk, li)) <= 0 for li in tangent):
                 c.value, sk.points = old_value, points  # a line it rounds would turn back on itself

@@ -602,16 +602,32 @@ class ModelTools:
                 return i
         return None
 
+    def _faces_by_edges(self) -> list[int]:
+        """The model faces either side of the selected edges (a hole's rim: its wall and the face round it)."""
+        m = self.win.doc.mesh
+        if m is None:
+            return []
+        edges = [m._edge_shapes[e] for e in sorted(self.win.view.sel_edges) if 0 <= e < len(m._edge_shapes)]
+        return [k for k, f in enumerate(m._face_shapes)
+                if any(any(fe.wrapped.IsSame(e.wrapped) for fe in f.edges()) for e in edges)]
+
     def _step_to_repeat(self, step: int | None, title: str) -> int | None:
-        """The step a pattern or mirror repeats: given, or the one that made the selected face, or the
-        one picked in the History panel. None (with a hint) if there is none that can be."""
+        """The step a pattern or mirror repeats: given, or the one that made the selected face (or a face
+        by the selected edge: a hole's rim), or the one picked in the History panel. None (with a hint)
+        if there is none that can be."""
         if step is None:
             faces = sorted(self.win.view.sel_faces)
-            step = self._step_of_face(faces[0]) if faces else self.win._current_step()
+            if faces:
+                step = self._step_of_face(faces[0])
+            elif self.win.view.sel_edges:
+                made = [s for s in (self._step_of_face(k) for k in self._faces_by_edges()) if s is not None]
+                step = max(made) if made else None
+            else:
+                step = self.win._current_step()
         if (step is None or not 0 <= step < len(self.win.doc.features)
                 or self.win.doc.features[step].kind in ("sketch", "plane", "axis")):
-            QMessageBox.information(self.win, title, "Select a face of the hole, cut or boss to repeat (or pick "
-                                    "its step in the History panel).")
+            QMessageBox.information(self.win, title, "Select a face of the hole, cut or boss to repeat, or a hole's "
+                                    "rim (or pick its step in the History panel).")
             return None
         if step >= self.win.doc.applied:
             QMessageBox.information(self.win, title, "That step is rolled back: roll forward past it first.")
@@ -627,7 +643,8 @@ class ModelTools:
             return
         point = direction = None
         m = self.win.doc.mesh
-        for e in sorted(self.win.view.sel_edges):
+        # a round edge picked with the face is the axis to turn about (picked alone, it only named the step)
+        for e in sorted(self.win.view.sel_edges) if self.win.view.sel_faces else []:
             circle = refs._circle(m._edge_shapes[e]) if m is not None and e < len(m._edge_shapes) else None
             if circle is not None:
                 point, direction = tuple(map(float, circle[0])), tuple(map(float, circle[1]))
@@ -906,10 +923,12 @@ class ModelTools:
         """An ISO thread on the selected round face: outside on a rod, inside a hole."""
         m = self.win.doc.mesh
         faces = [f for f in self.win.view.sel_faces if m is not None and 0 <= f < len(m._face_shapes)]
+        if not faces and len(self.win.view.sel_edges) == 1:  # a rod's or hole's rim: its round face
+            faces = [k for k in self._faces_by_edges() if m._face_shapes[k].geom_type.name == "CYLINDER"]
         shape = m._face_shapes[faces[0]] if len(faces) == 1 else None
         if shape is None or shape.geom_type.name != "CYLINDER":
-            QMessageBox.information(self.win, "Thread", "Select one round face: the outside of a rod or the "
-                                                    "wall of a hole.")
+            QMessageBox.information(self.win, "Thread", "Select one round face (the outside of a rod or the "
+                                                    "wall of a hole), or its rim.")
             return
         size = threads.default_size(shape)
         sig = refs.face_signature(refs.Topology(self.win.doc.part), shape)

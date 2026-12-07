@@ -9,9 +9,8 @@ on the far side of a hole that goes right through (its length made long enough).
 its own (all of them one undo step)."""
 from __future__ import annotations
 
-from PySide6.QtWidgets import QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QLabel
-
 import numpy as np
+from PySide6.QtWidgets import QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QLabel
 
 from . import imports, library, threads
 from .assembly import GAP
@@ -154,12 +153,24 @@ class LibraryTool:
         return float(mesh._edge_shapes[next(iter(self.win.view.sel_edges))].radius)
 
     def like(self) -> list[list]:
-        """The centres of the other holes like the selected one."""
+        """The centres of the other holes like the selected one (leaving out those a standard part is in
+        already)."""
         hole = self._hole if self._hole is not None else self.hole()
         if hole is None:
             return []
         edge = self.win.doc.mesh._edge_shapes[next(iter(self.win.view.sel_edges))]
-        return library.like_holes(self.win.doc.part, edge, *hole)
+        taken = self.filled()
+        return [c for c in library.like_holes(self.win.doc.part, edge, *hole)
+                if not any(np.linalg.norm(np.asarray(c, float) - t) < 1e-3 for t in taken)]
+
+    def filled(self) -> list[np.ndarray]:
+        """Where the standard parts already put into holes sit (each "at" and "also")."""
+        out = []
+        for i, f in enumerate(self.win.doc.features[:self.win.doc.applied]):
+            spec = (f.imported or {}).get("library") if f.kind == "component" and f.visible else None
+            if spec and spec.get("at") is not None and i not in self.win.doc.errors:
+                out += [np.asarray(p, float) for p in [spec["at"]] + list(spec.get("also", []))]
+        return out
 
     def _ok(self):
         try:
