@@ -1,5 +1,10 @@
 """2D drawings: the model's standard views (front, top, side and a 3D view) laid out on a sheet with
-hidden lines dashed, overall dimensions, hole diameters, a border and a title block.
+hidden lines dashed, overall dimensions, hole callouts, centre marks and lines, notes, a border and a
+title block.
+
+A hole seen end on is called out as a drawing says it ("4× Ø6.6 THRU", "⌴ Ø11 DEEP 6", "⌵ Ø12.6 × 90°",
+"M6x1 DEEP 12"): what it is comes from the model's faces (`find_holes`: the round and coned faces
+round one axis), and a thread from the thread step that cut it (`threads`, see make_sheet).
 
 A drawing is made from the model as it is, each time it is opened, so it is always up to date. The
 sheet is plain lines, polylines, arrowheads and text in millimetres on the paper (origin at the
@@ -358,7 +363,8 @@ def layout_views(names: list[str], third_angle: bool = True) -> dict[str, tuple[
 def make_sheet(shape, names=("front", "top", "right", "iso"), paper: str = "A3", scale: float | None = None,
                hidden: bool = True, dimensions: bool = True, third_angle: bool = True, title: str = "",
                units: str = "mm", section: str | None = None, section_at: float = 0.0, details=(),
-               dims=(), section_along=None, parts=None, marks=(), flat=None) -> Sheet:
+               dims=(), section_along=None, parts=None, marks=(), flat=None, threads=(), notes: str = "",
+               centre_lines: bool = True) -> Sheet:
     """A drawing sheet of `shape` (None or empty: a blank sheet with its border and title block).
     `section` names one of the views (not the 3D one) to draw cut (through the part's middle, or
     `section_at` mm from it toward the eye) and hatched, with its cutting line on a neighbouring view.
@@ -371,9 +377,15 @@ def make_sheet(shape, names=("front", "top", "right", "iso"), paper: str = "A3",
     adds a tolerance (see tolerance_text). `marks` are symbols placed by hand (see MARK_KINDS):
     {"view", "kind", "to" (model point it points at), "at" (model point it sits at), "text"}. `flat` (a
     sheet metal flat pattern, see sheet_metal.flat_pattern) adds the blank in the column on the right,
-    its bend lines dashed with the way and angle of each, and its overall size."""
+    its bend lines dashed with the way and angle of each, and its overall size. `threads` are the
+    model's threads {"p", "u" (a point on its axis and the axis), "r", "words" (M6x1), "length" (mm, 0:
+    all of the face), "external"}: a hole or rod with one is called out with it. `notes` (lines of text)
+    go at the bottom left, numbered. `centre_lines`: chain lines across each round hole seen end on and
+    along each seen from the side."""
     pw, ph = PAPERS[paper]
+    note_lines = [t.strip() for t in (notes or "").splitlines() if t.strip()]
     table_h = PART_ROW * (len(parts) + 1) if parts else 0.0
+    table_h = max(table_h, NOTE_ROW * (len(note_lines) + 1) + 4 - TITLE_H) if note_lines else table_h
     views = []
     if shape is not None:
         for n in names:
@@ -456,11 +468,20 @@ def make_sheet(shape, names=("front", "top", "right", "iso"), paper: str = "A3",
         sheet.lines.append((centre + rp * np.c_[np.cos(t), np.sin(t)], "thin"))
         sheet.texts.append((float(centre[0] - rp * 0.75 - 1.0), float(centre[1] + rp * 0.75 + 1.0), letter,
                             TEXT * 1.2, "end", 0.0))  # (up and left: hole sizes lead off up and right)
+    holes = []
+    if shape is not None and (dimensions or centre_lines):
+        try:
+            holes = find_holes(shape, threads)
+        except Exception:  # (a shape OpenCascade can't query: no callouts, the plain Ø)
+            holes = []
     for v in views:
         k = scale * v.zoom
 
         def place(pts, v=v):
             return v.paper(pts, scale)
+
+        if centre_lines and v.name != "iso" and v.frame is not None and not v.cut_faces:
+            _centre_lines(sheet, v, place, k, holes)
 
         sheet.lines += [(place(p), "visible") for p in v.visible]
         sheet.lines += [(place(p), "hidden") for p in v.hidden]
@@ -473,9 +494,9 @@ def make_sheet(shape, names=("front", "top", "right", "iso"), paper: str = "A3",
             sheet.lines += [(place(p), "thin") for p in hatch(v, 3.0 / k)]
         if dimensions and v.name != "iso" and not v.parent:
             _overall(sheet, v, (x0, y0, x1, y1), scale, units)
-            _holes(sheet, v, place, scale, units)
+            _holes(sheet, v, place, scale, units, holes, threads)
         elif dimensions and v.parent:
-            _holes(sheet, v, place, k, units)
+            _holes(sheet, v, place, k, units, holes, threads)
     if flat_view is not None:  # each bend's way and angle, beside its lines
         for a, b, up, angle in flat["bends"][1::2]:
             mid = flat_view.paper([(np.asarray(a, float) + np.asarray(b, float)) / 2], scale)[0]
@@ -506,6 +527,8 @@ def make_sheet(shape, names=("front", "top", "right", "iso"), paper: str = "A3",
         on = next((v for v in views if v.name == "iso"), None) or next((v for v in views if not v.parent), None)
         if on is not None:
             _balloons(sheet, on, parts, scale)
+    if note_lines:
+        _notes(sheet, note_lines)
     _border(sheet, title, units, third_angle)
     return sheet
 
@@ -1174,24 +1197,246 @@ def _overall(sheet: Sheet, v: View, box, scale: float, units: str):
         _dimension(sheet, (x0, y0), (x0, y1), x0 - 9, _fmt(h, units), False)
 
 
-def _holes(sheet: Sheet, v: View, place, scale: float, units: str):
-    """Ø for each size of whole circle in the view (n× when there are several), on a leader from one of them."""
-    sizes: dict[float, list] = {}
+def _eye_of(v: View) -> np.ndarray | None:
+    """The way the view looks along (toward the eye), None for a view without a frame."""
+    if v.frame is None:
+        return None
+    _c, x, y = v.frame
+    n = np.cross(np.asarray(x, float), np.asarray(y, float))
+    return n / np.linalg.norm(n)
+
+
+def _on_axis(c2, v: View, eye, p, u) -> bool:
+    """Is view point c2 on the axis p, u, seen end on?"""
+    if abs(float(np.asarray(u, float) @ eye)) < 0.999:
+        return False
+    return np.linalg.norm(v.to_view(p) - np.asarray(c2)) < 1e-3
+
+
+def callout(hole: dict | None, thread: dict | None, d: float, units: str) -> list[str]:
+    """How a hole (or rod) of Ø d reads on a drawing, a line each: its size and depth, then its
+    counterbore or countersink; a thread's size first if it has one."""
+    lines = []
+    if thread is not None:
+        length = float(thread.get("length") or 0.0)
+        if thread.get("external"):
+            lines.append(thread["words"] + (f" × {_fmt(length, units)}" if length > 0 else ""))
+        elif hole is not None and hole["through"] and length <= 0:
+            lines.append(f"{thread['words']} THRU")
+        else:
+            span = length if length > 0 else (hole["depth"] if hole is not None else 0.0)
+            lines.append(thread["words"] + (f" DEEP {_fmt(span, units)}" if span > 0 else ""))
+        if hole is None or hole["through"] and length <= 0:
+            return lines
+    if hole is None:
+        return [f"Ø{_fmt(d, units)}"]
+    lines.append(f"Ø{_fmt(d, units)} " + ("THRU" if hole["through"] else f"DEEP {_fmt(hole['depth'], units)}"))
+    if hole.get("cb"):
+        cd, depth = hole["cb"]
+        lines.append(f"⌴ Ø{_fmt(cd, units)} DEEP {_fmt(depth, units)}")
+    if hole.get("cs"):
+        cd, angle = hole["cs"]
+        lines.append(f"⌵ Ø{_fmt(cd, units)} × {angle:g}°")
+    return lines
+
+
+def _holes(sheet: Sheet, v: View, place, scale: float, units: str, holes=(), threads=()):
+    """A callout for each kind of hole seen end on in the view (n× when there are several alike), on a
+    leader from its bore: its size, depth, counterbore or countersink and thread (see callout); the
+    other circles round the same axis (a counterbore's, a thread's) are part of it. A plain Ø for any
+    other circle."""
+    eye = _eye_of(v)
+    on: dict[tuple, list] = {}
+    plain = []
     for c, r in v.circles:
-        sizes.setdefault(round(2 * r, 4), []).append(c)
-    for d, centres in sorted(sizes.items()):
-        c = place(np.array([centres[0]]))[0]
-        r = d / 2 * scale
-        k = np.array([math.cos(math.radians(45)), math.sin(math.radians(45))])
-        p0 = c + k * r
-        p1 = p0 + k * 8
-        p2 = p1 + np.array([6.0, 0.0])
+        key = None
+        if eye is not None:
+            hi = next((k for k, h in enumerate(holes) if _on_axis(c, v, eye, h["p"], h["u"])), None)
+            ti = next((k for k, t in enumerate(threads) if _on_axis(c, v, eye, t["p"], t["u"])), None)
+            key = ("hole", hi) if hi is not None else ("thread", ti) if ti is not None else None
+        if key is None:
+            plain.append((c, r))
+        else:
+            on.setdefault(key, []).append((c, r))
+    kinds: dict[tuple, list] = {}
+    for (what, k), circles in on.items():
+        hole = holes[k] if what == "hole" else None
+        anchor = circles[0][0]
+        thread = threads[k] if what == "thread" else next(
+            (t for t in threads if _on_axis(anchor, v, eye, t["p"], t["u"])), None)
+        d = hole["d"] if hole is not None else 2 * min(r for _c, r in circles)
+        bore = min(circles, key=lambda cr: abs(cr[1] - d / 2))
+        kinds.setdefault(tuple(callout(hole, thread, d, units)), []).append(bore)
+    for c, r in plain:
+        kinds.setdefault((f"Ø{_fmt(2 * r, units)}",), []).append((c, r))
+    x0, y0 = place(np.array([[v.box[0], v.box[1]]]))[0]
+    x1, y1 = place(np.array([[v.box[2], v.box[3]]]))[0]
+    # (the view itself and its overall sizes, below and to the left of it; then each callout)
+    taken = [(min(x0, x1) - 13.0, min(y0, y1) - 13.0, max(x0, x1), max(y0, y1))]
+    for lines, found in sorted(kinds.items(), key=lambda kv: kv[1][0][1]):
+        (c, r) = found[0]
+        c = place(np.array([c]))[0]
+        r = r * scale
+        count = f"{len(found)}× " if len(found) > 1 else ""
+        texts = [(count if j == 0 else "") + t for j, t in enumerate(lines)]
+        width = max(text_width(t, TEXT) for t in texts) + 1.0
+        p0, p1, right, box = _leader_spot(c, r, width, len(texts), taken)
+        taken.append(box)
+        p2 = p1 + np.array([width if right else -width, 0.0])
         sheet.lines.append((np.array([p0, p1, p2]), "thin"))
+        k = (p1 - p0) / max(np.linalg.norm(p1 - p0), 1e-9)
         size = 2.0
         sheet.arrows.append(np.array([p0, p0 + k * size + np.array([-k[1], k[0]]) * size * 0.3,
                                       p0 + k * size - np.array([-k[1], k[0]]) * size * 0.3]))
-        count = f"{len(centres)}× " if len(centres) > 1 else ""
-        sheet.texts.append((p1[0] + 0.5, p1[1] + 1.0, f"{count}Ø{_fmt(d, units)}", TEXT, "start", 0.0))
+        x = p1[0] + 0.5 if right else p1[0] - 0.5
+        for j, text in enumerate(texts):  # (the first above the leader's shoulder, the rest below it)
+            y = p1[1] + 1.0 if j == 0 else p1[1] - 1.0 - TEXT * 1.4 * j
+            sheet.texts.append((x, y, text, TEXT, "start" if right else "end", 0.0))
+
+
+def _leader_spot(c, r: float, width: float, n: int, taken: list):
+    """Where a callout's leader goes from a circle (paper centre c, radius r): the first of four ways
+    out (up right, up left, down right, down left) at growing lengths whose text (width, n lines) is
+    clear of `taken` boxes. (p0 on the circle, p1 the shoulder, text to the right?, its box)."""
+    def clear(b):
+        return all(b[2] < t[0] or b[0] > t[2] or b[3] < t[1] or b[1] > t[3] for t in taken)
+
+    first = None
+    for length in (8.0, 14.0, 20.0, 27.0, 35.0, 44.0, 55.0, 70.0):
+        for deg in (45, 135, -45, -135):
+            k = np.array([math.cos(math.radians(deg)), math.sin(math.radians(deg))])
+            p0 = c + k * r
+            p1 = p0 + k * length
+            right = k[0] > 0
+            x0, x1 = (p1[0], p1[0] + width) if right else (p1[0] - width, p1[0])
+            box = (x0, p1[1] - 1.0 - TEXT * 1.4 * (n - 1) - TEXT, x1, p1[1] + 1.0 + TEXT)
+            spot = (p0, p1, right, box)
+            first = first or spot
+            if clear(box):
+                return spot
+    return first
+
+
+CENTRE_PAST = 2.0  # how far a centre line runs past its hole (mm on the paper)
+
+
+def _centre_lines(sheet: Sheet, v: View, place, scale: float, holes):
+    """A cross of chain lines through each whole circle seen end on, and a chain line along each hole
+    seen from the side."""
+    for c, r in v.circles:
+        if r * scale < 1.0:
+            continue
+        cc = place(np.array([c]))[0]
+        reach = r * scale + CENTRE_PAST
+        for way in (np.array([1.0, 0.0]), np.array([0.0, 1.0])):
+            sheet.lines.append((np.array([cc - way * reach, cc + way * reach]), "centre"))
+    eye = _eye_of(v)
+    if eye is None:
+        return
+    seen = []
+    for h in holes:
+        u = np.asarray(h["u"], float)
+        if abs(float(u @ eye)) > 1e-3:
+            continue
+        a, b = v.to_view(h["p"]), v.to_view(np.asarray(h["p"]) + u * h["span"])
+        if any(np.linalg.norm(a - s) < 1e-6 and np.linalg.norm(b - t) < 1e-6 for s, t in seen):
+            continue  # (one behind the other)
+        seen.append((a, b))
+        pa, pb = place(np.array([a, b]))
+        way = (pb - pa) / max(np.linalg.norm(pb - pa), 1e-9)
+        sheet.lines.append((np.array([pa - way * CENTRE_PAST, pb + way * CENTRE_PAST]), "centre"))
+
+
+NOTE_ROW = 5.0
+
+
+def _notes(sheet: Sheet, lines: list[str]):
+    """NOTES and the lines numbered, at the bottom left (left of the title block)."""
+    x, y = MARGIN + 4.0, MARGIN + 4.0 + NOTE_ROW * len(lines)
+    sheet.texts.append((x, y, "NOTES", TEXT, "start", 0.0))
+    room = sheet.paper[0] - 2 * MARGIN - TITLE_W - 12.0
+    for k, text in enumerate(lines, start=1):
+        sheet.texts.append((x, y - NOTE_ROW * k, _fit_text(f"{k}. {text}", room, TEXT * 0.85), TEXT * 0.85,
+                            "start", 0.0))
+
+
+def _axis_extent(face, p, u) -> tuple[float, float, float, float]:
+    """(t0, t1, rmin, rmax) of a face round the axis p, u: how far along it and out from it it goes."""
+    pts = [np.array(tuple(x), float) for x in face.vertices()]
+    for e in face.edges():
+        pts += [np.array(tuple(e @ t), float) for t in (0.0, 0.25, 0.5, 0.75, 1.0)]
+    ts = [float((q - p) @ u) for q in pts]
+    rs = [float(np.linalg.norm((q - p) - ((q - p) @ u) * u)) for q in pts]
+    return min(ts), max(ts), min(rs), max(rs)
+
+
+def find_holes(shape, threads=()) -> list[dict]:
+    """The round holes in the model, from its faces: the concave round (and coned) faces round one axis
+    make a hole. Each {"p" (the axis where the hole starts, on the surface), "u" (into the material),
+    "span" (from there to its far end), "d", "through", "depth", "cb" (Ø, depth) or None, "cs" (Ø,
+    angle) or None}."""
+    from build123d import GeomType
+    groups: list[dict] = []
+    for f in shape.faces():
+        if f.geom_type not in (GeomType.CYLINDER, GeomType.CONE):
+            continue
+        try:
+            axis = f.axis_of_rotation
+        except Exception:
+            continue
+        p = np.array(tuple(axis.position), float)
+        u = np.array(tuple(axis.direction), float)
+        u /= np.linalg.norm(u)
+        mid = f.position_at(0.5, 0.5)
+        m = np.array(tuple(mid), float)
+        radial = (m - p) - ((m - p) @ u) * u
+        if float(np.array(tuple(f.normal_at(mid)), float) @ radial) >= 0:
+            continue  # (convex: a rod or boss, not a hole)
+        g = next((g for g in groups if abs(abs(float(g["u"] @ u)) - 1) < 1e-6
+                  and np.linalg.norm((p - g["p"]) - ((p - g["p"]) @ g["u"]) * g["u"]) < 1e-4), None)
+        if g is None:
+            g = {"p": p, "u": u, "faces": []}
+            groups.append(g)
+        t0, t1, r0, r1 = _axis_extent(f, g["p"], g["u"])
+        g["faces"].append((f.geom_type == GeomType.CONE, t0, t1, r0, r1, float(f.area)))
+    holes = []
+    for g in groups:
+        rounds = sorted((x for x in g["faces"] if not x[0]), key=lambda x: x[4])
+        if not rounds:
+            continue
+        p, u = g["p"], g["u"]
+        lo, hi = min(x[1] for x in g["faces"]), max(x[2] for x in g["faces"])
+        eps = 1e-3 * max(1.0, hi - lo)
+
+        def air(t):
+            return not shape.is_inside(tuple(map(float, p + u * t)))
+        open_lo, open_hi = air(lo - eps), air(hi + eps)
+        if not (open_lo or open_hi):
+            continue  # (a closed void, not a hole)
+        r = rounds[0][4]
+        bore = [x for x in rounds if abs(x[4] - r) < 1e-6]
+        length = max(x[2] for x in bore) - min(x[1] for x in bore)
+        tapped = any(abs(abs(float(np.asarray(t["u"], float) @ u)) - 1) < 1e-6 and np.linalg.norm(
+            (np.asarray(t["p"], float) - p) - ((np.asarray(t["p"], float) - p) @ u) * u) < 1e-4 for t in threads)
+        if not tapped and sum(x[5] for x in bore) < 0.98 * 2 * math.pi * r * length:
+            continue  # (part of a round only: an inside fillet, a slot's end; a thread cuts into a whole one)
+        wider = [x for x in g["faces"] if x[4] > r + 1e-6]
+        # the end it starts from: the wider part's (a counterbore's or countersink's), else an open one
+        start_lo = (min(x[1] for x in wider) - lo < hi - max(x[2] for x in wider)) if wider else open_lo
+        if wider and not (open_lo if start_lo else open_hi):
+            start_lo = not start_lo
+        through = open_lo and open_hi
+        cb = next(((2 * x[4], x[2] - x[1]) for x in sorted(wider, key=lambda x: x[4]) if not x[0]), None)
+        cone = next((x for x in wider if x[0]), None)
+        cs = None
+        if cone is not None:
+            half = math.degrees(math.atan2(cone[4] - cone[3], max(cone[2] - cone[1], 1e-9)))
+            cs = (2 * cone[4], round(2 * half, 1))
+        start = p + u * (lo if start_lo else hi)
+        way = u if start_lo else -u
+        holes.append({"p": start, "u": way, "span": hi - lo, "d": 2 * r, "through": through,
+                      "depth": hi - lo, "cb": cb, "cs": cs})
+    return holes
 
 
 def _border(sheet: Sheet, title: str, units: str, third_angle: bool):
@@ -1219,7 +1464,7 @@ def _border(sheet: Sheet, title: str, units: str, third_angle: bool):
 # -- output
 
 STROKES = {"visible": (0.5, None), "hidden": (0.25, (3.0, 1.5)), "thin": (0.18, None), "border": (0.7, None),
-           "cut": (0.25, (8.0, 1.5, 1.0, 1.5))}
+           "cut": (0.25, (8.0, 1.5, 1.0, 1.5)), "centre": (0.18, (6.0, 1.5, 1.5, 1.5))}
 
 
 def to_svg(sheet: Sheet) -> str:
@@ -1344,7 +1589,7 @@ def _dxf(sheet: Sheet, path: str):
     doc.units = units.MM
     layers = {"visible": ("Visible", 7, "CONTINUOUS"), "hidden": ("Hidden", 8, "DASHED"),
               "thin": ("Dimensions", 3, "CONTINUOUS"), "border": ("Border", 7, "CONTINUOUS"),
-              "cut": ("Cutting plane", 1, "DASHDOT")}
+              "cut": ("Cutting plane", 1, "DASHDOT"), "centre": ("Centre lines", 4, "CENTER")}
     for name, color, ltype in layers.values():
         doc.layers.add(name, color=color, linetype=ltype)
     msp = doc.modelspace()

@@ -38,7 +38,7 @@ def test_sheet_layout_scale_dimensions_and_title():
     assert at["top"][0] == pytest.approx(at["front"][0]) and at["top"][1] > at["front"][1]  # third angle
     assert at["right"][1] == pytest.approx(at["front"][1]) and at["right"][0] > at["front"][0]
     words = [t[2] for t in sheet.texts]
-    assert {"40", "25", "30", "2× Ø6", "Bracket", "2:1", "Front", "Top", "Right", "3D view"} <= set(words)
+    assert {"40", "25", "30", "2× Ø6 THRU", "Bracket", "2:1", "Front", "Top", "Right", "3D view"} <= set(words)
     first = drawing.make_sheet(bracket(), third_angle=False)
     at = {v.name: v.at for v in first.views}
     assert at["top"][1] < at["front"][1] and at["right"][0] < at["front"][0]  # first angle: the other way round
@@ -172,7 +172,7 @@ def test_section_off_the_middle_details_and_hand_dimensions():
     assert detail.label == "Detail F (3:1)" and detail.parent == "top" and detail.zoom == 3
     assert len(detail.circles) == 1 and detail.at[0] > top.at[0]  # the hole, in a column to the right
     texts = [t[2] for t in s.texts]
-    assert "F" in texts and "Ø10" in texts and "72.11" in texts and texts.count("60") >= 3
+    assert "F" in texts and "Ø10 THRU" in texts and "72.11" in texts and texts.count("60") >= 3
     aligned = next(t for t in s.texts if t[2] == "72.11")
     assert aligned[5] == pytest.approx(math.degrees(math.atan2(40, 60)))
     assert drawing.section_offset(part, "front", (0, 12, 0), (0, 1, 0)) == pytest.approx(-12)
@@ -365,4 +365,88 @@ def test_choosing_a_plane_at_an_angle_in_the_window():
     assert dlg.through.count() == 1 and dlg.through.itemText(0) == "Slant"
     assert any(v.name == "section" for v in dlg.sheet.views), dlg.status.text()
     assert w.doc.drawings[0]["section_plane"] == 2
+    dlg.close()
+
+
+def holed_block():
+    """A block 100 × 40 × 12 with a plain through hole, a blind one, a counterbored and a countersunk one."""
+    from rcad import holes
+    from build123d import Plane
+    part = Box(100, 40, 12, align=(Align.MIN,) * 3)
+    for x, size, kind, through in [(15, "M6", "plain", True), (35, "M6", "plain", False), (55, "M6", "cbore", True),
+                                   (75, "M8", "csink", True)]:
+        h = holes.new_hole(size, kind)
+        h["through"], h["depth"] = through, 8.0
+        part = part - holes.cutter(h, (x, 20, 12), (0, 0, 1), 12.0)
+    return part
+
+
+def test_holes_are_called_out_as_they_are():
+    part = holed_block()
+    found = sorted(drawing.find_holes(part), key=lambda h: h["p"][0])
+    assert [(round(h["d"], 3), h["through"], round(h["depth"], 3)) for h in found] == [
+        (6.6, True, 12), (6.6, False, 8), (6.6, True, 12), (9, True, 12)]
+    assert found[2]["cb"] == pytest.approx((11, 6)) and found[3]["cs"] == pytest.approx((17.3, 90))
+    assert all(np.allclose(h["u"], (0, 0, -1)) and h["p"][2] == pytest.approx(12) for h in found)  # from the top, in
+    texts = [t[2] for t in drawing.make_sheet(part).texts]
+    for words in ("Ø6.6 THRU", "Ø6.6 DEEP 8", "⌴ Ø11 DEEP 6", "Ø9 THRU", "⌵ Ø17.3 × 90°"):
+        assert words in texts, words
+    assert "Ø11" not in texts and "Ø17.3" not in texts  # (a counterbore's circle is part of its hole's callout)
+    inch = [t[2] for t in drawing.make_sheet(part, units="in").texts]
+    assert "Ø0.26 THRU" in inch
+    # an inside fillet is a concave round too, but not a hole
+    from build123d import fillet
+    l_shape = Box(30, 20, 10, align=(Align.MIN,) * 3) + Box(10, 20, 30, align=(Align.MIN,) * 3)
+    inner = [e for e in l_shape.edges() if abs(e.center().X - 10) < 1e-6 and abs(e.center().Z - 10) < 1e-6]
+    assert drawing.find_holes(fillet(inner, 3)) == []
+
+
+def test_threads_centre_lines_and_notes():
+    part = holed_block()
+    tapped = {"p": np.array([15.0, 20.0, 12.0]), "u": np.array([0.0, 0.0, -1.0]), "r": 3.3, "words": "M8x1.25",
+              "length": 0.0, "external": False}
+    texts = [t[2] for t in drawing.make_sheet(part, threads=[tapped]).texts]
+    assert "M8x1.25 THRU" in texts and "2× Ø6.6 THRU" not in texts  # (the tapped one isn't a plain Ø6.6 now)
+    assert drawing.callout({"through": False, "depth": 15.0, "d": 6.8, "cb": None, "cs": None},
+                           {**tapped, "length": 12.0}, 6.8, "mm") == ["M8x1.25 DEEP 12", "Ø6.8 DEEP 15"]
+    assert drawing.callout(None, {**tapped, "external": True, "length": 20.0}, 8.0, "mm") == ["M8x1.25 × 20"]
+    s = drawing.make_sheet(part, notes="Break sharp edges\n\nAnodise black")
+    centre = [p for p, style in s.lines if style == "centre"]
+    top = next(v for v in s.views if v.name == "top")
+    assert len(centre) >= 2 * len(top.circles) + 4  # a cross on each circle; a line along each hole in front
+    texts = [t[2] for t in s.texts]
+    assert "NOTES" in texts and "1. Break sharp edges" in texts and "2. Anodise black" in texts
+    plain = drawing.make_sheet(part, centre_lines=False)
+    assert not [p for p, style in plain.lines if style == "centre"] and "NOTES" not in [t[2] for t in plain.texts]
+    callouts = [t for t in s.texts if "THRU" in t[2] or "DEEP" in t[2]]
+    boxes = [(t[0] if t[4] == "start" else t[0] - drawing.text_width(t[2], t[3]), t[1],
+              (t[0] + drawing.text_width(t[2], t[3])) if t[4] == "start" else t[0], t[1] + t[3]) for t in callouts]
+    for i, a in enumerate(boxes):  # (no callout written over another)
+        for b in boxes[i + 1:]:
+            assert a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1], (a, b)
+
+
+def test_a_threaded_hole_is_called_out_in_the_window(monkeypatch):
+    QApplication.instance() or QApplication([])
+    monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: None)
+    from rcad import imports
+    from rcad.app import MainWindow
+    from rcad.kernel import Document, Feature
+    w = MainWindow()
+    w.doc = Document([Feature("import", "Block", imported={"name": "b", "format": "step", "bodies": 1,
+                                                           "brep": imports.pack(holed_block())})])
+    w.rebuild()
+    wall = next(i for i, f in enumerate(w.doc.mesh.faces) if f.normal is None
+                and abs(f.center[0] - 15) < 4 and abs(f.center[1] - 20) < 4)
+    w.view.sel_faces = {wall}
+    w.thread()
+    w.tool_bar.finish()
+    assert w.doc.features[-1].thread["axis"] and not w.doc.errors
+    dlg = w.open_drawing()
+    texts = [t[2] for t in dlg.sheet.texts]
+    assert any(t.startswith("M8x1.25 THRU") for t in texts), texts
+    dlg.notes.setPlainText("Deburr")
+    assert w.doc.drawings[0]["notes"] == "Deburr" and "1. Deburr" in [t[2] for t in dlg.sheet.texts]
+    dlg.centre_box.setChecked(False)
+    assert w.doc.drawings[0]["centre_lines"] is False
     dlg.close()

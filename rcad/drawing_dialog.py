@@ -10,9 +10,10 @@ import numpy as np
 from PySide6.QtCore import QPointF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFormLayout, QHBoxLayout,
-                               QLabel, QLineEdit, QListWidget, QMessageBox, QPushButton, QVBoxLayout, QWidget)
+                               QLabel, QLineEdit, QListWidget, QMessageBox, QPlainTextEdit, QPushButton, QVBoxLayout,
+                               QWidget)
 
-from . import construction, drawing, mass
+from . import construction, drawing, mass, threads as threads_mod
 from .kernel import exploded_solids
 
 VIEW_CHOICES = [("front", "Front"), ("top", "Top"), ("right", "Right"), ("left", "Left"), ("iso", "3D view")]
@@ -46,7 +47,8 @@ class SheetPreview(QWidget):
 
 SHEET = {"title": "", "paper": "A3", "scale": None, "views": ["front", "top", "right", "iso"], "hidden": True,
          "dimensions": True, "third_angle": True, "section": None, "section_at": 0.0, "section_plane": None,
-         "details": [], "dims": [], "exploded": False, "parts_list": False, "marks": [], "flat": False}
+         "details": [], "dims": [], "exploded": False, "parts_list": False, "marks": [], "flat": False,
+         "notes": "", "centre_lines": True}
 DIM_KINDS = [("auto", "Auto"), ("h", "Across"), ("v", "Up"), ("aligned", "Along"), ("radius", "Radius"),
              ("diameter", "Diameter"), ("angle", "Angle")]
 ZOOMS = [2, 3, 4, 5, 10]
@@ -75,6 +77,8 @@ def sheet_settings(stored: dict | None, title: str) -> dict:
     out["exploded"] = out["exploded"] is True
     out["parts_list"] = out["parts_list"] is True
     out["flat"] = out["flat"] is True
+    out["centre_lines"] = out["centre_lines"] is not False
+    out["notes"] = out["notes"] if isinstance(out["notes"], str) else ""
 
     def points(d, keys):
         return all(isinstance(d.get(k), (list, tuple)) and len(d[k]) == 3 for k in keys)
@@ -107,7 +111,7 @@ class DrawingDialog(QDialog):
 
     def __init__(self, shape, title: str, units: str, parent=None, folder: str = "", sheets: list | None = None,
                  changed=None, planes: dict | None = None, exploded=None, bodies: dict | None = None,
-                 flat=None):
+                 flat=None, threads: list | None = None):
         super().__init__(parent)
         self.setWindowTitle("2D drawing")
         self.units, self.folder = units, folder
@@ -116,6 +120,7 @@ class DrawingDialog(QDialog):
         self.bodies = bodies or {False: [], True: []}
         self._parts = {}  # parts_list(...) for each, made when a sheet first asks for it
         self.flat = flat  # the sheet metal part's flat pattern (sheet_metal.flat_pattern), or None
+        self.threads = threads or []  # the model's threads, for hole callouts (see drawing.make_sheet)
         self.default_title = title
         self.sheets = sheets if sheets is not None else []  # (the project's own list)
         self.changed = changed or (lambda: None)
@@ -266,6 +271,14 @@ class DrawingDialog(QDialog):
         side.addRow(self.exploded)
         side.addRow(self.parts_box)
         side.addRow(self.flat_box)
+        self.centre_box = QCheckBox("Centre lines")
+        self.centre_box.setToolTip("Chain lines across each round hole seen end on, and along each seen from the side")
+        side.addRow(self.centre_box)
+        self.notes = QPlainTextEdit()
+        self.notes.setPlaceholderText("Notes, a line each (numbered on the sheet): Break sharp edges…")
+        self.notes.setFixedHeight(64)
+        self.notes.setToolTip("General notes, at the bottom left of the sheet: material, finish, what isn't drawn")
+        side.addRow("Notes", self.notes)
         self.status = QLabel("")
         self.status.setWordWrap(True)
         side.addRow(self.status)
@@ -290,8 +303,10 @@ class DrawingDialog(QDialog):
         for w in (self.paper, self.scale, self.projection, self.section, self.through):
             w.currentIndexChanged.connect(self._edited)
         self.section_at.valueChanged.connect(self._edited)
-        for box in list(self.view_boxes.values()) + [self.hidden, self.dims, self.exploded, self.parts_box, self.flat_box]:
+        for box in list(self.view_boxes.values()) + [self.hidden, self.dims, self.exploded, self.parts_box, self.flat_box,
+                                                     self.centre_box]:
             box.toggled.connect(self._edited)
+        self.notes.textChanged.connect(self._edited)
         self.title_edit.textChanged.connect(self._edited)
         self.sheet_pick.currentIndexChanged.connect(self.show_sheet)
         self.resize(1250, 780)
@@ -364,6 +379,9 @@ class DrawingDialog(QDialog):
             self.exploded.setChecked(s["exploded"])
             self.parts_box.setChecked(s["parts_list"])
             self.flat_box.setChecked(s["flat"])
+            self.centre_box.setChecked(s["centre_lines"])
+            if self.notes.toPlainText() != s["notes"]:
+                self.notes.setPlainText(s["notes"])
         finally:
             self._loading = False
         self.update_sheet()
@@ -378,6 +396,7 @@ class DrawingDialog(QDialog):
                  views=[k for k, b in self.view_boxes.items() if b.isChecked()], hidden=self.hidden.isChecked(),
                  dimensions=self.dims.isChecked(), exploded=self.exploded.isChecked(),
                  parts_list=self.parts_box.isChecked(), flat=self.flat_box.isChecked(),
+                 centre_lines=self.centre_box.isChecked(), notes=self.notes.toPlainText(),
                  section_at=self.section_at.value(),
                  section_plane=self.through.currentData())
         self._loading = True
@@ -410,7 +429,9 @@ class DrawingDialog(QDialog):
                 "dimensions": s["dimensions"], "third_angle": s["third_angle"], "title": s["title"],
                 "units": self.units, "section": section, "section_at": at, "details": list(s["details"]),
                 "dims": list(s["dims"]), "section_along": along, "parts": self.parts() if s["parts_list"] else None,
-                "marks": list(s["marks"]), "flat": self.flat if s["flat"] else None}
+                "marks": list(s["marks"]), "flat": self.flat if s["flat"] else None,
+                "threads": self.threads if self.shape is not self.shapes[True] else [], "notes": s["notes"],
+                "centre_lines": s["centre_lines"]}
 
     def parts(self) -> list[dict] | None:
         """The parts list of what the current sheet draws (None when it draws nothing)."""
@@ -737,6 +758,19 @@ class DrawingMixin:
                         "mass": mass.fmt_mass(grams, unit), "solid": s})
         return out
 
+    def drawing_threads(self) -> list[dict]:
+        """The model's threads, for the drawing's hole callouts (see drawing.make_sheet)."""
+        out = []
+        for i, f in enumerate(self.doc.features[:self.doc.applied]):
+            t = f.thread
+            if f.kind != "thread" or not f.visible or i in self.doc.errors or not t or not t.get("axis"):
+                continue
+            p, u = t["axis"]
+            out.append({"p": np.asarray(p, float), "u": np.asarray(u, float), "r": float(t.get("r", 0.0)),
+                        "words": threads_mod.size_words(t["size"]).replace(" fine", "") if t["size"] in threads_mod.SIZES else t["size"],
+                        "length": float(f.value), "external": bool(t.get("external"))})
+        return out
+
     def drawing_flat(self):
         """The flat pattern of the model's (last) sheet metal part, or None."""
         steps = [i for i, f in enumerate(self.doc.features[:self.doc.applied])
@@ -768,7 +802,7 @@ class DrawingMixin:
                             sheets=self.doc.drawings, changed=self.mark_dirty, planes=planes,
                             exploded=self.drawing_shape(exploded=True),
                             bodies={False: self.drawing_parts(), True: self.drawing_parts(exploded=True)},
-                            flat=self.drawing_flat())
+                            flat=self.drawing_flat(), threads=self.drawing_threads())
         self.drawing_dialog = dlg
         dlg.setWindowModality(Qt.NonModal)
         dlg.show()

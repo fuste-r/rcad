@@ -1869,6 +1869,8 @@ class Document:
         rd = threads.Round(face)
         f.thread["span"] = round(rd.t1 - rd.t0, 9)  # shown as the length when threading all of it
         f.thread["external"] = rd.external
+        f.thread["axis"] = [[round(float(x), 9) for x in rd.origin], [round(float(x), 9) for x in rd.dir]]
+        f.thread["r"] = round(rd.r, 9)  # (where it is, for a drawing's callout)
         out = list(solids)
         out[k] = threads.cut(solids[k], face, f.thread, f.value)
         return out[0] if len(out) == 1 else Compound(out)
