@@ -40,11 +40,15 @@ class LibraryTool:
         self.win._settle_session()
         if self.dialog is None:
             self._build()
-        self.kind.setCurrentIndex(list(library.KINDS).index(self.last["kind"]))
-        self._fill_sizes(self.last["size"], self.last["length"])
-        self.threads.setChecked(bool(self.last.get("threads")))
         hole = self._hole = self.hole()
-        self.where.setText("It goes into the selected hole." if hole else
+        self.kind.blockSignals(True)
+        self.kind.setCurrentIndex(list(library.KINDS).index(self.last["kind"]))
+        self.kind.blockSignals(False)
+        self._fill_sizes(self._fitting() or self.last["size"], self.last["length"])
+        self.threads.setChecked(bool(self.last.get("threads")))
+        fit = self._fitting()
+        self.where.setText((f"It goes into the selected hole (Ø{2 * self._hole_r():.4g}: {fit} fits it)." if fit
+                            else "It goes into the selected hole.") if hole else
                            "Select a hole's round edge first to put it in that hole; otherwise it goes beside "
                            "the model.")
         like = self.like() if hole else []
@@ -63,7 +67,7 @@ class LibraryTool:
         self.kind = QComboBox(d)
         for word in library.KINDS.values():
             self.kind.addItem(word)
-        self.kind.currentIndexChanged.connect(lambda _k: self._fill_sizes())
+        self.kind.currentIndexChanged.connect(lambda _k: self._fill_sizes(self._fitting()))
         form.addRow("Part", self.kind)
         self.size = QComboBox(d)
         self.size.currentIndexChanged.connect(lambda _k: self._fill_lengths())
@@ -92,6 +96,15 @@ class LibraryTool:
         buttons.rejected.connect(d.reject)
         form.addRow(buttons)
         self.dialog = d
+
+    def _fitting(self) -> str | None:
+        """The size of the part picked that fits the selected hole (None: no hole, or none fits)."""
+        if self._hole is None:
+            return None
+        try:
+            return library.fits_hole(self._kind(), 2 * self._hole_r())
+        except (StopIteration, IndexError, AttributeError):
+            return None
 
     def _kind(self) -> str:
         return list(library.KINDS)[max(self.kind.currentIndex(), 0)]

@@ -1,5 +1,6 @@
 """Modelled threads on a round face: outside on a rod (a bolt) or inside a hole (a nut). ISO metric
-coarse (M2, M6…) and Unified coarse inch sizes (UNC: #4-40, 1/4-20…), both with the 60° profile.
+coarse (M2, M6…) and fine (M8x1, M10x1.25…), and Unified coarse inch sizes (UNC: #4-40, 1/4-20…), all
+with the 60° profile.
 
 The thread is cut as a helical groove with the ISO 68-1 60° profile. The groove is swept one turn
 at a time: OpenCascade's booleans with a single sweep over many turns are unreliable (they can
@@ -18,7 +19,10 @@ COARSE = {"M1.6": 0.35, "M2": 0.4, "M2.5": 0.45, "M3": 0.5, "M4": 0.7, "M5": 0.8
 UNC = {"#2-56": (0.086, 56), "#4-40": (0.112, 40), "#6-32": (0.138, 32), "#8-32": (0.164, 32),
        "#10-24": (0.190, 24), "1/4-20": (0.25, 20), "5/16-18": (0.3125, 18), "3/8-16": (0.375, 16),
        "7/16-14": (0.4375, 14), "1/2-13": (0.5, 13), "5/8-11": (0.625, 11), "3/4-10": (0.75, 10)}
-SIZES = list(COARSE) + list(UNC)
+# ISO 261 fine pitches: the size names its pitch (a fine size is only ever picked, never guessed)
+FINE = {"M6x0.75": 0.75, "M8x1": 1.0, "M10x1": 1.0, "M10x1.25": 1.25, "M12x1.25": 1.25, "M12x1.5": 1.5,
+        "M14x1.5": 1.5, "M16x1.5": 1.5, "M20x1.5": 1.5, "M20x2": 2.0, "M24x2": 2.0}
+SIZES = list(COARSE) + list(FINE) + list(UNC)
 TAN30 = math.tan(math.radians(30))
 EXTERNAL_DEPTH = 0.6134  # x pitch: from the crest to the root of a bolt's thread
 MAX_TURNS = 400
@@ -28,14 +32,14 @@ def nominal(size: str) -> float:
     """The major diameter (mm)."""
     if size in UNC:
         return UNC[size][0] * 25.4
-    return float(size[1:])
+    return float(size[1:].split("x")[0])
 
 
 def pitch(size: str) -> float:
     """The pitch (mm): ISO's, or an inch over the threads per inch."""
     if size in UNC:
         return 25.4 / UNC[size][1]
-    return COARSE[size]
+    return FINE[size] if size in FINE else COARSE[size]
 
 
 def minor(size: str) -> float:
@@ -44,7 +48,9 @@ def minor(size: str) -> float:
 
 
 def size_words(size: str) -> str:
-    """How a size reads: M6x1, or 1/4-20 UNC."""
+    """How a size reads: M6x1, M8x1 fine, or 1/4-20 UNC."""
+    if size in FINE:
+        return f"{size} fine"
     return f"{size} UNC" if size in UNC else f"{size}x{COARSE[size]:g}"
 
 
@@ -148,7 +154,7 @@ def _is_free(body, rd: Round, t: float, outward: float, depth: float) -> bool:
 def cut(body, face, t: dict, length: float = 0.0):
     """`body` with the thread cut on its round `face` (`length` from the free end; 0: all of it)."""
     size = t["size"]
-    if size not in COARSE and size not in UNC:
+    if size not in SIZES:
         raise ValueError(f"unknown thread size {size}")
     rd = Round(face)
     P = pitch(size)

@@ -160,3 +160,55 @@ def test_a_bolt_pattern_with_washers_and_nuts(w):
     w.tool_bar.set_values({"size": "M5"})
     w.tool_bar.finish()
     assert f.name == "Socket screw M5 × 12 ×4" and len(w.doc.part.solids()) == 5
+
+
+def test_set_screws_shoulder_screws_and_inch_pins_and_bearings():
+    s = library.make(library.new_part("set_screw", "M6", 10)).bounding_box()
+    assert (s.min.Z, s.max.Z) == pytest.approx((-10, 0))  # all of it in the hole
+    assert library.describe(library.new_part("set_screw", "M6", 10)) == "Set screw M6 × 10"
+    p = library.new_part("shoulder_screw", "Ø8", 20)
+    b = library.make(p).bounding_box()
+    assert (b.min.Z, b.max.Z) == pytest.approx((-20 - 11, 5.5))  # head 5.5 up; shoulder 20, then the M6 11
+    assert library.describe(p) == "Shoulder screw Ø8 × 20 (M6)" and 20 in library.lengths("shoulder_screw", "Ø8")
+    pin = library.new_part("pin", '1/4"')
+    assert library.diameter("pin", '1/4"') == pytest.approx(6.35) and library.describe(pin) == 'Dowel pin 1/4" × 3/4"'
+    assert all((x / 25.4 * 16) == pytest.approx(round(x / 25.4 * 16)) for x in library.lengths("pin", '1/4"'))  # 1/16"s
+    r8 = library.make(library.new_part("bearing", "R8")).bounding_box()
+    assert (r8.max.X - r8.min.X, r8.min.Z) == pytest.approx((1.125 * 25.4, -0.25 * 25.4))
+    assert library.describe(library.new_part("bearing", "R8")) == 'Bearing R8 (1/2"×1-1/8"×1/4")'
+    assert library.describe(library.new_part("bearing", "608")) == "Bearing 608 (8×22×7)"
+
+
+def test_fine_threads():
+    from rcad import threads
+    assert threads.pitch("M10x1.25") == 1.25 and threads.nominal("M10x1.25") == 10
+    assert threads.size_words("M8x1") == "M8x1 fine" and "M8x1" in threads.SIZES
+    rod = Cylinder(4, 12)
+    face = next(f for f in rod.faces() if f.geom_type == GeomType.CYLINDER)
+    assert threads.default_size(face) == "M8"  # (a fine pitch is only picked, never guessed)
+    cut = threads.cut(rod, face, threads.new_thread("M8x1"))
+    assert cut.is_valid and cut.volume < rod.volume
+    screw = library.new_part("hex_screw", "M8x1")
+    assert screw["size"] == "M8x1" and library.describe(screw) == "Hex screw M8x1 × 25"
+    assert library.SCREWS["M8x1"]["s"] == 13  # (the coarse size's head)
+
+
+@pytest.mark.parametrize("hole, kind, size", [
+    (6.4, "hex_screw", "M6"), (6.6, "socket_screw", "M6"), (5.0, "socket_screw", "M6"),  # clearance; M6's tap drill
+    (8.4, "nut", "M8"), (5.0, "set_screw", "M6"), (6.0, "pin", "Ø6"), (6.35, "pin", '1/4"'),
+    (22.0, "bearing", "608"), (22.225, "bearing", "R6"), (8.0, "shoulder_screw", "Ø8"), (90.0, "pin", None)])
+def test_the_size_that_fits_a_hole(hole, kind, size):
+    assert library.fits_hole(kind, hole) == size
+
+
+def test_the_picker_starts_at_the_size_that_fits_the_hole(w):
+    tool = w.library_tool
+    tool.last = {**library.new_part("socket_screw", "M3"), "every": False}
+    rim = next(i for i, e in enumerate(w.doc.mesh._edge_shapes)
+               if e.geom_type == GeomType.CIRCLE and e.arc_center.Z > 3.9)
+    w.view.sel_edges = {rim}  # (a Ø6.4 hole)
+    tool.open()
+    assert tool.size.currentText() == "M6" and "M6 fits it" in tool.where.text()
+    tool.kind.setCurrentIndex(list(library.KINDS).index("pin"))
+    assert tool.size.currentText() == '1/4"'  # (6.35: nearer than Ø6)
+    tool.dialog.reject()
