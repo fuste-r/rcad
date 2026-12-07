@@ -154,6 +154,8 @@ ICONS: dict[str, str] = {
     "ellipse": f'<ellipse cx="12" cy="12" rx="9" ry="5.5" {_A}/>' + _c(12, 12, 1.2, _FF),
     "freehand": _p("M3 17c3-6 5 2 7-3s4-6 6-2 3 4 5 1", _A),
     "text": _p("M5 5h14M12 5v14M9 19h6", _A),
+    "rib": _p("M4 4v16h16v-4H8V4z") + _p("M8 8l8 8H8z", _AF),
+    "lettering": _p("M3 19h18v-4H3z") + _p("M7 13l3-8 3 8M8.2 10h3.6M15 13V6h2.5a1.7 1.7 0 0 1 0 3.5H15h3a1.8 1.8 0 0 1 0 3.5h-3", _A),
     "sk_fillet": _p("M5 20V11a6 6 0 0 1 6-6h9", _S) + _p("M5 11a6 6 0 0 1 6-6", _A),
     "sk_chamfer": _p("M5 20v-9l6-6h9", _S) + _p("M5 11l6-6", _A),
     "trim": _c(6, 7, 2.5) + _c(6, 17, 2.5) + _p("M8 8.5 20 17M8 15.5 20 7", _A),
@@ -225,6 +227,7 @@ BY_TEXT = {
     "Fixed": "fixed", "Point on line": "point_on_line", "👁 Show constraint marks": "marks",
     "┄ Construction (Q)": "construction", "⧉ Offset": "offset", "✥ Move / rotate / scale (M)": "move_sk",
     "⁂ Pattern (Shift+P)": "pattern_sk", "🖼 Reference image… (I)": "ref_image", "📥 Import drawing…": "import_drawing",
+    "⟋ Rib": "rib", "𝐀 Lettering": "lettering",
     "🗑": "delete", "🗑 Delete selection": "delete", "🗑 Delete constraint": "delete_constraint", "✓ Exit sketch": "exit_sketch",
 }
 
@@ -236,7 +239,7 @@ BY_KIND = {
     "offset_face": "offset_face", "thread": "thread", "delete_face": "delete_face", "pattern": "pattern",
     "plane": "plane", "axis": "axis", "import": "import", "tilt_face": "tilt", "flush_face": "flush",
     "slide_face": "slide", "curve_face": "curve", "component": "component", "joint": "joint", "sheet": "sheet",
-    "script": "script",
+    "script": "script", "rib": "rib", "lettering": "lettering",
 }
 
 

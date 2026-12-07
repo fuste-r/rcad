@@ -281,6 +281,8 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
         self._last_pattern = {"type": "linear", "count": 3.0, "spacing": 20.0, "direction": 0.0, "total": 360.0}
         self._last_hole = ("M3", "plain")  # hole size and type used last
         self._last_shell = 2.0  # shell wall / thicken thickness used last (mm)
+        self._last_rib = 3.0  # rib thickness used last (mm)
+        self._last_lettering: dict = {}  # lettering text, size, depth, raised or cut used last
         self._face_click = None  # (face, world point) of the last click on a model face
         # Settings bar for the active feature tool; the feature previews live while it is open
         self.tool_bar = ToolSettingsBar(self.view, lambda: self.unit, lambda: self.doc.variables)
@@ -518,6 +520,11 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
             act("⟳ Revolve", self.revolve, "Revolve the selected (or last) sketch"),
             act("↝ Sweep", self.sweep, "Sweep a sketch profile along a sketch path"),
             act("⌁ Loft", self.loft, "Loft between sketch sections"),
+            "Detail",
+            act("⟋ Rib", self.rib, "A web from the selected (or last) sketch's line: it fills the gap the line closes "
+                "off against the part (an inside corner, between two walls), as thick as you set"),
+            act("𝐀 Lettering", self.lettering, "Text raised on or cut into the selected face: flat, or round the "
+                "outside of a rod"),
             "Sheet metal",
             act("▭ Sheet metal", lambda: self.sheet_metal(), "The selected (or last) sketch's outline as a metal "
                 "plate: its thickness and bend radius"),
@@ -1254,6 +1261,12 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
         if f.kind == "script":
             self.script_tool.open(i)
             return
+        if f.kind == "rib":
+            self._rib_session(f, "Edit rib", new=False)
+            return
+        if f.kind == "lettering":
+            self._lettering_session(f, "Edit lettering", new=False)
+            return
         if f.kind == "slide_face":
             self._slide_session(f, "Edit slide face", new=False)
             return
@@ -1311,7 +1324,7 @@ split_bodies combine_bodies _combine_session _split_session _move_session _mirro
 mirror_step _mirror_step_session revolve sweep _sweep_session loft _loft_session hole pattern
 _picked_face_sigs shell thicken offset_faces tilt_face _tilt_session default_curve_radius slide_face
 _slide_session curve_face _curve_session flush_face _flush_session delete_faces thread
-_thread_session pushpull on_extrude_commit on_offset_commit on_value_edit on_value_scrub
+_thread_session rib _rib_session lettering _lettering_session pushpull on_extrude_commit on_offset_commit on_value_edit on_value_scrub
 on_fillet_cancel _fillet_edge_dirs _fillet_edge_refs _fillet_result_edges
 _refresh_fillet_result_edges _find_fillet_by_edge on_fillet_commit on_fillet_preview fillet chamfer""")
 

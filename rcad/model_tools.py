@@ -6,10 +6,11 @@ import numpy as np
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QMessageBox
 
-from . import datum, holes, kernel, patterns, refs, threads
+from . import datum, holes, kernel, patterns, refs, ribs, threads
 from .kernel import MAX_TURNS, Document, Feature
 from .sketch import Sketch
-from .tool_bar import Choice, Number
+from .sketch import FONTS
+from .tool_bar import Choice, Number, Words
 
 
 class ModelTools:
@@ -928,6 +929,79 @@ class ModelTools:
             whole = float(f.thread.get("span", span))
             f.value = 0.0 if v["length"] >= whole - 1e-6 else v["length"]  # all of it follows the face
             f.thread = {**f.thread, "size": v["size"], "left": v["hand"] == "left", "lead_in": v["lead_in"] == "on"}
+
+        self.win._begin_session(title, items, f, new, apply)
+
+    # -- ribs and lettering
+    def rib(self):
+        """A rib from the selected (or last) sketch's lines: each fills the gap it closes off against the
+        part, in the sketch's plane (see ribs)."""
+        feats = self.win.doc.features
+        row = self.win._current_step()
+        i = row if row is not None and feats[row].kind == "sketch" else next(
+            (k for k in range(len(feats) - 1, -1, -1) if feats[k].kind == "sketch"), None)
+        if i is None or not feats[i].sketch.lines or self.win.doc.part is None:
+            QMessageBox.information(self.win, "Rib", "Draw the rib as a line in a sketch across the part (from "
+                                    "wall to wall, or across an inside corner), then Rib.")
+            return
+        self._rib_session(Feature("rib", sketch_ref=i, value=self.win._last_rib), "Rib", new=True)
+
+    def _rib_session(self, f: Feature, title: str, new: bool):
+        items = [Number("value", "Thickness", f.value, lo=1e-3, hi=1e4)]
+
+        def apply(f, v):
+            f.value = v["value"]
+            self.win._last_rib = v["value"]
+
+        self.win._begin_session(title, items, f, new, apply)
+
+    LETTER_WAYS = [("raised", "Raised"), ("cut", "Cut in")]
+    FONT_WORDS = [("sans", "Sans"), ("serif", "Serif"), ("mono", "Mono")]
+    STYLE_WORDS = [("regular", "Regular"), ("bold", "Bold"), ("italic", "Italic")]
+
+    def lettering(self):
+        """Text raised on (or cut into) the selected face: flat, or round the outside of a rod."""
+        m = self.win.doc.mesh
+        faces = [k for k in self.win.view.sel_faces if m is not None and 0 <= k < len(m._face_shapes)]
+        shape = m._face_shapes[faces[0]] if len(faces) == 1 else None
+        kind = shape.geom_type.name if shape is not None else ""
+        if kind not in ("PLANE", "CYLINDER") or kind == "CYLINDER" and not threads.Round(shape).external:
+            QMessageBox.information(self.win, "Lettering", "Select one flat face, or the outside of a rod, for the "
+                                    "letters.")
+            return
+        sig = refs.face_signature(refs.Topology(self.win.doc.part), shape)
+        t = {**ribs.new_lettering(), **self.win._last_lettering}
+        f = Feature("lettering", ref_sigs=[sig], lettering=t)
+        self._lettering_session(f, "Lettering", new=True, round_face=kind == "CYLINDER")
+
+    def _lettering_session(self, f: Feature, title: str, new: bool, round_face: bool | None = None):
+        t = f.lettering
+        if round_face is None:  # (an edit: what the face is now)
+            round_face = False
+            try:
+                topo = refs.Topology(self.win.doc.step_shapes(self.win.doc.features.index(f))[0])
+                round_face = refs.resolve_any_face(topo, f.ref_sigs[0], "its face").geom_type.name == "CYLINDER"
+            except (ValueError, IndexError, AttributeError):
+                pass
+        items = [Words("text", "Text", t["text"], 160),
+                 Number("size", "Size", t["size"], lo=0.1, hi=1e4),
+                 Number("depth", "Depth", t["depth"], lo=0.01, hi=1e4),
+                 Choice("way", "Letters", self.LETTER_WAYS, "cut" if t.get("cut") else "raised"),
+                 Choice("font", "Font", self.FONT_WORDS, t["font"] if t["font"] in FONTS else "sans"),
+                 Choice("style", "Style", self.STYLE_WORDS, t.get("style", "regular"))]
+        if round_face:
+            items += [Number("turn", "Turn", t.get("turn", 0.0), "angle", lo=-360.0, hi=360.0),
+                      Number("dy", "Up", t.get("dy", 0.0), lo=-1e5, hi=1e5)]
+        else:
+            items += [Number("dx", "Across", t.get("dx", 0.0), lo=-1e5, hi=1e5),
+                      Number("dy", "Up", t.get("dy", 0.0), lo=-1e5, hi=1e5)]
+
+        def apply(f, v):
+            new_t = {**f.lettering, "text": v["text"], "size": v["size"], "depth": v["depth"],
+                     "cut": v["way"] == "cut", "font": v["font"], "style": v["style"], "dy": v["dy"]}
+            new_t.update({"turn": v["turn"]} if "turn" in v else {"dx": v["dx"]})
+            f.lettering = new_t
+            self.win._last_lettering = {k: new_t[k] for k in ("text", "size", "depth", "cut", "font", "style")}
 
         self.win._begin_session(title, items, f, new, apply)
 

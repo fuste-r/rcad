@@ -22,7 +22,7 @@ from OCP.GeomAbs import GeomAbs_Intersection
 from OCP.BRepOffsetAPI import BRepOffsetAPI_DraftAngle
 from OCP.gp import gp_Dir, gp_Pln, gp_Pnt
 
-from . import construction, holes, imports, patterns, projection, refs, script_step, threads
+from . import construction, holes, imports, patterns, projection, refs, ribs, script_step, threads
 from .sketch import Sketch, SketchPlane
 from .units import MM, UNITS, Unit
 
@@ -30,7 +30,7 @@ FORMAT_VERSION = 1
 KINDS = ("sketch", "extrude", "revolve", "sweep", "loft", "pushpull", "fillet", "chamfer", "move", "mirror", "split", "combine",
          "hole", "shell", "thicken", "offset_face", "thread", "delete_face", "pattern", "plane", "axis", "import",
          "tilt_face", "flush_face", "slide_face", "curve_face", "component", "joint", "sheet",
-         "script")
+         "script", "rib", "lettering")
 JOINTS = {"fixed": "Fixed", "hinge": "Hinge", "slider": "Slider", "cylindrical": "Cylindrical", "mate": "Mate"}
 # a joint that follows another (joint["couple"]): its turn or slide worked out from the other's
 COUPLINGS = {"gear": "Geared to", "rack": "Rack and pinion with", "screw": "Screw"}
@@ -90,6 +90,7 @@ class Feature:
     joint: dict | None = None
     sheet: dict | None = None  # sheet: thickness, bend radius, K-factor and flanges (see sheet_metal); sketch_ref
     script: dict | None = None  # script: its Python "code" and "op" ("new", "add" or "cut"; see script_step)
+    lettering: dict | None = None  # lettering: its text, size, depth, raised or cut (see ribs); ref_sigs: its face
 
     def label(self, unit: Unit = MM) -> str:
         if self.kind == "sketch":
@@ -134,6 +135,10 @@ class Feature:
             return f"Component {self.imported.get('name', '')} at {', '.join(unit.fmt(v) for v in self.offset)}{turn}"
         if self.kind == "script" and self.script:
             return script_step.describe(self.script)
+        if self.kind == "rib":
+            return f"Rib {unit.fmt(self.value)} thick of #{self.sketch_ref}"
+        if self.kind == "lettering" and self.lettering:
+            return ribs.describe(self.lettering, unit)
         if self.kind == "sheet" and self.sheet:
             n = len(self.sheet.get("flanges", []))
             flanges = f", {n} flange{'s' if n != 1 else ''}" if n else ""
@@ -242,6 +247,8 @@ class Feature:
             d["sheet"] = self.sheet
         if self.script is not None:
             d["script"] = self.script
+        if self.lettering is not None:
+            d["lettering"] = self.lettering
         if self.datum_ref >= 0:
             d["datum_ref"] = self.datum_ref
         if self.taper:
@@ -291,7 +298,14 @@ class Feature:
                        new_body=bool(d.get("new_body", False)), folder=str(d.get("folder") or ""),
                        exprs={k: list(v) for k, v in (d.get("exprs") or {}).items()},
                        hidden=bool(d.get("hidden", False)), joint=d.get("joint"), sheet=d.get("sheet"),
-                       script=_script(d.get("script")))
+                       script=_script(d.get("script")), lettering=_lettering(d.get("lettering")))
+
+
+def _lettering(d):
+    """A lettering step's settings from a file (anything missing at its default)."""
+    if not isinstance(d, dict):
+        return None
+    return {**ribs.new_lettering(), **{k: v for k, v in d.items() if k in ribs.new_lettering()}}
 
 
 def _script(d):
@@ -1494,6 +1508,10 @@ class Document:
             return self._curve_face(part, f)
         if f.kind == "thread":
             return self._thread(part, f)
+        if f.kind == "rib":
+            return self._rib(part, f)
+        if f.kind == "lettering":
+            return self._lettering(part, f)
         if f.kind == "delete_face":
             return self._delete_faces(part, f)
         if f.kind == "pattern":
@@ -1874,6 +1892,28 @@ class Document:
         out = list(solids)
         out[k] = threads.cut(solids[k], face, f.thread, f.value)
         return out[0] if len(out) == 1 else Compound(out)
+
+    def _rib(self, part, f: Feature):
+        """Fill the gaps the sketch's lines close off against the part, `value` thick (see ribs)."""
+        sketch = self._sketch_for_feature(f.sketch_ref, "rib")
+        lines = [(sketch.points[a], sketch.points[b]) for k, (a, b) in enumerate(sketch.lines)
+                 if not sketch.is_construction("l", k)]
+        if not lines:
+            raise ValueError("draw the rib as a line in its sketch")
+        rib = ribs.rib_solid(part, sketch.plane.b123d(), lines, f.value)
+        return self._combine(part, rib, False)
+
+    def _lettering(self, part, f: Feature):
+        """Letters raised on (or cut into) the picked face (see ribs)."""
+        if part is None:
+            raise ValueError("nothing to letter")
+        if not f.lettering or len(f.ref_sigs) != 1:
+            raise ValueError("pick one face")
+        topo = refs.Topology(part)
+        face = refs.resolve_any_face(topo, f.ref_sigs[0], "its face")
+        f.ref_sigs = [refs.face_signature(topo, face)]
+        letters = ribs.lettering_solid(face, f.lettering)
+        return self._combine(part, letters, bool(f.lettering.get("cut")))
 
     @staticmethod
     def _offset_faces(part, f: Feature):

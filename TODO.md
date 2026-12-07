@@ -140,6 +140,7 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 
 - [x] Standard parts: inch dowel pins and bearings, metric fine threads, set screws and shoulder screws; the size that fits the picked hole.
 - [x] Drawings: hole callouts (THRU, DEEP, counterbore, countersink, thread), centre lines and marks, numbered notes.
+- [x] Ribs from a sketched line, and lettering raised on or cut into a flat face or round a rod.
 
 - [x] Rework the window: a ribbon of tabs along the top (every tool a labelled button with its icon, the sketch's own tabs while sketching), one set of drawn icons for light and dark, a History panel with each step's icon and the picked step's details, and a refreshed light and dark look.
 - [x] The sketch's ribbon tabs fit without a scrollbar: Constrain in captioned columns of small tools, the tab bar sized for the bold open tab, and icons alone when a tab is still too wide.
