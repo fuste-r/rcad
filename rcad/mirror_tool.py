@@ -143,15 +143,23 @@ class MirrorTool:
                 ("✕", self.win.cancel, "Drop them (Esc)"))
 
     def accept(self) -> bool:
-        """Enter or ✓: add the images and go back to Select."""
+        """Enter or ✓: add the images and go back to Select. If the sketch can't take them, what was
+        picked stays, to change."""
         if not self.items:
             self.win.statusBar().showMessage(ASK_ITEMS if self.picking else ASK_LINE, 6000)
             return False
+        axis, items = self.axis, list(self.items)
         done = self.finish()
         said = self.win.statusBar().currentMessage()
+        if not done:
+            self._set_axis(axis)
+            self.items = items
+            self._changed()
+            self.win.statusBar().showMessage(said, 8000)
+            return False
         self.win.set_tool("select")
         self.win.statusBar().showMessage(said, 8000)
-        return done
+        return True
 
     def finish(self) -> bool:
         """Add the mirror images of what is picked (nothing picked: just forget the line). If the

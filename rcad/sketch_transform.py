@@ -242,10 +242,10 @@ def on_mirror_line(sk: Sketch, item, axis: int) -> bool:
 
 
 def mirror(sk: Sketch, items, axis: int) -> list[Constraint]:
-    """Add the items' mirror images across line `axis`, their points held symmetric to the originals
-    and the line fixed where it is. Points on the line are shared, so a half outline that ends on it
-    closes. Returns constraints that hold those points on the line, for the caller to add if the
-    sketch takes them."""
+    """Add the items' mirror images across line `axis`, their points held symmetric to the originals.
+    Points on the line are shared, so a half outline that ends on it closes. Returns constraints for
+    the caller to add one by one where the sketch takes them (a line that is vertical, say, or
+    dimensioned is held in part already): the line fixed where it is, and the shared points on it."""
     items = [it for it in items if it != ("l", axis) and not on_mirror_line(sk, it, axis)]
     pts = item_points(sk, items)
     ends = sk.lines[axis]
@@ -253,8 +253,6 @@ def mirror(sk: Sketch, items, axis: int) -> list[Constraint]:
     shared = {p for p in pts if _on_line(sk, p, axis)}
     first_spline = len(sk.splines)
     to = _copy(sk, items, pts, lambda p: reflect_point_across_line(sk.points[p], a, b), same=shared, flip=True)
-    fixed = {c.refs[0] for c in sk.constraints if c.kind == "fixed"}
-    sk.constraints += [Constraint("fixed", [p]) for p in ends if p not in fixed]
     sk.constraints += [Constraint("symmetry", [p, to[p], axis]) for p in pts if p not in shared]
     # a mirrored spline leaves a mirrored line the same way
     splines = {i: first_spline + n for n, i in enumerate(sorted(i for k, i in items if k == "s"))}
@@ -266,4 +264,6 @@ def mirror(sk: Sketch, items, axis: int) -> list[Constraint]:
             sk.constraints.append(Constraint("tangent_spline", [twin, splines[c.refs[1]]]))
     sk.version += 1
     held = {c.refs[0] for c in sk.constraints if c.kind in ("point_on_line", "midpoint") and c.refs[1] == axis}
-    return [Constraint("point_on_line", [p, axis]) for p in sorted(shared - held - set(ends))]
+    fixed = {c.refs[0] for c in sk.constraints if c.kind == "fixed"}
+    return ([Constraint("fixed", [p]) for p in ends if p not in fixed]
+            + [Constraint("point_on_line", [p, axis]) for p in sorted(shared - held - set(ends))])

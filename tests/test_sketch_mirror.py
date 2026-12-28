@@ -7,6 +7,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import numpy as np
 import pytest
 from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from rcad.sketch import Constraint, Sketch, reflect_point_across_line, standard_plane
@@ -126,6 +127,33 @@ def test_mirroring_twice_across_a_line_and_leaving_the_sketch(w):
     assert w.mode == "model" and len(sk.circles) == 2 and not w.mirror_tool.picking
 
 
+@pytest.mark.parametrize("held", [
+    [Constraint("vertical", [0])], [Constraint("distance", [0, 1], 40.0)],
+    [Constraint("fixed", [0]), Constraint("vertical", [0]), Constraint("distance", [0, 1], 40.0)]])
+def test_the_button_mirrors_across_a_line_that_is_constrained(w, held):
+    """A drawn mirror line is mostly vertical or horizontal already: fixing both its ends repeats that."""
+    sk = w.sketch
+    sk.constraints += held + [Constraint("horizontal", [1]), Constraint("vertical", [2])]
+    assert sk.solve()
+    w.set_tool("mirror")
+    for at in ((0, 15), (7, 10), (15, 0)):
+        click(w, *at)
+    QTest.mouseClick(w.quick.buttons[0], Qt.LeftButton)
+    assert len(sk.lines) == 6 and sk.solve() and w.tool == "select"
+    assert sk.points[0] == pytest.approx([0, -20]) and sk.points[1] == pytest.approx([0, 20])
+
+
+def test_a_mirror_the_sketch_cannot_take_keeps_what_was_picked(w, monkeypatch):
+    sk = w.sketch
+    w.mirror_tool.start(0)
+    w.mirror_tool.pick(("l", 1))
+    solve = Sketch.solve
+    monkeypatch.setattr(Sketch, "solve", lambda s, *a: len(s.lines) == 4 and solve(s, *a))
+    press(w, Qt.Key_Return)
+    assert len(sk.lines) == 4 and w.mirror_tool.items == [("l", 1)] and len(w.view.preview) == 1
+    assert "Can't mirror" in w.statusBar().currentMessage()
+
+
 def test_symmetry_holds_two_points_or_starts_the_tool(w):
     sk = w.sketch
     a, b = sk.add_point(10, 30), sk.add_point(-8, 29)
@@ -144,8 +172,7 @@ def test_copied_arcs_solve_and_follow():
     axis = sk.add_line(sk.add_point(0, -20), sk.add_point(0, 20))
     sk.add_arc(sk.add_point(10, 0), sk.add_point(0, 0), sk.add_point(10, -10))
     assert sk.solve()
-    for c in mirror(sk, [("a", 0)], axis):
-        sk.constraints.append(c)
+    sk.constraints += mirror(sk, [("a", 0)], axis)
     assert sk.solve() and sk.arcs[1][2] == sk.arcs[0][1]
     sk.constraints.append(Constraint("radius", [0], 8.0))
     assert sk.solve() and sk.arc_geometry(1)[1] == pytest.approx(8)
