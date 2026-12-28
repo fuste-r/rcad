@@ -88,10 +88,10 @@ def test_mirror_a_spline(monkeypatch):
     sk.add_spline([b, sk.add_point(20, 10), sk.add_point(30, 0)])
     sk.constraints.append(Constraint("tangent_spline", [lead, 0]))
     assert sk.solve()
-    w.view.sketch_sel = {("l", axis)}
-    w.add_constraint("symmetry")
-    w.view.sketch_sel = {("l", lead), ("s", 0)}
-    w.add_constraint("symmetry")
+    w.mirror_tool.start(axis)
+    for item in [("l", lead), ("s", 0)]:
+        w.mirror_tool.pick(item)
+    assert w.mirror_tool.accept()
     assert len(sk.splines) == 2 and sk.solve()
     for (u, v), (u2, v2) in zip(sk.spline_polyline(0, 30), sk.spline_polyline(1, 30)):
         assert (u2, v2) == pytest.approx((-10 - u, v), abs=1e-6)  # across x = -5

@@ -1,4 +1,4 @@
-"""Moving, turning and scaling sketch items, and linear and circular sketch patterns.
+"""Moving, turning and scaling sketch items, linear and circular sketch patterns, and mirroring.
 
 A move changes the points (and, scaled, the sizes that measure them) and keeps the constraints that
 still hold; the solver then settles the rest. A pattern adds copies tied to what they copy by
@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import math
 
-from .sketch import Constraint, Sketch
+from .sketch import Constraint, Sketch, reflect_point_across_line
 
 
 class TransformError(ValueError):
@@ -94,10 +94,11 @@ def _held_points(sk, c) -> set:
 
 # -- patterns
 
-def _copy(sk: Sketch, items, pts, place, same=None, circles=None, turn=0.0) -> dict:
+def _copy(sk: Sketch, items, pts, place, same=None, circles=None, turn=0.0, flip=False) -> dict:
     """A copy of the items whose points go where `place(point index)` says; points in `same` are
     shared rather than copied. A copied circle keeps the radius of the one before it, which
-    `circles` (original -> latest copy) tracks. Returns old point -> new point."""
+    `circles` (original -> latest copy) tracks. `flip`: a mirror image, whose arcs run the other way
+    round (their ends swap). Returns old point -> new point."""
     same = same or set()
     circles = {} if circles is None else circles
     to = {p: p if p in same else sk.add_point(*place(p)) for p in pts}
@@ -114,11 +115,14 @@ def _copy(sk: Sketch, items, pts, place, same=None, circles=None, turn=0.0) -> d
             new = ("c", j)
         elif k == "a":
             c, a, b = sk.arcs[i]
-            new = ("a", sk.add_arc(to[c], to[a], to[b]))
+            new = ("a", sk.add_arc(to[c], to[b], to[a]) if flip else sk.add_arc(to[c], to[a], to[b]))
         elif k == "s":
             new = ("s", sk.add_spline([to[p] for p in sk.splines[i]]))
         elif k == "e":
-            new = ("e", sk.add_ellipse(*(to[p] for p in sk.ellipses[i])))
+            e = [to[p] for p in sk.ellipses[i]]
+            if flip and len(e) == 5:
+                e[3], e[4] = e[4], e[3]
+            new = ("e", sk.add_ellipse(*e))
         elif k == "t":
             t = sk.texts[i]
             new = ("t", sk.add_text(to[t["at"]], t["text"], t["size"], (t["angle"] + turn + 180) % 360 - 180,
@@ -222,3 +226,44 @@ def circular_pattern(sk: Sketch, items, count: int, total: float = 360.0, centre
         prev = to
     sk.version += 1
     return dim
+
+
+# -- mirroring
+
+def _on_line(sk: Sketch, p: int, axis: int) -> bool:
+    a, b = (sk.points[q] for q in sk.lines[axis])
+    q = sk.points[p]
+    return math.dist(q, reflect_point_across_line(q, a, b)) < 1e-6
+
+
+def on_mirror_line(sk: Sketch, item, axis: int) -> bool:
+    """Is the item its own mirror image: a point or line on the mirror line, or a circle centred on it?"""
+    return item[0] in "plc" and all(_on_line(sk, p, axis) for p in item_points(sk, [item]))
+
+
+def mirror(sk: Sketch, items, axis: int) -> list[Constraint]:
+    """Add the items' mirror images across line `axis`, their points held symmetric to the originals
+    and the line fixed where it is. Points on the line are shared, so a half outline that ends on it
+    closes. Returns constraints that hold those points on the line, for the caller to add if the
+    sketch takes them."""
+    items = [it for it in items if it != ("l", axis) and not on_mirror_line(sk, it, axis)]
+    pts = item_points(sk, items)
+    ends = sk.lines[axis]
+    a, b = (tuple(sk.points[p]) for p in ends)
+    shared = {p for p in pts if _on_line(sk, p, axis)}
+    first_spline = len(sk.splines)
+    to = _copy(sk, items, pts, lambda p: reflect_point_across_line(sk.points[p], a, b), same=shared, flip=True)
+    fixed = {c.refs[0] for c in sk.constraints if c.kind == "fixed"}
+    sk.constraints += [Constraint("fixed", [p]) for p in ends if p not in fixed]
+    sk.constraints += [Constraint("symmetry", [p, to[p], axis]) for p in pts if p not in shared]
+    # a mirrored spline leaves a mirrored line the same way
+    splines = {i: first_spline + n for n, i in enumerate(sorted(i for k, i in items if k == "s"))}
+    lines = {i for k, i in items if k == "l"}
+    for c in list(sk.constraints):
+        if c.kind == "tangent_spline" and c.refs[1] in splines and c.refs[0] in lines:
+            image = {to[p] for p in sk.lines[c.refs[0]]}
+            twin = next(j for j in range(len(sk.lines) - 1, -1, -1) if set(sk.lines[j]) == image)
+            sk.constraints.append(Constraint("tangent_spline", [twin, splines[c.refs[1]]]))
+    sk.version += 1
+    held = {c.refs[0] for c in sk.constraints if c.kind in ("point_on_line", "midpoint") and c.refs[1] == axis}
+    return [Constraint("point_on_line", [p, axis]) for p in sorted(shared - held - set(ends))]

@@ -97,10 +97,10 @@ def test_mirror_pattern_and_delete(w):
         sk.add_point(*[p[0] + 10, p[1]])
     sk.add_ellipse(2, 3, 4)
     assert sk.solve()
-    w.view.sketch_sel = {("l", axis)}
-    w.add_constraint("symmetry")
-    w.view.sketch_sel = {("e", 0)}
-    w.add_constraint("symmetry")
+    w.mirror_tool.start(axis)
+    for item in [("e", 0)]:
+        w.mirror_tool.pick(item)
+    assert w.mirror_tool.accept()
     assert len(sk.ellipses) == 2 and sk.solve()
     (cu, cv), ra, rb, _ = sk.ellipse_geometry(1)
     assert (cu, cv, ra, rb) == pytest.approx((-20, 0, 8, 4), abs=1e-6)

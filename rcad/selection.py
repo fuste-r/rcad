@@ -47,6 +47,8 @@ class Selection:
             return None
         v = self.win.view
         if self.win.mode == "sketch":
+            if self.win.tool == "mirror":
+                return self.win.mirror_tool.quick_spec()
             if self.win.tool != "select" or not v.sketch_sel or self.win.sketch is None:
                 return None
             sk = self.win.sketch
@@ -609,7 +611,7 @@ class Selection:
             self.win._cancel_session()
             return "cancel tool"
         if self.win.mode == "sketch":
-            if self.win.pending is not None or self.win.constraint_editor.mirror_axis is not None:
+            if self.win.pending is not None or self.win.mirror_tool.picking:
                 self.win.cancel()
                 return "drop step"
             if self.win.tool != "select":

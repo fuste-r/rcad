@@ -44,6 +44,7 @@ from .rebuilding import RebuildMixin
 from .spline_tool import SplineTool
 from .chamfer_tool import ChamferTool
 from .split_tool import SplitTool
+from .mirror_tool import MirrorTool, ASK_LINE
 from .mass_dialog import MassTool
 from .drive_tool import DriveTool
 from .variants_dialog import VariantsTool
@@ -127,6 +128,10 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
     # the spline, chamfer and split tools' commands (each an object of its own)
     def finish_spline(self) -> bool:
         return self.spline_tool.finish()
+
+    def finish_shape(self) -> bool:
+        """Enter: finish the spline being drawn, or add the mirror images picked."""
+        return self.mirror_tool.accept() if self.tool == "mirror" else self.finish_spline()
 
     def sketch_chamfer(self):
         return self.chamfer_tool.start()
@@ -219,6 +224,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
         self.spline_tool = SplineTool(self)  # the spline being drawn (see spline_tool)
         self.chamfer_tool = ChamferTool(self)  # bevelling sketch corners (see chamfer_tool)
         self.split_tool = SplitTool(self)  # splitting sketch curves (see split_tool)
+        self.mirror_tool = MirrorTool(self)  # mirroring sketch items (see mirror_tool)
         self.mass_tool = MassTool(self)  # the ⚖ Mass window (see mass_dialog)
         self.assembly = Assembly(self)  # components, joints, mates, exploding (see assembly)
         self.materials_tool = MaterialsTool(self)  # the project's own materials (see materials_dialog)
@@ -634,7 +640,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
                            ("circle", "◯ Circle"), ("polygon", "⬡ Polygon"), ("arc", "◠ Arc"),
                            ("tarc", "◡ Tangent arc"), ("spline", "⌒ Spline"), ("ellipse", "⬭ Ellipse"),
                            ("freehand", "✎ Freehand"), ("text", "𝐓 Text"), ("fillet", "◜ Fillet"), ("chamfer", "◸ Chamfer"), ("trim", "✂ Trim"),
-                           ("split", "⋮ Split"),
+                           ("split", "⋮ Split"), ("mirror", "⇋ Mirror"),
                            ("project", "⬚ Project")]:
             a = act(text, (lambda _=False: self.sketch_fillet()) if name == "fillet"
                     else (lambda _=False: self.sketch_chamfer()) if name == "chamfer"
@@ -648,8 +654,8 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
         self.draw_button = line.add_group("sketch", "Draw", [
             by["⌖ Select"], "Shapes", *[by[t] for t in ("╱ Line", "⬜ Rectangle", "◯ Circle", "⬡ Polygon", "◠ Arc",
                                                         "◡ Tangent arc", "⌒ Spline", "⬭ Ellipse", "✎ Freehand", "𝐓 Text")],
-            "Edit", *[by[t] for t in ("◜ Fillet", "◸ Chamfer", "✂ Trim", "⋮ Split", "⬚ Project")]])
-        tips = {"Symmetry": "Two-step: 1) click mirror line, 2) click points/lines to mirror, press Symmetry again."}
+            "Edit", *[by[t] for t in ("◜ Fillet", "◸ Chamfer", "✂ Trim", "⋮ Split", "⇋ Mirror", "⬚ Project")]])
+        tips = {"Symmetry": "Hold two points symmetric about a line (select all three); otherwise starts Mirror"}
         constraints = []
         for item in [
                 "Relations", ("Horizontal", "horizontal"), ("Vertical", "vertical"), ("Coincident", "coincident"),
@@ -825,6 +831,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
         self._settle_session()
         if self.spline_tool.drawing and self.mode == "sketch":
             self.finish_spline()
+        self.mirror_tool.finish()  # leaving the sketch keeps the mirror images shown
         self.fields.stop()
         self.mode = mode
         sketching = mode == "sketch"
@@ -878,6 +885,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
     def _restore_sketch(self, d, index):
         sk = self.doc.features[index].sketch
         restored = Sketch.from_dict(d)
+        self.mirror_tool.reset()  # what it had picked may be gone
         for name in ("plane", "points", "lines", "circles", "arcs", "splines", "ellipses", "texts", "images", "construction", "constraints", "selection",
                      "projected"):
             setattr(sk, name, getattr(restored, name))
@@ -920,6 +928,8 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
 
     def undo(self):
         self._settle_session()
+        if self.mode == "sketch" and self.mirror_tool.undo_pick():
+            return
         if self.mode == "sketch" and self.undo_sketch():
             return
         if not self._undo:
@@ -1100,6 +1110,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
             self.sketcher._chain_item = None
         if self.spline_tool.drawing and self.mode == "sketch":
             self.finish_spline()  # another tool: the spline drawn so far is kept
+        self.mirror_tool.finish()  # (and so are the mirror images shown)
         self.tool_actions[name].setChecked(True)
         self.draw_button.setText(f"Draw: {self.tool_actions[name].text().split(' ', 1)[1]} ▾")
         self.tool = name
@@ -1116,6 +1127,8 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
         self._update_regions()
         if chain is not None:
             self._resume_chain(chain)
+        if name == "mirror":
+            self.statusBar().showMessage(ASK_LINE, 0)
 
     def _resume_chain(self, p: int):
         """Go on drawing from point p with the current tool (a tangent arc follows the chain's last curve)."""
@@ -1152,6 +1165,10 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
         if self.mode == "sketch" and self.spline_tool.drawing:
             self.finish_spline()  # Esc ends a spline, keeping what was drawn
             return
+        if self.mode == "sketch" and self.mirror_tool.picking:
+            self.mirror_tool.reset()  # Esc drops what was picked; again leaves the tool
+            self.statusBar().showMessage("Mirror dropped. " + ASK_LINE, 6000)
+            return
         if self.mode == "sketch" and self.pending is None and self.tool != "select":
             self.set_tool("select")  # Esc with nothing in progress leaves the drawing tool
             return
@@ -1170,8 +1187,6 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
         for f in self.doc.features:
             if f.kind == "sketch" and (self.mode == "model" or f is self.doc.features[self.sketch_index]):
                 f.sketch.selection = []
-        self.constraint_editor.mirror_axis = None
-        self.constraint_editor.mirroring = False
         # A held drag is reverted to the pre-drag positions before re-solving
         if self.sketcher._sketch_drag_active and self.sketcher._sketch_drag_orig is not None:
             for pi, (u, v) in self.sketcher._sketch_drag_orig.items():

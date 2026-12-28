@@ -573,10 +573,10 @@ def test_symmetry_preserves_shared_vertices(qapp):
     first = sk.add_line(p0, p1)
     second = sk.add_line(p1, p2)
 
-    w.view.sketch_sel = {("l", axis)}
-    w.add_constraint("symmetry")
-    w.view.sketch_sel = {("l", first), ("l", second)}
-    w.add_constraint("symmetry")
+    w.mirror_tool.start(axis)
+    for item in [("l", first), ("l", second)]:
+        w.mirror_tool.pick(item)
+    assert w.mirror_tool.accept()
 
     mirrored_first = sk.lines[-2]
     mirrored_second = sk.lines[-1]

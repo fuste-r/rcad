@@ -300,12 +300,16 @@ class SketchEditor:
         self.win.refresh_constraints()
         self.win.mark_dirty()
         self.win._update_regions()
+        self.win.mirror_tool.refresh()  # (a dimension changed while picking moves the images)
         return ok
 
     def click(self, x, y, mods):
         if self.win._image_scale_click(x, y):  # sizing a reference image from two points
             return
         self.win.view.sel_constraint = None
+        if self.tool == "mirror":  # (picking changes nothing: the mirror takes its own undo step)
+            self.win.mirror_tool.click(x, y)
+            return
         self.win._push_sketch_undo()
         sk = self.win.sketch
         if self.tool == "split":
@@ -326,14 +330,6 @@ class SketchEditor:
             hit = self.win.view.pick_sketch(x, y)
             sel = self.win.view.sketch_sel
             multi = bool(mods & Qt.ControlModifier)
-            # In mirror mode (self.win.constraint_editor.mirror_axis is set) we always add hits to the selection,
-            # without requiring Ctrl and without replacing the current selection.
-            if self.win.constraint_editor.mirror_axis is not None:
-                if hit is not None:
-                    sel.add(hit)
-                # background clicks are ignored in mirror mode
-                self.win._update_regions()
-                return
             if hit is None:
                 uv = self.win.view.sketch_uv(x, y)
                 if not multi:
@@ -935,6 +931,8 @@ class SketchEditor:
         self.win.statusBar().showMessage(f"Arc R {self.win.unit.fmt(r)}, {abs(sweep):.4g}°", 4000)
 
     def update_preview(self, x, y):
+        if self.tool == "mirror":
+            return  # the mirror images stay as they are
         if self.tool == "split":
             self.win.split_tool.preview(self.win.view.sketch_uv(x, y), self._trim_tol(x, y))
             return

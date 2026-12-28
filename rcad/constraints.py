@@ -1,5 +1,5 @@
 """Sketch constraints: adding them (refusing ones that clash), dimensions edited on the sketch,
-constraint marks, and mirroring.
+and constraint marks.
 
 An object of its own (MainWindow.constraint_editor), like the sketch editor: it reaches the window
 (the sketch, the view, the undo history, the settings bar) through `win`, and the window's menus and
@@ -11,7 +11,7 @@ import math
 from PySide6.QtCore import QPoint, QTimer
 from PySide6.QtWidgets import QMenu
 
-from .sketch import Constraint, CONSTRAINT_KINDS, QUANTITY, line_angle, reflect_point_across_line
+from .sketch import Constraint, CONSTRAINT_KINDS, QUANTITY, line_angle
 from .typed_values import keepable, names_variable
 from .tool_bar import Number, Words
 
@@ -33,8 +33,6 @@ class ConstraintEditor:
 
     def __init__(self, win):
         self.win = win
-        self.mirror_axis = None  # (a_idx, b_idx, line_idx) for the symmetry tool
-        self.mirroring = False
         self.menu = None  # the last right-click menu of a dimension on the sketch
         self._conflict_token = 0
 
@@ -87,6 +85,12 @@ class ConstraintEditor:
 
     # ---- constraints
     def add_constraint(self, kind):
+        if kind == "symmetry" and sorted(k for k, _ in self.win.view.sketch_sel) != ["l", "p", "p"]:
+            # two points and a line are made symmetric; anything else is the Mirror tool's, across the
+            # line selected (if just one is)
+            sel = list(self.win.view.sketch_sel)
+            self.win.mirror_tool.start(sel[0][1] if len(sel) == 1 and sel[0][0] == "l" else None)
+            return
         self.win._push_sketch_undo()
         sk = self.win.sketch
         sel = sorted(self.win.view.sketch_sel)
@@ -98,7 +102,7 @@ class ConstraintEditor:
         ellipses = [i for k, i in sel if k == "e"]
         new: list[Constraint] = []
         value = None
-        if ellipses and kind != "symmetry":
+        if ellipses:
             if kind == "point_on_ellipse" and len(ellipses) == 1 and len(pts) == 1 and not (lines or circles or arcs
                                                                                               or splines):
                 if pts[0] in sk.ellipses[ellipses[0]][1:]:
@@ -111,7 +115,7 @@ class ConstraintEditor:
             self.win.statusBar().showMessage("Ellipses take points held on them; their centre and axis ends take "
                                          "the rest.", 6000)
             return
-        if splines and not (kind == "symmetry" and self.mirror_axis is not None):
+        if splines:
             if kind == "tangent" and len(splines) == 1 and len(lines) == 1 and not (pts or circles or arcs):
                 sp = sk.splines[splines[0]]
                 if not set(sk.lines[lines[0]]) & {sp[0], sp[-1]}:
@@ -133,7 +137,7 @@ class ConstraintEditor:
                 self.win.statusBar().showMessage("Splines take a tangent with a line at their end, and points held on "
                                              "them; their own points take the rest.", 6000)
                 return
-        if arcs and kind not in ("radius", "tangent", "concentric", "point_on_arc", "symmetry", "fixed",
+        if arcs and kind not in ("radius", "tangent", "concentric", "point_on_arc", "fixed",
                                  "equal_radius"):
             self.win.statusBar().showMessage(f"'{kind}' does not apply to arcs.", 6000)
             return
@@ -208,112 +212,6 @@ class ConstraintEditor:
             elif kind == "point_on_line" and len(pts) == 1 and len(lines) == 1 and not circles:
                 new = [Constraint(kind, [pts[0], lines[0]])]
             elif kind == "symmetry":
-                # Two-step mirror: set mirror line
-                if self.mirror_axis is None:
-                    # Expect exactly one line in selection
-                    lines = [i for k, i in sel if k == "l"]
-                    if len(lines) == 1 and not pts and not circles:
-                        line_idx = lines[0]
-                        line_pts = sk.lines[line_idx]
-                        a_idx, b_idx = line_pts
-                        a = sk.points[a_idx]
-                        b = sk.points[b_idx]
-                        self.mirror_axis = (a_idx, b_idx, line_idx)
-                        self.mirroring = True
-                        self.win.statusBar().showMessage(
-                            "Select points/lines to mirror across this line, then press Symmetry again.",
-                            6000,
-                        )
-                        # Keep the selection (so the user can add more items)
-                        return
-                    else:
-                        self.win.statusBar().showMessage(
-                            "To set a mirror axis, select exactly one line first.", 6000
-                        )
-                        return
-                else:
-                    # We have a mirror axis; mirror the selected items
-                    if not pts and not lines and not circles and not arcs and not splines and not ellipses:
-                        self.win.statusBar().showMessage(
-                            "Select points, lines, circles, arcs, splines or ellipses to mirror (or press Escape to "
-                            "cancel).", 6000
-                        )
-                        return
-                    self.win._push_sketch_undo()
-                    sk = self.win.sketch
-                    a_idx, b_idx, mirror_line_idx = self.mirror_axis
-                    # Exclude the mirror line and its endpoints from the items to mirror
-                    lines = [i for i in lines if i != mirror_line_idx]
-                    pts = [i for i in pts if i not in (a_idx, b_idx)]
-                    circles = [i for i in circles if not (sk.circles[i][0] in (a_idx, b_idx))]
-                    a = sk.points[a_idx]
-                    b = sk.points[b_idx]
-                    new_constraints = []
-                    # Fix only the mirror line endpoints so the axis stays in place
-                    new_constraints.append(Constraint("fixed", [a_idx]))
-                    new_constraints.append(Constraint("fixed", [b_idx]))
-
-                    mirrored_points = {}
-
-                    def mirrored_point(point_idx):
-                        if point_idx not in mirrored_points:
-                            reflected = reflect_point_across_line(sk.points[point_idx], a, b)
-                            mirrored_points[point_idx] = sk.add_point(reflected[0], reflected[1])
-                            new_constraints.append(
-                                Constraint("symmetry", [point_idx, mirrored_points[point_idx], mirror_line_idx])
-                            )
-                        return mirrored_points[point_idx]
-
-                    for p in pts:
-                        mirrored_point(p)
-
-                    for l_idx in lines:
-                        (p1, p2) = sk.lines[l_idx]
-                        new_p1_idx = mirrored_point(p1)
-                        new_p2_idx = mirrored_point(p2)
-                        sk.add_line(new_p1_idx, new_p2_idx)
-
-                    for ci in circles:
-                        center_idx, r = sk.circles[ci]
-                        new_center_idx = mirrored_point(center_idx)
-                        sk.circles.append((new_center_idx, r))
-
-                    for ai in arcs:  # a mirror image runs the other way round: swap its ends
-                        c0, s0, e0 = sk.arcs[ai]
-                        sk.add_arc(mirrored_point(c0), mirrored_point(e0), mirrored_point(s0))
-
-                    for ei in ellipses:  # (an elliptical arc's mirror image runs the other way: swap its ends)
-                        e = [mirrored_point(p) for p in sk.ellipses[ei]]
-                        sk.add_ellipse(*(e if len(e) == 3 else e[:3] + [e[4], e[3]]))
-
-                    copies = {}
-                    for si in splines:  # a spline through the mirrored points is the mirror image
-                        copies[si] = sk.add_spline([mirrored_point(p) for p in sk.splines[si]])
-                    for c in list(sk.constraints):  # a mirrored spline leaves a mirrored line the same way
-                        if c.kind == "tangent_spline" and c.refs[1] in copies and c.refs[0] in lines:
-                            line = sk.lines[c.refs[0]]
-                            twin = next((j for j, ab in enumerate(sk.lines)
-                                         if set(ab) == {mirrored_points.get(line[0]), mirrored_points.get(line[1])}), None)
-                            if twin is not None:
-                                new_constraints.append(Constraint("tangent_spline", [twin, copies[c.refs[1]]]))
-
-                    if new_constraints:
-                        sk.constraints += new_constraints
-                        sk.version += 1
-                        self.mirror_axis = None
-                        self.mirroring = False
-                        self.win.view.sketch_sel.clear()
-                        self.win.sketcher.solve()
-                        self.win.statusBar().showMessage(
-                            f"Mirrored {len(pts) + len(lines) + len(circles) + len(arcs) + len(splines) + len(ellipses)} item(s).",
-                            6000
-                        )
-                    else:
-                        self.win.statusBar().showMessage(
-                            "No items selected to mirror.", 6000
-                        )
-                    return
-                # Fallback to old behavior (two points + one line)
                 new = [Constraint("symmetry", [pts[0], pts[1], lines[0]])]
         except IndexError:
             new = []

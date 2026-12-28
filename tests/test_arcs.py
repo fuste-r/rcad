@@ -278,11 +278,11 @@ def test_mirror_an_arc(qapp, monkeypatch):
     axis = sk.add_line(sk.add_point(0, -20), sk.add_point(0, 20))
     sk.add_arc(sk.add_point(10, 0), sk.add_point(15, 0), sk.add_point(10, 5))
     sk.solve()
-    w.view.sketch_sel = {("l", axis)}
-    w.add_constraint("symmetry")
-    w.view.sketch_sel = {("a", 0)}
-    w.add_constraint("symmetry")
-    assert len(sk.arcs) == 2
+    w.mirror_tool.start(axis)
+    for item in [("a", 0)]:
+        w.mirror_tool.pick(item)
+    assert w.mirror_tool.accept()
+    assert len(sk.arcs) == 2 and sk.solve() and sk.dof == 5  # the original's own, no more
     (cu, cv), r, a0, sweep = sk.arc_geometry(1)
     assert (cu, cv) == pytest.approx((-10, 0), abs=1e-6) and r == pytest.approx(5)
     assert math.degrees(sweep) == pytest.approx(90)  # the same quarter, mirrored

@@ -75,6 +75,7 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 - [x] Sketch splines through points (closed loops, tangent to a line at an end, DXF/SVG in and out).
 - [x] Trim splines (and trim other curves where splines cross them); snap onto splines.
 - [x] Offset and mirror splines.
+- [x] Sketch Mirror as a tool: click the mirror line, then what to mirror, each image shown as it is clicked.
 - [x] Holding a point on a spline.
 - [x] Sketch ellipses (drawn, constrained by their centre and axis ends, patterned, mirrored, exported to DXF).
 - [x] More sketch tools: freehand strokes cleaned up into lines, arcs and curves; trim, split and offset for ellipses.
@@ -156,8 +157,8 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 - [x] Pick edges and corners on the graphics card too (a buffer of the edges and corners that can be seen), and pick through a section's cut on the card.
 - [x] Split the large application module into focused UI, interaction, and document modules without changing behavior (mixins on MainWindow: `constraints`, `selection`, `model_tools`, `sessions`, `files`, `dialogs`).
 - [x] The sketch editor is an object of its own (`sketch_editor.SketchEditor`, `MainWindow.sketcher`): it holds what is being drawn and reaches the window through `win`; the window keeps its commands as one-line calls and `tool`/`pending` as properties.
-- [x] Constraints are an object of their own too (`constraints.ConstraintEditor`, `MainWindow.constraint_editor`), with the mirror (symmetry) state; the window keeps its commands as one-line calls.
-- [x] The spline, chamfer and split sketch tools are objects too (`window.spline_tool`, `window.chamfer_tool`, `window.split_tool`); the chamfer tool remembers its last settings per window.
+- [x] Constraints are an object of their own too (`constraints.ConstraintEditor`, `MainWindow.constraint_editor`); the window keeps its commands as one-line calls.
+- [x] The spline, chamfer, split and mirror sketch tools are objects too (`window.spline_tool`, `window.chamfer_tool`, `window.split_tool`, `window.mirror_tool`); the chamfer tool remembers its last settings per window.
 - [x] The assembly is an object too (`assembly.Assembly`, `window.assembly`: components, joints, mates, exploding, interference).
 - [x] The model-side mixins are objects too: `model_tools.ModelTools` (`window.model_tools`), `selection.Selection` (`window.selector`) and `sessions.ToolSessions` (`window.sessions`); the window forwards their commands with `_forward`.
 - [x] Review dependency licensing, including the SolveSpace/libslvs integration (LICENSES.md; `python -m rcad.licenses` and tests/test_licenses.py catch unreviewed dependencies).

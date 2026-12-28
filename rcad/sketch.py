@@ -543,9 +543,8 @@ class Sketch:
 
     COPY_OF = {"symmetry": (0, 1), "translate": (0, 1), "rotate": (1, 2), "half_turn": (1, 2)}  # (from, to) refs
 
-    def _ellipse_copies(self) -> set[int]:
-        """Ellipses whose three points are each held as a copy (mirror image, pattern copy) of the
-        points of one other ellipse."""
+    def _copied_points(self) -> dict[int, int]:
+        """Each point held as a copy (mirror image, pattern copy) of another -> that other point."""
         source = {}
         for c in self.constraints:
             if c.kind in self.COPY_OF:
@@ -553,6 +552,28 @@ class Sketch:
                 source[c.refs[t]] = c.refs[f]
                 if c.kind in ("translate", "rotate"):  # its step runs from a point to that point's first copy
                     source.setdefault(c.refs[-1], c.refs[-2])
+        return source
+
+    def _arc_copies(self, arcs) -> set[int]:
+        """Those of arcs (tuples of points, the last two their ends) that are copies of another of them
+        point for point, a mirror image's ends swapped and points on the mirror line shared: what holds
+        the original together holds the copy too."""
+        source = self._copied_points()
+        if not source:
+            return set()
+        known = {(*arc[:-2], frozenset(arc[-2:])): i for i, arc in enumerate(arcs) if arc}
+        out = set()
+        for i, arc in enumerate(arcs):
+            if any(p in source for p in arc):
+                of = [source.get(p, p) for p in arc]
+                if known.get((*of[:-2], frozenset(of[-2:])), i) != i:
+                    out.add(i)
+        return out
+
+    def _ellipse_copies(self) -> set[int]:
+        """Ellipses whose three points are each held as a copy (mirror image, pattern copy) of the
+        points of one other ellipse."""
+        source = self._copied_points()
         owner = {p: k for k, e in enumerate(self.ellipses) for p in e[:3]}
         out = set()
         for k, e in enumerate(self.ellipses):
@@ -584,8 +605,9 @@ class Sketch:
                     raise ValueError("the ellipse has no size")
                 out.append((ci, p, edge, True))
         held = set()  # (a point that ends two arcs of one ellipse is held on it once)
+        copies = self._arc_copies([e if len(e) == 5 else () for e in self.ellipses])
         for i, e in enumerate(self.ellipses):
-            if len(e) == 5 and (edge := self.ellipse_edge(i, whole=True)) is not None:
+            if len(e) == 5 and i not in copies and (edge := self.ellipse_edge(i, whole=True)) is not None:
                 for which in (3, 4):
                     if (e[:3], e[which]) not in held:
                         held.add((e[:3], e[which]))
@@ -804,9 +826,9 @@ class Sketch:
             self.dof = s.Dof - len(_open)  # each opened ring gained a free point with one hold
             return res == 0
         self.dof = s.Dof + pinned_ends
-        rings = self._arc_rings() if res == REDUNDANT_OKAY else set()
+        rings = self._arc_rings() | self._arc_copies(self.arcs) if res == REDUNDANT_OKAY else set()
         if rings:
-            res = 0  # solved; only the rings' own holds repeat (counted again below)
+            res = 0  # solved; only the rings' and copies' own holds repeat (counted again below)
         if res != 0:
             bad = sorted({handle_to_constraint[h] for h in s.Failed if h in handle_to_constraint})
             self.failed = bad

@@ -220,7 +220,7 @@ BY_TEXT = {
     "⌖ Select": "select", "╱ Line": "line", "⬜ Rectangle": "rect", "◯ Circle": "circle", "⬡ Polygon": "polygon",
     "◠ Arc": "arc", "◡ Tangent arc": "tarc", "⌒ Spline": "spline", "⬭ Ellipse": "ellipse", "✎ Freehand": "freehand",
     "𝐓 Text": "text", "◜ Fillet": "sk_fillet", "◸ Chamfer": "sk_chamfer", "✂ Trim": "trim", "⋮ Split": "split_curve",
-    "⬚ Project": "project", "Horizontal": "horizontal", "Vertical": "vertical", "Coincident": "coincident",
+    "⬚ Project": "project", "⇋ Mirror": "symmetry", "Horizontal": "horizontal", "Vertical": "vertical", "Coincident": "coincident",
     "Parallel": "parallel", "Perpendicular": "perpendicular", "Equal": "equal", "Equal radius": "equal_radius",
     "Tangent": "tangent", "Concentric": "concentric", "Distance": "distance", "Spacing": "spacing",
     "Diameter": "diameter", "Radius": "radius", "Angle": "angle", "Expression": "expression", "Symmetry": "symmetry",

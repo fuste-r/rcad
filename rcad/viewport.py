@@ -180,6 +180,7 @@ class Viewport(TouchMixin, QOpenGLWidget):
         self.overlay_sketches: list[Sketch] = []  # sketches on visible layers, drawn faded
         self.region_fill: list[tuple[np.ndarray, tuple]] = []  # (world triangles, RGBA) for highlighted regions
         self.sketch_sel: set[tuple[str, int]] = set()
+        self.tool_sel: set[tuple[str, int]] = set()  # what a sketch tool has picked: drawn as if selected
         self.preview: list[np.ndarray] = []  # world-space polylines for rubber-banding
         self.show_planes = True  # the Top, Front and Right reference planes (P toggles them)
         self.hover_plane: str | None = None
@@ -1491,7 +1492,7 @@ class Viewport(TouchMixin, QOpenGLWidget):
             if other is not sk:
                 self._draw_sketch_geometry(other, set(), self.theme.sketch_faded)
         if sk is not None:
-            self._draw_sketch_geometry(sk, self.sketch_sel, self.theme.sketch)
+            self._draw_sketch_geometry(sk, self.sketch_sel | self.tool_sel, self.theme.sketch)
         if sk is not None and self.snap_mark is not None:
             self._draw_snap_mark(self.snap_mark)
         gpu = self.gpu if self.use_gpu and self.gpu.ready() else None

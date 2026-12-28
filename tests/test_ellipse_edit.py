@@ -203,10 +203,10 @@ def test_mirroring_an_arc_keeps_its_side(w):
     trim(sk, piece_at(sk, (19.9, 0.5), 0.5))  # the arc round the left, ends on u = 10
     axis = sk.add_line(sk.add_point(30, -5), sk.add_point(30, 5))
     sk.version += 1
-    w.view.sketch_sel = {("l", axis)}
-    w.add_constraint("symmetry")  # the axis first, then what goes across it
-    w.view.sketch_sel = {("e", 0)}
-    w.add_constraint("symmetry")
+    w.mirror_tool.start(axis)
+    for item in [("e", 0)]:
+        w.mirror_tool.pick(item)
+    assert w.mirror_tool.accept()
     assert len(sk.ellipses) == 2
     poly = sk.ellipse_polyline(1, 9)
     assert min(u for u, _ in poly) == pytest.approx(50, abs=1e-6)  # its ends at u = 50, round the right
