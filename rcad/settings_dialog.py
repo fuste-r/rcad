@@ -91,7 +91,8 @@ class SettingsDialog(QDialog):
         self.autosave.setValue(autosave_minutes())
         self.autosave.valueChanged.connect(self._autosave_changed)
         form.addRow("Copy unsaved work every", self.autosave)
-        note = QLabel("The copy is for recovery after a crash: rCad offers it the next time it starts.", page)
+        note = QLabel("The copy is for recovery after a crash: rCad offers it in the corner of the view the next time it "
+                      "starts, and in File → Recover unsaved work.", page)
         note.setWordWrap(True)
         form.addRow(note)
         return page

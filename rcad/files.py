@@ -2,13 +2,11 @@
 from __future__ import annotations
 
 import os
-import time
 
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 
 from . import drawing_import, dxf, imports, script_step
 from .kernel import Document, Feature
-from .recovery import find_recoveries
 from .tool_bar import Choice, Number
 
 SOLID_GLOBS = " ".join(f"*{ext}" for ext in imports.FORMATS)
@@ -34,44 +32,6 @@ class FilesMixin:
         except Exception as e:  # a full disk or a document that won't serialise: keep working
             self.statusBar().showMessage(f"Autosave failed: {e}", 8000)
             return False
-
-    def offer_recovery(self) -> str | None:
-        """At start-up: offer to restore work left unsaved by an rCad that closed without saving
-        (the newest copy; any others are offered next time). Returns what was done."""
-        recs = find_recoveries()
-        if not recs:
-            return None
-        rec = recs[0]
-        answer = self._ask_recovery(rec)
-        if answer == "restore":
-            try:
-                doc = rec.document()
-            except (ValueError, KeyError, TypeError) as e:
-                QMessageBox.warning(self, "Recovery failed", f"The recovery copy can't be read: {e}")
-                rec.discard()
-                return "failed"
-            self._load(doc, rec.project)
-            self.autosaver.adopt(rec)
-            self.mark_dirty(True)
-            self.statusBar().showMessage(f"Restored unsaved work on {rec.name}: save to keep it.", 10000)
-        elif answer == "discard":
-            rec.discard()
-        return answer
-
-    def _ask_recovery(self, rec) -> str:
-        """'restore', 'discard' or 'later'."""
-        box = QMessageBox(self)
-        box.setWindowTitle("Recover unsaved work")
-        when = time.strftime("%Y-%m-%d %H:%M", time.localtime(rec.saved_at))
-        box.setText(f"rCad closed without saving changes to {rec.name}.\n"
-                    f"A copy from {when} was kept. Restore it?")
-        restore = box.addButton("Restore", QMessageBox.AcceptRole)
-        discard = box.addButton("Discard", QMessageBox.DestructiveRole)
-        box.addButton("Not now", QMessageBox.RejectRole)
-        box.setDefaultButton(restore)
-        box.exec()
-        clicked = box.clickedButton()
-        return "restore" if clicked is restore else "discard" if clicked is discard else "later"
 
     def _confirm_discard(self) -> bool:
         if not self.dirty:

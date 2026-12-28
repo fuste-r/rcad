@@ -307,6 +307,7 @@ class SketchEditor:
         if self.win._image_scale_click(x, y):  # sizing a reference image from two points
             return
         self.win.view.sel_constraint = None
+        self.win.recovery.notice.fade()  # drawing: out of the way
         if self.tool == "mirror":  # (picking changes nothing: the mirror takes its own undo step)
             self.win.mirror_tool.click(x, y)
             return

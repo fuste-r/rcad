@@ -7,7 +7,9 @@ import sys
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QCloseEvent
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from rcad import kernel, recovery
@@ -112,7 +114,7 @@ def test_a_running_rcads_copy_is_not_offered():
     assert found[0].document().features[0].sketch.points[1][0] == pytest.approx(40)
 
 
-def test_copies_older_than_their_project_and_broken_ones_are_dropped(tmp_path):
+def test_copies_their_project_holds_already_and_broken_ones_are_dropped(tmp_path):
     path = str(tmp_path / "p.rcad")
     saver = recovery.Autosaver()
     saver.write(_doc(), path)
@@ -177,8 +179,9 @@ def test_restore_after_a_crash(qapp, monkeypatch, tmp_path):
     crashed.autosaver.file = None
 
     w = _window(monkeypatch)
-    monkeypatch.setattr(w, "_ask_recovery", lambda rec: "restore")
-    assert w.offer_recovery() == "restore"
+    assert w.recovery.offer()
+    QTest.mouseClick(w.recovery.notice.restore, Qt.LeftButton)
+    assert w.recovery.notice.isHidden()
     assert w.path == os.path.abspath(path) and w.dirty
     assert w.doc.features[0].sketch.points[1][0] == pytest.approx(70)
     assert w.autosaver.file is not None and w.autosaver.file.exists()  # kept until it is saved
@@ -186,13 +189,88 @@ def test_restore_after_a_crash(qapp, monkeypatch, tmp_path):
     assert recovery.find_recoveries() == [] and Document.load(path).features[0].sketch.points[1][0] == 70
 
 
-def test_discard_or_later(qapp, monkeypatch):
+def _crashed(width=40.0, project=None):
+    """A copy left by an rCad that crashed."""
     saver = recovery.Autosaver()
-    saver.write(_doc(), None)
+    saver.write(_doc(width), project)
     _orphan(saver.file)
+    return saver.file
+
+
+def _entries(w):
+    w.ribbon.file_menu.aboutToShow.emit()
+    return [(a.text(), a.menu()) for a in w.recovery.menu.actions()]
+
+
+def test_the_notice_stops_nothing_and_fades_when_work_starts(qapp, monkeypatch):
+    copy = _crashed()
     w = _window(monkeypatch)
-    monkeypatch.setattr(w, "_ask_recovery", lambda rec: "later")
-    assert w.offer_recovery() == "later" and saver.file.exists()
-    monkeypatch.setattr(w, "_ask_recovery", lambda rec: "discard")
-    assert w.offer_recovery() == "discard" and not saver.file.exists()
-    assert w.offer_recovery() is None  # nothing left
+    w.start_fresh()
+    assert w.recovery.offer() and not w.recovery.notice.isHidden()
+    assert w.mode == "sketch" and w.tool == "line" and not w.dirty
+    assert "an untitled project, today" in w.recovery.notice.text.text()
+    w.on_click(300, 200, Qt.LeftButton, Qt.NoModifier)
+    QTest.qWait(700)
+    assert w.recovery.notice.isHidden() and copy.exists()
+    again = _window(monkeypatch)
+    assert again.recovery.offer()  # there again next time
+    QTest.mouseClick(again.recovery.notice.close_button, Qt.LeftButton)
+    assert again.recovery.notice.isHidden() and copy.exists()
+    later = _window(monkeypatch)
+    assert not later.recovery.offer() and len(_entries(later)) == 1  # put away: in the menu only
+
+
+def test_the_file_menu_lists_every_copy(qapp, monkeypatch, tmp_path):
+    w = _window(monkeypatch)
+    assert _entries(w) == [] and not w.recovery.menu.isEnabled()
+    first, second = _crashed(30), _crashed(50, str(tmp_path / "a&b.rcad"))
+    assert w.recovery.offer() and w.recovery.notice.more.text().startswith("1 more")
+    (named, sub), (untitled, other) = _entries(w)
+    assert named.startswith("a&&b.rcad, today") and untitled.startswith("An untitled project")
+    next(a for a in other.actions() if a.text() == "Restore").trigger()
+    assert w.doc.features[0].sketch.points[1][0] == pytest.approx(30) and w.dirty and w.path is None
+    ((_, sub),) = _entries(w)  # what is open here isn't listed
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.No)
+    next(a for a in sub.actions() if a.text() == "Delete…").trigger()
+    assert second.exists()
+    assert not w.recovery.restore(w.recovery.copies()[0]) and w.path is None  # unsaved changes kept
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.Yes)
+    next(a for a in sub.actions() if a.text() == "Delete…").trigger()
+    assert not second.exists() and _entries(w) == []
+
+
+def test_working_on_the_project_again_keeps_the_crashed_copy(qapp, monkeypatch, tmp_path):
+    path = str(tmp_path / "p.rcad")
+    _doc(40).save(path)
+    _crashed(70, path)
+    w = _window(monkeypatch)
+    w._load(Document.load(path), path)
+    w.doc.features[0].sketch.points[1][0] = 55
+    w.mark_dirty()
+    assert w.autosave()
+    w.file_save()  # the project is newer than the crashed copy, and different
+    (rec,) = w.recovery.copies()
+    assert rec.superseded and rec.document().features[0].sketch.points[1][0] == pytest.approx(70)
+    assert "(project saved since)" in _entries(w)[0][0]
+
+
+def test_copies_go_a_month_after_they_were_first_offered():
+    copy = _crashed()
+    payload = json.loads(copy.read_text())
+    payload["saved_at"] -= 90 * 86400  # rCad wasn't started for a season: never offered, so kept
+    copy.write_text(json.dumps(payload))
+    (rec,) = recovery.find_recoveries()
+    rec.mark_offered()
+    assert len(recovery.find_recoveries()) == 1
+    payload = json.loads(copy.read_text())
+    payload["offered_at"] -= (recovery.KEEP_DAYS + 1) * 86400
+    copy.write_text(json.dumps(payload))
+    assert recovery.find_recoveries() == [] and not copy.exists()
+
+
+def test_identical_copies_are_offered_once(tmp_path):
+    copies = [_crashed(40) for _ in range(5)]
+    other, named = _crashed(41), _crashed(40, str(tmp_path / "p.rcad"))
+    found = recovery.find_recoveries()
+    assert {r.file for r in found} == {copies[-1], other, named}  # the newest of the five
+    assert [c.exists() for c in copies] == [False] * 4 + [True]

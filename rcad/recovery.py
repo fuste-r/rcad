@@ -2,7 +2,8 @@
 
 Recovery copies live in rCad's data folder, never beside or in place of the project. Each one
 names its project (or none, for an untitled one), when it was written, and the process that
-wrote it, so a copy belonging to another rCad that is still running is never offered."""
+wrote it, so a copy belonging to another rCad that is still running is never offered. A copy left
+by a crash is never written over: work on the same project after it is copied beside it."""
 from __future__ import annotations
 
 import hashlib
@@ -18,6 +19,7 @@ from PySide6.QtCore import QStandardPaths
 from .kernel import Document, atomic_write
 
 SUFFIX = ".rcad-recovery"
+KEEP_DAYS = 30  # how long a copy is kept once it has been offered
 
 
 def recovery_dir() -> Path:
@@ -33,6 +35,8 @@ class Recovery:
     project: str | None  # the project file it belongs to, or None if it was never saved
     saved_at: float
     data: dict  # the document
+    dismissed: bool = False  # offered, and put away
+    superseded: bool = False  # the project has been saved, differently, since
 
     @property
     def name(self) -> str:
@@ -40,6 +44,19 @@ class Recovery:
 
     def document(self) -> Document:
         return Document.from_dict(self.data, rebuild=False)  # rebuilt when it is opened
+
+    def mark_offered(self, dismissed: bool = False):
+        """Note in the copy that it has been offered (its days are counted from the first time), and
+        whether it was put away."""
+        try:
+            payload = json.loads(self.file.read_text(encoding="utf-8"))
+            if "offered_at" in payload and payload.get("dismissed", False) >= dismissed:
+                return
+            payload.setdefault("offered_at", time.time())
+            payload["dismissed"] = payload.get("dismissed", False) or dismissed
+            atomic_write(str(self.file), json.dumps(payload))
+        except (OSError, ValueError):
+            pass  # (it is offered again next time)
 
     def discard(self):
         try:
@@ -65,11 +82,13 @@ class Autosaver:
 
     def write(self, doc: Document, project: str | None) -> Path:
         target = self._file_for(project)
-        if self.file is not None and self.file != target:
-            self.clear()  # the project was renamed or replaced: drop the old copy
+        if self.file != target:
+            _set_aside(target)
         payload = {"rcad_recovery": 1, "project": os.path.abspath(project) if project else None,
                    "saved_at": time.time(), "pid": os.getpid(), "document": doc.to_dict()}
         atomic_write(str(target), json.dumps(payload))
+        if self.file != target:
+            self.clear()  # the project was renamed or replaced: drop the old copy
         self.file = target
         return target
 
@@ -100,22 +119,49 @@ def _alive(pid: int) -> bool:
     return True
 
 
+def _set_aside(file: Path):
+    """Rename a copy left there by an rCad that crashed, so it isn't written over."""
+    try:
+        if not _alive(int(json.loads(file.read_text(encoding="utf-8"))["pid"])):
+            os.replace(file, file.with_name(f"{file.name[:-len(SUFFIX)]}-{uuid.uuid4().hex[:8]}{SUFFIX}"))
+    except (OSError, ValueError, KeyError, TypeError):
+        pass  # none there, or nothing in it to keep
+
+
+def _same_as_file(data: dict, project: str) -> bool:
+    try:
+        with open(project, encoding="utf-8") as fh:
+            return json.load(fh) == data
+    except (OSError, ValueError):
+        return False
+
+
 def find_recoveries() -> list[Recovery]:
-    """Recovery copies left by an rCad that is no longer running, newest first. Copies older than
-    their project file (it was saved again since) and unreadable ones are removed."""
+    """Recovery copies left by an rCad that is no longer running, newest first. Removed: copies
+    whose project file holds the same work, those first offered over KEEP_DAYS ago, all but the
+    newest of identical ones, and unreadable ones."""
     out = []
     for f in recovery_dir().glob(f"*{SUFFIX}"):
         try:
             payload = json.loads(f.read_text(encoding="utf-8"))
             project, saved_at, pid = payload.get("project"), float(payload["saved_at"]), int(payload["pid"])
-            data = payload["document"]
+            data, offered = payload["document"], float(payload.get("offered_at", time.time()))
         except (OSError, ValueError, KeyError, TypeError):
             f.unlink(missing_ok=True)
             continue
         if _alive(pid):
             continue  # another rCad (or this one) is still working on it
-        if project and os.path.exists(project) and os.path.getmtime(project) >= saved_at:
-            f.unlink(missing_ok=True)  # the project was saved after this copy: nothing to recover
+        since = bool(project and os.path.exists(project) and os.path.getmtime(project) >= saved_at)
+        if (since and _same_as_file(data, project)) or time.time() - offered > KEEP_DAYS * 86400:
+            f.unlink(missing_ok=True)  # saved after all, or offered long enough
             continue
-        out.append(Recovery(f, project, saved_at, data))
-    return sorted(out, key=lambda r: r.saved_at, reverse=True)
+        out.append(Recovery(f, project, saved_at, data, bool(payload.get("dismissed")), since))
+    kept, seen = [], set()
+    for r in sorted(out, key=lambda r: r.saved_at, reverse=True):
+        same = r.project, json.dumps(r.data, sort_keys=True)
+        if same in seen:
+            r.discard()  # a newer copy holds exactly this
+            continue
+        seen.add(same)
+        kept.append(r)
+    return kept

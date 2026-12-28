@@ -180,7 +180,7 @@ Every tool is in the ribbon along the top, one click away, each with its icon: t
 
 ## Saving and recovery
 
-Saving writes the project in one step: the new file is written beside the old one and swapped in only when it is complete, so a crash or a full disk never leaves a half-written project, and the previous version is kept as `<name>.rcad.bak`. Every minute, unsaved changes are also copied to a recovery folder (`~/.local/share/rcad/recovery` on Linux), never to the project itself. If rCad closes without saving, the next start offers to restore that copy (Restore, Discard, or Not now). Saving, opening another project, or closing normally removes it.
+Saving writes the project in one step: the new file is written beside the old one and swapped in only when it is complete, so a crash or a full disk never leaves a half-written project, and the previous version is kept as `<name>.rcad.bak`. Every minute, unsaved changes are also copied to a recovery folder (`~/.local/share/rcad/recovery` on Linux), never to the project itself. If rCad closes without saving, the next start shows a small notice in the corner of the view, with Restore; carry on working and it fades (it is back the next time rCad starts), or ✕ puts it away. Neither deletes the copy: File → Recover unsaved work lists every one, with when it was made, to restore or delete. Working on the project again, or saving it, leaves a crashed copy as it is. Copies are removed 30 days after they were first offered. Your own session's copy goes when you save, open another project, or close normally.
 
 ## Limitations
 

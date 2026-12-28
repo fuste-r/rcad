@@ -28,6 +28,7 @@ from .kernel import Document, Feature
 from .model_tools import ModelTools
 from .quick_buttons import QuickButtons
 from .recovery import Autosaver
+from .recovery_notice import RecoveryTool
 from .selection import Selection
 from .sessions import ToolSessions
 from .construction_tools import ConstructionMixin
@@ -730,6 +731,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
         self._region_anchor = None  # world centre of the highlighted region (set in _update_regions)
         self.view.paint_hooks.append(self._place_quick)
         self.tool_bar.active_changed.connect(lambda _active: self._refresh_quick())
+        self.recovery = RecoveryTool(self)  # unsaved work left by a crash (see recovery_notice)
         # a tag at the top of the view naming what is selected
         self.sel_tag = QLabel(self.view)
         self.sel_tag.setObjectName("selTag")
@@ -849,6 +851,8 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
 
     def mark_dirty(self, dirty=True):
         self.dirty = dirty
+        if dirty and hasattr(self, "recovery"):
+            self.recovery.notice.fade()  # at work: out of the way
         name = self.path or "untitled"
         self.setWindowTitle(f"rCad - {name}{' *' if dirty else ''}")
 
@@ -1354,5 +1358,5 @@ def main():
     app = QApplication(sys.argv)
     w = MainWindow()
     w.show()
-    QTimer.singleShot(0, lambda: (w.offer_recovery(), w.start_fresh()))
+    QTimer.singleShot(0, lambda: (w.start_fresh(), w.recovery.offer()))
     sys.exit(app.exec())

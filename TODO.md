@@ -98,6 +98,7 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 - [x] Import DXF/SVG drawings into a sketch.
 - [x] Import IGES and BREP solids and STL meshes (made solid).
 - [x] Add atomic project saves, autosave, and crash recovery.
+- [x] Offer unsaved work in a notice in the view's corner and File → Recover unsaved work, not a pop-up at the start.
 - [x] Update the README controls and workflow documentation to cover undo/redo, variables, expressions, and the implemented direct-manipulation tools ("A part from start to finish").
 - [x] Improve recovery from failed history features: identify the failing feature in the tree, preserve the last valid model, and make it straightforward to edit or suppress the failure.
 - [x] Add end-to-end smoke coverage for opening, editing, saving, and exporting a representative project, alongside the existing focused unit and GUI tests (tests/test_end_to_end.py; it found undo snapshots sharing a step's references, now copied).
