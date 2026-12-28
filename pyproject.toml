@@ -12,7 +12,7 @@ license-files = ["LICENSE"]
 requires-python = ">=3.10"
 dependencies = [
     "PySide6",
-    "build123d",
+    "build123d<0.14",  # 0.14 loses the too-steep taper error and threaded hole callouts; 0.15 moves from OCP to nanocct
     "PyOpenGL",
     "numpy",
     "py-slvs",
