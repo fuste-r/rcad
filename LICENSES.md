@@ -1,6 +1,7 @@
 # Licensing review
 
-Reviewed 5 December 2026 against the packages installed for rCad 0.1.0 (Python 3, Linux wheels).
+Reviewed 5 December 2026 against the packages installed for rCad 0.1.0 (Python 3, Linux wheels);
+cadquery-ocp-novtk 8.0.1.2.0 (Linux and Windows wheels) and PyOpenGL 4.0.0 on 28 December 2026.
 `python -m rcad.licenses` lists every package rCad needs, as installed, with its licence, and
 names anything not reviewed here; `tests/test_licenses.py` fails when one turns up, so a new
 dependency (or a dependency that changes its licence) gets looked at before it ships.
@@ -45,14 +46,15 @@ GPL-3.0-or-later was chosen (5 December 2026). The options that were weighed:
 | Package | Licence | Notes |
 |---|---|---|
 | PySide6, Shiboken6 6.12 (Qt 6; with pyside6-essentials, pyside6-addons, pyside6-pdf and pyside6-webengine from PyPI) | LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only | A GPL-3.0 rCad can use them under the GPL-3.0; under the LGPL, Qt's libraries must stay replaceable |
-| OpenCascade 8.0.1 (inside cadquery-ocp-novtk) | LGPL-2.1 with the OCCT exception | The wheel's own licence (Apache-2.0) covers only the OCP bindings |
+| OpenCascade 8.0.1 (inside cadquery-ocp-novtk) | LGPL-2.1 with the OCCT exception | The OCP bindings around it are Apache-2.0. Since 8.0.1.2.0 the wheel states both (Apache-2.0 AND LGPL-2.1-only WITH OCCT-exception-1.0); before, only Apache-2.0. What it contains is the same |
 | certifi | MPL-2.0 | Ship it unchanged and say where its source is |
 
 ### Permissive
 
-build123d, cadquery-ocp-novtk and cadquery-ocp-proxy (the bindings), ocp-gordon, ocpsvg, anytree, asttokens,
+build123d, cadquery-ocp-proxy, ocp-gordon, ocpsvg, anytree, asttokens,
 requests, threejs-materials (Apache-2.0); packaging (Apache-2.0 OR BSD-2-Clause); numpy
-(BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0); PyOpenGL, scipy, sympy, mpmath, lib3mf,
+(BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0); PyOpenGL (4.0.0 states BSD-3-Clause;
+its terms are those of 3.1.10), scipy, sympy, mpmath, lib3mf,
 prompt-toolkit, ipython-pygments-lexers (BSD); scikit-learn, ipython, traitlets, matplotlib-inline,
 joblib, threadpoolctl, idna, webcolors, cloudpickle, colorama, psutil (BSD-3-Clause); pygments,
 wrapt (BSD-2-Clause); pexpect, ptyprocess (ISC); pillow (MIT-CMU); typing-extensions (PSF-2.0);
@@ -71,7 +73,10 @@ pyparsing (MIT).
 
 The cadquery-ocp-novtk wheel carries its own copies of these, which a bundled build ships too. They
 were identified from the wheel's software bill of materials, and their licences are the upstream
-projects' own:
+projects' own. From 8.0.1.2.0 the wheel also carries their licence texts, a `THIRD-PARTY-NOTICES.txt`
+and a `CORRESPONDING-SOURCE.txt` (where the source of each is); builds copy them all.
+
+In the Linux wheel:
 
 | Library | Licence |
 |---|---|
@@ -83,6 +88,22 @@ projects' own:
 | OpenJPEG 2.4 | BSD-2-Clause |
 | libjpeg-turbo, libpng, libtiff, bzip2, JasPer, Little CMS 2, fontconfig, fmt, jxrlib | Permissive (their own licences: IJG/BSD, libpng, libtiff, bzip2, JasPer, MIT, MIT-like, MIT, BSD-2-Clause) |
 | xz (liblzma) | Public domain / 0BSD |
+
+In the Windows wheel (8.0.1.2.0):
+
+| Library | Licence |
+|---|---|
+| FreeImage 3.18 | GPL-2.0 or GPL-3.0 or the FreeImage Public Licence (choose GPL-3.0 with a GPL rCad) |
+| LibRaw 0.22 | LGPL-2.1 |
+| FreeType 2.12 | FreeType Licence or GPL-2.0 |
+| Lerc | Apache-2.0 |
+| OpenEXR 3.5, Imath, libwebp, zstd | BSD-3-Clause |
+| OpenJPEG 2.5, OpenJPH | BSD-2-Clause |
+| libjpeg-turbo, libpng, libtiff, zlib, libdeflate, Little CMS 2, xz (liblzma) | Permissive (their own licences: IJG/BSD/zlib, libpng, libtiff, zlib, MIT, MIT, 0BSD) |
+| msvcp140, vcomp140 (Microsoft Visual C++ runtime) | Microsoft's own terms, not open source. Relied on as compiler runtime under the GPL-3.0's System Libraries exception (§1); ship them unchanged |
+
+Compiled into both: RapidJSON (MIT; its JSON-licensed test files aren't part of what is compiled) and
+pybind11 (BSD-3-Clause).
 
 Tools used only for development and tests (pytest and its dependencies) are not shipped.
 

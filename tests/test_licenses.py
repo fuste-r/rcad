@@ -47,4 +47,6 @@ def test_how_a_licence_is_read_from_a_package():
     assert licenses.licence_of(Dist({}, ["License :: OSI Approved :: BSD License"])) == "BSD"
     assert licenses.licence_of(Dist({})) == "not stated"
     assert licenses.unreviewed({"someone-new": ("1.0", "MIT")}) == ["someone-new 1.0: MIT (not reviewed)"]
+    assert licenses.unreviewed({"pyopengl": ("4.0.0", "BSD-3-Clause"), "cadquery-ocp-novtk": (
+        "8.0.1.2.0", "Apache-2.0 AND LGPL-2.1-only WITH OCCT-exception-1.0")}) == []
     assert licenses.unreviewed({"py-slvs": ("2.0", "MIT")}) == ["py-slvs 2.0: MIT (reviewed as GPL-3.0)"]

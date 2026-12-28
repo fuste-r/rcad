@@ -33,8 +33,9 @@ REVIEWED = {
     "pyside6-pdf": ("LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only", "weak copyleft"),
     "pyside6-webengine": ("LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only", "weak copyleft"),
     "certifi": ("MPL-2.0", "weak copyleft"),
+    # (Apache-2.0 bindings around OpenCascade, LGPL-2.1 + exception; before 8.0.1.2 it named only the bindings' licence)
+    "cadquery-ocp-novtk": (("Apache-2.0", "Apache-2.0 AND LGPL-2.1-only WITH OCCT-exception-1.0"), "weak copyleft"),
     "build123d": ("Apache-2.0", "permissive"),
-    "cadquery-ocp-novtk": ("Apache-2.0", "permissive"),  # (bundles OpenCascade: LGPL-2.1 + exception)
     "cadquery-ocp-proxy": ("Apache-2.0", "permissive"),
     "ocp-gordon": ("Apache-2.0", "permissive"),
     "ocpsvg": ("Apache-2.0", "permissive"),
@@ -45,7 +46,7 @@ REVIEWED = {
     "packaging": ("Apache-2.0 OR BSD-2-Clause", "permissive"),
     "bd-materials": (("not stated", "Apache-2.0"), "permissive"),  # (0.2.4 states none; its repository and 0.2.6: Apache-2.0)
     "numpy": ("BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0", "permissive"),
-    "pyopengl": ("BSD", "permissive"),
+    "pyopengl": (("BSD", "BSD-3-Clause"), "permissive"),  # (4.0.0 says which BSD; the terms are the same)
     "scipy": ("BSD", "permissive"),
     "scikit-learn": ("BSD-3-Clause", "permissive"),
     "sympy": ("BSD", "permissive"),
