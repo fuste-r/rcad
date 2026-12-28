@@ -59,7 +59,7 @@ def test_the_ribbon_has_a_tab_for_each_kind_of_tool(qapp, monkeypatch):
     assert rb.current_tab() == "Assemble" and rb.stack.currentWidget() is rb.groups[("model", "Assemble")].body
     # the file menu and the quick buttons
     texts = [a.text() for a in rb.file_menu.actions() if a.text()]
-    assert texts[:4] == ["New project", "Open…", "Save", "Save as…"] and "2D drawing…" in texts
+    assert texts[:5] == ["New project", "Open…", "Open recent", "Save", "Save as…"] and "2D drawing…" in texts
     assert len([b for b in rb.findChildren(QToolButton) if b.property("icon_key") in ("save", "undo", "redo")]) >= 3
 
 

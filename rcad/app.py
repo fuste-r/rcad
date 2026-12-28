@@ -27,6 +27,7 @@ from .files import FilesMixin
 from .kernel import Document, Feature
 from .model_tools import ModelTools
 from .quick_buttons import QuickButtons
+from .recent import RecentProjects
 from .recovery import Autosaver
 from .recovery_notice import RecoveryTool
 from .selection import Selection
@@ -457,6 +458,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
             file_actions[key] = a
             if sc is not None:
                 self.key_actions[text.rstrip("…")] = (a, a.shortcut().toString())
+        self.recent = RecentProjects(self, file_actions["save"])  # File → Open recent (see recent)
         undo_a = self._act("Undo", self.undo, "Undo (Ctrl+Z)", shortcut=QKeySequence.Undo)
         redo_a = self._act("Redo", self.redo, "Redo (Ctrl+Shift+Z)", shortcut=QKeySequence.Redo)
         self.key_actions["Undo"] = (undo_a, undo_a.shortcut().toString())

@@ -7,6 +7,7 @@ from PySide6.QtWidgets import QFileDialog, QMessageBox
 
 from . import drawing_import, dxf, imports, script_step
 from .kernel import Document, Feature
+from .recent import note_project
 from .tool_bar import Choice, Number
 
 SOLID_GLOBS = " ".join(f"*{ext}" for ext in imports.FORMATS)
@@ -71,10 +72,20 @@ class FilesMixin:
             return
         path, _ = QFileDialog.getOpenFileName(self, "Open project", "", FILE_FILTER)
         if path:
-            try:
-                self._load(Document.load(path, rebuild=False), path)
-            except (OSError, ValueError, KeyError) as e:
-                QMessageBox.warning(self, "Open failed", str(e))
+            self._open_path(path)
+
+    def open_project(self, path: str) -> bool:
+        """Open the project at path (File → Open recent), asking first about unsaved changes."""
+        return self._confirm_discard() and self._open_path(path)
+
+    def _open_path(self, path: str) -> bool:
+        try:
+            self._load(Document.load(path, rebuild=False), path)
+        except (OSError, ValueError, KeyError) as e:
+            QMessageBox.warning(self, "Open failed", str(e))
+            return False
+        note_project(path)
+        return True
 
     def file_save(self):
         if self.path is None:
@@ -83,6 +94,7 @@ class FilesMixin:
             self.doc.save(self.path)
             self.mark_dirty(False)
             self.autosaver.clear()
+            note_project(self.path)
         except OSError as e:
             QMessageBox.warning(self, "Save failed", str(e))
 
