@@ -20,6 +20,7 @@ class Snap:
     spline: int | None = None  # spline for on_spline (the new point is held on it)
     ellipse: int | None = None  # ellipse (or elliptical arc) for on_ellipse (held on its ellipse)
     tangent: int | None = None  # kind "tangent": the arc a line drawn from its end leaves tangentially
+    model: tuple | None = None  # on the model, not the sketch yet: (edge, what of it), see model_snap
     align: list[tuple[str, int]] = field(default_factory=list)  # ("h" same v | "v" same u, point or START)
 
     def constraints(self, p: int, start: int | None = None) -> list[Constraint]:
@@ -50,6 +51,9 @@ class Snap:
                  "touch": "tangent to the circle" if self.circle is not None else "tangent to the arc",
                  "on_spline": "on spline", "on_ellipse": "on ellipse"}
         parts = [names[self.kind]] if self.kind in names else []
+        if self.model is not None and parts:
+            what = {"point": "corner", "centre": "centre", "midpoint": "midpoint"}.get(self.model[1])
+            parts = [f"the model's {what}" if what else f"{parts[0].replace('the ', '')} (the model's edge)"]
         for axis, ref in self.align:
             what = ("the start" if ref == START
                     else "a circle centre" if any(c == ref for c, _ in sk.circles)

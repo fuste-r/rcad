@@ -59,14 +59,18 @@ def _point(sk: Sketch, uv) -> int:
     return p
 
 
-def project(sk: Sketch, part, edge) -> tuple[str, int]:
+def item_at(sk: Sketch, shape) -> tuple[str, int] | None:
+    """The projected item that is already where `shape` (see curve_of) is."""
+    return next((tuple(pr["item"]) for pr in sk.projected if _same(sk, pr["item"], shape)), None)
+
+
+def project(sk: Sketch, part, edge, topo: Topology | None = None) -> tuple[str, int]:
     """Add the edge of `part` to the sketch as projected reference geometry; returns the new item."""
-    topo = Topology(part)
+    topo = topo or Topology(part)
     sig = edge_signature(topo, edge)
     shape = curve_of(sk, edge)
-    for pr in sk.projected:
-        if _same(sk, pr["item"], shape):
-            raise ProjectError("that edge is projected already")
+    if item_at(sk, shape) is not None:
+        raise ProjectError("that edge is projected already")
     if shape[0] == "l":
         a, b = _point(sk, shape[1]), _point(sk, shape[2])
         if a == b:

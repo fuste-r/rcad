@@ -13,12 +13,13 @@ import numpy as np
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
 
-from . import freehand, projection, sketch_shapes
+from . import freehand, model_snap, projection, sketch_shapes
 from .sketch import Constraint, end_direction, tangent_arc
 from .offset import chains, offset, OffsetError
 from .tool_bar import Choice, Number
 from .trim import piece_at, trim
-from .snapping import find_snap, grid_step, Snap, START
+from .refs import RefError, Topology, edge_signature, resolve_edge
+from .snapping import grid_step, Snap, START
 from .viewport import Viewport
 
 
@@ -63,9 +64,98 @@ class SketchEditor:
         self._arc_angle = 0.0  # arc tool: the pointer's last angle around the centre (degrees)
         self._drawn = None  # shape just drawn whose size boxes stay on it (see _show_drawn)
         self._last_segment = None  # (start, end) points of the last line drawn in the current chain
+        self.snap_to_model = True  # drawing snaps to the model's edges too (see model_snap)
+        self._model_edges = None  # (what they are of, ModelEdges or None, that mesh)
+        self._brought = []  # (sketch, signature) of the edges that snaps brought in while this shape is drawn
+        self._moved = ""  # said once a click that moved the sketch in the history is done
+        self._placing = False  # a click is being drawn: what it brought in stays till the next
+
+    def _reach(self) -> tuple:
+        """What the open sketch may be drawn on: (the last step that shapes it, or None; whether that is the
+        whole model as shown). It is every step before the first one built from the sketch: those after the
+        sketch itself count too, as it can move to after them (see _move_after)."""
+        doc, i = self.win.doc, self.win.sketch_index
+        end = min([k for k in doc.users(i) if k > i] + [doc.applied])
+        shaping = [k for k, f in enumerate(doc.features[:doc.applied])
+                   if f.visible and k not in doc.errors and f.kind not in ("sketch", "plane", "axis")]
+        before = [k for k in shaping if k < end]
+        return (before[-1] if before else None), before == shaping
+
+    def model_edges(self):
+        """The edges to snap to, of the part the sketch may be drawn on (see _reach), less bodies that are
+        hidden. None without any."""
+        return self._edges_in_reach() if self.snap_to_model else None
+
+    def _edges_in_reach(self):
+        win = self.win
+        doc = win.doc
+        if doc.mesh is None or win.sketch is None:
+            return None
+        pl = win.sketch.plane
+        last, whole = self._reach()
+        key = (id(doc.mesh), id(win.sketch), whole or id(doc.features[last]) if last is not None else None,
+               tuple(pl.origin), tuple(pl.xdir), tuple(pl.normal),
+               tuple(b for b, look in doc.body_looks().items() if look.get("hidden")))
+        if self._model_edges is None or self._model_edges[0] != key:
+            part = edges = None
+            if last is not None and whole:
+                part, m = doc.part, doc.mesh
+                edges = [(e, info.polyline) for k, (e, info) in enumerate(zip(m._edge_shapes, m.edges))
+                         if not (m.edge_body and m.edge_body[k] in key[-1])]
+            elif last is not None:
+                part = next((s for s in (doc.step_shapes(k)[1] for k in range(last, -1, -1)) if s is not None), None)
+            self._model_edges = key, (None if part is None else model_snap.ModelEdges(part, pl, edges)), doc.mesh
+        return self._model_edges[1]
+
+    def _move_after(self):
+        """An edge of the part is about to come into the sketch: if a step that shapes the part comes after
+        the sketch, the sketch moves to just after it, or it couldn't follow the edge."""
+        win = self.win
+        doc, i = win.doc, win.sketch_index
+        last, _ = self._reach()
+        if last is None or last < i:
+            return
+        order = list(range(len(doc.features)))
+        order.insert(last, order.pop(i))
+        if doc.reorder_check(order):
+            return
+        name = doc.features[last].name or doc.features[last].kind
+        doc.reorder(order, {i})
+        at = {old: k for k, old in enumerate(order)}
+        doc.errors = {at[k]: why for k, why in doc.errors.items()}
+        for attr in ("_sketch_undo", "_sketch_redo"):
+            kept = getattr(win, attr)
+            moved = {at.get(k, k): v for k, v in kept.items()}
+            kept.clear()
+            kept.update(moved)
+        win.region_sketch = at.get(win.region_sketch, win.region_sketch)
+        win.sketch_index = last
+        win.refresh()
+        self._moved = f"{doc.features[last].name or 'The sketch'} now comes after {name} in the history, to follow its edges."
+
+    def toggle_model_snap(self, on: bool):
+        self.snap_to_model = bool(on)
+
+    def _bring_in(self, snap: Snap) -> Snap:
+        """A click on the model: its edge comes into the sketch, and the snap is to that."""
+        sk, model = self.win.sketch, self.model_edges()
+        self._move_after()
+        try:
+            snap, new = model_snap.bring_in(sk, model, snap)
+        except projection.ProjectError:
+            return Snap(snap.uv)
+        if new is not None:
+            self._brought.append((sk, sk.projected[-1]["sig"]))
+        return snap
 
     def drop_pending(self):
-        """Forget a two-click tool's first click (and an arc's or ellipse's second)."""
+        """Forget a two-click tool's first click (and an arc's or ellipse's second), and the model's edges
+        it brought in that nothing came to be drawn on."""
+        if self._brought and not self._placing:
+            brought, self._brought = self._brought, []
+            sk = brought[0][0]
+            if model_snap.drop_unused(sk, [sig for of, sig in brought if of is sk]):
+                sk.solve()
         self.pending = None
         self._pending_snap = None
         self._arc_start = None
@@ -264,8 +354,9 @@ class SketchEditor:
             came = end_direction(self.win.sketch, start[0], prefer=self._chain_item)
             if came is not None and came[0][0] == "a":
                 tangent = (came[0][1], came[1])
-        return find_snap(self.win.sketch, uv, self.SNAP_PX * mm_per_px, grid_step(g, mm_per_px), start=start,
-                         smart=not mods & Qt.ControlModifier, curves=not last, tangent=tangent)
+        smart = not mods & Qt.ControlModifier
+        return model_snap.snap(self.win.sketch, self.model_edges() if smart else None, uv, self.SNAP_PX * mm_per_px,
+                               smart=smart, curves=not last, grid=grid_step(g, mm_per_px), start=start, tangent=tangent)
 
     SNAP_PX = 10  # how close (screen pixels) the pointer must be for a snap
 
@@ -685,6 +776,19 @@ class SketchEditor:
         self.win.view.setFocus()
 
     def _draw_at(self, pi, uv, snap: Snap | None = None):
+        self._placing = True
+        try:
+            self._place(pi, uv, snap)
+        finally:
+            self._placing = False
+        self._say_moved()
+
+    def _say_moved(self):
+        if self._moved:
+            self.win.statusBar().showMessage(self._moved, 8000)
+            self._moved = ""
+
+    def _place(self, pi, uv, snap: Snap | None):
         """Place the next point of the active drawing tool at uv (pi: existing point there). The snap
         that put it there, if any, adds its constraints to the points it creates."""
         sk = self.win.sketch
@@ -692,6 +796,11 @@ class SketchEditor:
             fixed = self._apply_locks(self.pending[1], uv)
             if math.dist(fixed, uv) > 1e-9:
                 pi, uv, snap = None, fixed, None  # typed sizes win over the snap
+        if snap is not None and snap.model is not None:
+            # (the last click of these only sets a size: where it is, held to nothing)
+            size = self.pending is not None and (self.tool in ("polygon", "ellipse") or self._arc_start is not None)
+            snap = Snap(snap.uv) if size else self._bring_in(snap)
+            pi, uv = snap.point, snap.uv
         start_snap = self._pending_snap
         if self.pending is None:
             self._pending_snap = snap if pi is None else None
@@ -1174,10 +1283,21 @@ class SketchEditor:
                 return False
             edges = m._face_shapes[f].edges()
         sk = self.win.sketch
+        reach = self._edges_in_reach()
+        if reach is None:
+            self.win.statusBar().showMessage("That is built from this sketch, so the sketch can't be drawn on it.", 6000)
+            return False
+        shown = reach.topo if reach.part is part else Topology(part)
+        self._move_after()
         added, why = 0, set()
         for edge in edges:
             try:
-                projection.project(sk, part, edge)
+                if reach.part is not part:  # the same edge before the steps built from the sketch
+                    try:
+                        edge = resolve_edge(reach.topo, edge_signature(shown, edge), "the edge")
+                    except RefError:
+                        raise projection.ProjectError("made by a step built from this sketch") from None
+                projection.project(sk, reach.part, edge, reach.topo)
                 added += 1
             except projection.ProjectError as err:
                 why.add(str(err))
@@ -1186,6 +1306,8 @@ class SketchEditor:
         msg = f"Projected {added} edge(s)." if added else "Nothing projected."
         if why:
             msg += " Skipped: " + "; ".join(sorted(why)) + "."
+        if self._moved:
+            msg, self._moved = f"{msg} {self._moved}", ""
         self.win.statusBar().showMessage(msg, 6000)
         return added > 0
 

@@ -678,10 +678,15 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
         self.marks_action.setChecked(True)
         constraints += [None, self.marks_action]
         line.add_group("sketch", "Constrain", constraints, small=True)
+        self.model_snap_action = act("⌗ Snap to model", self.sketcher.toggle_model_snap,
+                                     "Drawing snaps to the model's corners, middles, centres and edges, and is held to them",
+                                     checkable=True)
+        self.model_snap_action.setChecked(True)
         line.add_group("sketch", "Modify", [
             act("┄ Construction (Q)", self.toggle_construction,
                 "Make the selected lines, circles and arcs reference geometry (or normal again): dashed, "
                 "used for snapping and constraints, never part of a region"),
+            self.model_snap_action,
             act("⧉ Offset", self.offset_selection,
                 "A parallel copy of the selected lines, arcs and circles, kept at a distance"),
             act("✥ Move / rotate / scale (M)", self.move_sketch_selection,
