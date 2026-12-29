@@ -9,11 +9,15 @@ and its display mesh. Shapes of single steps are fetched on request (to outline 
 """
 from __future__ import annotations
 
+import faulthandler
 import hashlib
 import io
 import json
 import multiprocessing as mp
 import time
+import traceback
+
+from . import errors
 
 OUTPUTS = ("ref_sigs", "face", "edges", "edge_dirs", "edge_refs", "hole", "pattern", "datum", "thread")  # fields a rebuild updates
 
@@ -107,7 +111,11 @@ class Builder:
         return [shape_bytes(self.cache[k]["part"]) if k in self.cache else None for k in keys]
 
 
-def _serve(conn):
+def _serve(conn, trace: str | None = None):
+    """trace: a file for what goes wrong here, a crash too (see errors)."""
+    log = open(trace, "w", encoding="utf-8") if trace else None
+    if log is not None:
+        faulthandler.enable(log)
     builder = Builder()
     while True:
         try:
@@ -125,6 +133,9 @@ def _serve(conn):
             elif kind == "quit":
                 return
         except Exception as ex:  # the worker itself went wrong: say so, the app rebuilds in-process
+            if log is not None:
+                traceback.print_exc(file=log)
+                log.flush()
             conn.send(("fail", kind, f"{type(ex).__name__}: {ex}"))
 
 
@@ -143,7 +154,7 @@ class RebuildWorker:
             return
         ctx = mp.get_context("spawn")  # never fork a process that runs Qt and OpenGL
         self._conn, child = ctx.Pipe()
-        self._proc = ctx.Process(target=_serve, args=(child,), daemon=True, name="rcad-rebuild")
+        self._proc = ctx.Process(target=_serve, args=(child, errors.rebuild_file()), daemon=True, name="rcad-rebuild")
         self._proc.start()
         child.close()
 
@@ -192,6 +203,7 @@ class RebuildWorker:
             self._conn.close()
         self._proc = self._conn = None
         self.rebuilding = False
+        errors.forget_rebuild_file()
 
     def close(self):
         if self._proc is not None and self._proc.is_alive():

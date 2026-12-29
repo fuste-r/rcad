@@ -173,3 +173,4 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 - [x] Settle the missing licence texts: the Open CASCADE LGPL exception, bd-materials' licence (Apache-2.0 by its repository) and PyOpenGL's BSD notice, taken from their sources into `packaging/licenses/`.
 - [x] Try the Windows build: the GitHub workflow builds it (582 MB, a 266 MB zip) and its self-test passes on Windows Server 2022; colorama, which only Windows brings, is reviewed under both spellings of its licence.
 - [ ] Run the Windows build on a desktop with a screen (the workflow only runs its self-test, offscreen).
+- [x] Bug reporting: a log of unexpected errors and crashes (the rebuild process's too), a notice, File → Report a bug…, and a GitHub issue form.

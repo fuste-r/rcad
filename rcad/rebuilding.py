@@ -10,7 +10,7 @@ from collections import OrderedDict
 from PySide6.QtCore import QEvent, QEventLoop, QObject, Qt, QTimer
 from PySide6.QtWidgets import QApplication, QLabel, QPushButton
 
-from . import script_step
+from . import errors, script_step
 from .kernel import Document
 from .worker import RebuildWorker, apply_result
 
@@ -164,6 +164,7 @@ class RebuildMixin:
         if status == "ok":
             return data
         # the worker failed (or died): do this rebuild here instead
+        errors.rebuild_failed(data)
         self._worker.stop()
         self.statusBar().showMessage(f"Background rebuild failed ({data}); rebuilt here instead.", 8000)
         self.doc.rebuild(0)

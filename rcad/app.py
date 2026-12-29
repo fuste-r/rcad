@@ -39,7 +39,7 @@ from .sketch import end_direction, Sketch, SketchPlane, standard_plane
 from .sketch_editor import SketchEditor
 from .theme import apply_choice, CHOICES
 from .tool_bar import ToolSettingsBar
-from . import icons
+from . import errors, icons
 from .ribbon import Ribbon, panel_style, style_sheet
 from .units import MM, UNITS
 from .rebuilding import RebuildMixin
@@ -50,7 +50,8 @@ from .mirror_tool import MirrorTool, ASK_LINE
 from .mass_dialog import MassTool
 from .drive_tool import DriveTool
 from .variants_dialog import VariantsTool
-from .about import show_about
+from .about import show_about, version
+from .bug_report import BugTool, cant_start
 from .materials_dialog import MaterialsTool
 from .analysis_tool import AnalysisTool
 from .console import ConsoleTool
@@ -444,6 +445,8 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
                 None,
                 ("settings", "Settings…", lambda: self.open_settings(), QKeySequence("Ctrl+,"),
                  "rCad's settings: the theme, units for new projects, autosave, and the keyboard shortcuts (Ctrl+,)"),
+                ("report", "Report a bug…", lambda: self.bugs.open(), None,
+                 "Put together a report of something that went wrong, to read and send yourself (nothing is sent by itself)"),
                 ("about", "About rCad", lambda: show_about(self), None,
                  "About rCad: its version, its licence (GPL-3.0-or-later) and the libraries it uses")]:
             if entry is None:
@@ -739,6 +742,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
         self.view.paint_hooks.append(self._place_quick)
         self.tool_bar.active_changed.connect(lambda _active: self._refresh_quick())
         self.recovery = RecoveryTool(self)  # unsaved work left by a crash (see recovery_notice)
+        self.bugs = BugTool(self)  # a notice when something went wrong, and the report (see bug_report)
         # a tag at the top of the view naming what is selected
         self.sel_tag = QLabel(self.view)
         self.sel_tag.setObjectName("selTag")
@@ -1361,8 +1365,17 @@ def main():
     fmt.setDepthBufferSize(24)
     fmt.setStencilBufferSize(8)  # the section view's caps
     QSurfaceFormat.setDefaultFormat(fmt)
+    crash = errors.install(version())
     app = QApplication(sys.argv)
-    w = MainWindow()
-    w.show()
-    QTimer.singleShot(0, lambda: (w.start_fresh(), w.recovery.offer()))
-    sys.exit(app.exec())
+    try:
+        w = MainWindow()
+        w.show()
+    except Exception:
+        sys.excepthook(*sys.exc_info())  # (into the log)
+        cant_start()
+        errors.closed()
+        sys.exit(1)
+    QTimer.singleShot(0, lambda: (w.start_fresh(), w.recovery.offer(), w.bugs.show_notice(crash)))
+    code = app.exec()
+    errors.closed()
+    sys.exit(code)

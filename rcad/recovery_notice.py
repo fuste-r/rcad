@@ -33,21 +33,24 @@ def when(t: float, now: float | None = None) -> str:
     return time.strftime("%Y-%m-%d ", time.localtime(t)) + clock
 
 
+def card_style(name: str) -> str:
+    """The look of a notice in the view's corner, for the widget with this object name."""
+    return (f"#{name} {{ background: rgba(28,30,36,235); border: 1px solid rgba(255,255,255,50); border-radius: 10px; }}"
+            f"#{name} QLabel {{ color: #e8e8ec; }}"
+            f"#{name} QLabel#more {{ color: #aeb4c2; font-size: 11px; }}"
+            f"#{name} QPushButton {{ color: #ffffff; background: rgba(255,255,255,30);"
+            "  border: 1px solid rgba(255,255,255,60); border-radius: 4px; padding: 3px 10px; }"
+            f"#{name} QPushButton:hover {{ background: rgba(70,110,200,230); }}"
+            f"#{name} QToolButton {{ color: #ffffff; border: none; padding: 0 4px; }}")
+
+
 class RecoveryNotice(QFrame):
     """The card in the view's bottom left corner."""
 
     def __init__(self, parent, tool: "RecoveryTool"):
         super().__init__(parent)
         self.setObjectName("recoveryNotice")
-        self.setStyleSheet(
-            "#recoveryNotice { background: rgba(28,30,36,235); border: 1px solid rgba(255,255,255,50);"
-            "  border-radius: 10px; }"
-            "#recoveryNotice QLabel { color: #e8e8ec; }"
-            "#recoveryNotice QLabel#more { color: #aeb4c2; font-size: 11px; }"
-            "#recoveryNotice QPushButton { color: #ffffff; background: rgba(255,255,255,30);"
-            "  border: 1px solid rgba(255,255,255,60); border-radius: 4px; padding: 3px 10px; }"
-            "#recoveryNotice QPushButton:hover { background: rgba(70,110,200,230); }"
-            "#recoveryNotice QToolButton { color: #ffffff; border: none; padding: 0 4px; }")
+        self.setStyleSheet(card_style("recoveryNotice"))
         box = QVBoxLayout(self)
         box.setContentsMargins(14, 8, 8, 8)
         box.setSpacing(2)
