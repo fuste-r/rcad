@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import copy
 
-from . import holes, patterns
+from . import holes, import_edit, patterns
 from .kernel import Feature
 from .tool_bar import Choice, Number
 from .typed_values import evaluate_kept, keepable, names_variable
@@ -153,6 +153,44 @@ class ToolSessions:
             self.win._last_hole = (f.hole["size"], f.hole["type"])
 
         self._begin_session(title, items, f, new, apply, done)
+
+    def _import_session(self, f: Feature):
+        """An imported part: its scale, small holes and rounds taken away, and for a mesh how simple it
+        is made and whether its many-sided holes and pins become round."""
+        e = import_edit.settings(f.imported)
+        items = [Number("scale", "Scale", e["scale"], "ratio", lo=1e-6, hi=1e6)]
+        if import_edit.is_mesh(f.imported):
+            items += [Number("simplify", "Simplify within", e["simplify"], lo=0, hi=1e4),
+                      Choice("round", "Holes", [("no", "As they are"), ("yes", "Made round")],
+                             "yes" if e["round"] else "no")]
+        items += [Number("holes", "No holes to Ø", e["holes"], lo=0, hi=1e5),
+                  Number("rounds", "No rounds to R", e["rounds"], lo=0, hi=1e5)]
+        doc = self.win.doc
+        looks = doc.body_looks()
+        bodies = len(doc.part.solids()) if doc.part is not None else 0
+        faces = len(doc.part.faces()) if doc.part is not None else 0
+
+        def apply(f, v):
+            f.imported["edit"] = {**v, "round": v.get("round") == "yes"}
+            f.imported["edit"] = import_edit.changed(f.imported)
+            if not f.imported["edit"]:
+                del f.imported["edit"]
+
+        def done(f):
+            part = doc.part
+            if part is None:
+                return
+            if len(part.solids()) == bodies:  # a body scaled away from where it was keeps its look
+                now = doc.body_looks()
+                for b, look in looks.items():
+                    if b not in now:
+                        doc.set_look(b, **look)
+                self.win.view.update()
+            n = len(part.faces())
+            self.win.statusBar().showMessage(
+                f"The model has {n:,} faces" + (f" (it had {faces:,})." if n != faces else ", as before."), 8000)
+
+        self._begin_session("Edit import", items, f, False, apply, done)
 
     def _begin_session(self, title, items, f: Feature, new: bool, apply, done=None, validate=None):
         """Open the settings bar on a feature: new ones are added to the history right away and

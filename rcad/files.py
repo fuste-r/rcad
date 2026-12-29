@@ -3,16 +3,17 @@ from __future__ import annotations
 
 import os
 
+import numpy as np
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 
-from . import drawing_import, dxf, imports, script_step
+from . import drawing_import, dxf, import_edit, imports, script_step
 from .kernel import Document, Feature
 from .recent import note_project
 from .tool_bar import Choice, Number
 
 SOLID_GLOBS = " ".join(f"*{ext}" for ext in imports.FORMATS)
-SOLIDS = f"Parts: STEP, IGES, BREP, STL ({SOLID_GLOBS})"
-
+SOLIDS = f"Parts: STEP, IGES, BREP, STL, 3MF ({SOLID_GLOBS})"
+MANY_FACES = 3000  # an imported mesh of more is slow to work on
 
 FILE_FILTER = "rCad project (*.rcad)"
 
@@ -143,7 +144,7 @@ class FilesMixin:
             self.import_file(path)
 
     def import_file(self, path: str) -> bool:
-        """Add the solid bodies of a STEP, IGES or BREP file, or an STL mesh made solid, as an import
+        """Add the solid bodies of a STEP, IGES or BREP file, or an STL or 3MF mesh made solid, as an import
         step (at the rollback marker); a DXF or SVG
         drawing goes into the open sketch (or a new one)."""
         if os.path.splitext(path)[1].lower() in drawing_import.FORMATS:
@@ -153,14 +154,36 @@ class FilesMixin:
         except ValueError as e:
             QMessageBox.warning(self, "Import failed", str(e))
             return False
+        notes = imports.take_notes(data)
         name = os.path.splitext(data["name"])[0]
         if not self.commit(Feature("import", name, imported=data)):
             return False
+        self._look_as_read(data, notes.get("parts", []))
         self.refresh()
         self.view.frame_all()
         n = data["bodies"]
-        self.statusBar().showMessage(f"Imported {data['name']}: {n} bod{'y' if n == 1 else 'ies'}.", 6000)
+        said = [f"Imported {data['name']}: {n} bod{'y' if n == 1 else 'ies'}."]
+        if "simplified" in notes:
+            said.append(f"It had too many triangles: simplified within {self.unit.fmt(notes['simplified'])}.")
+        if "left_out" in notes:
+            k = notes["left_out"]
+            said.append(f"{k} object{'s' if k != 1 else ''} left out: the mesh isn't closed.")
+        if import_edit.is_mesh(data) and len(imports.unpack(data["brep"]).faces()) > MANY_FACES:
+            said.append("Double-click its step to simplify it.")
+        self.statusBar().showMessage(" ".join(said), 6000 if len(said) == 1 else 12000)
         return True
+
+    def _look_as_read(self, data: dict, parts: list[dict]) -> None:
+        """Give the bodies just imported the names and colours they have in their file (not a body that
+        joined one that was there already)."""
+        if not parts or self.doc.part is None:
+            return
+        now = [(np.asarray(tuple(s.center())), float(s.volume)) for s in self.doc.part.solids()]
+        for solid, part in zip(imports.unpack(data["brep"]).solids(), parts):
+            c, v = np.asarray(tuple(solid.center())), float(solid.volume)
+            b = next((k for k, (d, w) in enumerate(now) if np.linalg.norm(c - d) < 1e-4 and abs(v - w) <= 1e-6 * v), None)
+            if b is not None and (part["name"] or part["color"]):
+                self.doc.set_look(b, name=part["name"], color=part["color"], alpha=max(part["alpha"], 0.1))
 
     def import_drawing(self, path: str | None = None) -> bool:
         """Bring a DXF or SVG drawing into the open sketch (outside a sketch: a new one on the chosen

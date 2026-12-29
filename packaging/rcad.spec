@@ -14,7 +14,7 @@ for package in ("OCP", "build123d", "bd_materials", "threejs_materials", "ocpsvg
     binaries += b
     hidden += h
 binaries += collect_dynamic_libs("OCP")
-hidden += ["rcad.worker", "OpenGL.platform.glx", "OpenGL.platform.egl", "OpenGL.platform.win32",
+hidden += ["rcad.worker", "scipy.sparse.csgraph", "OpenGL.platform.glx", "OpenGL.platform.egl", "OpenGL.platform.win32",
            "OpenGL.arrays.numpymodule", "OpenGL.arrays.ctypesarrays"]
 
 a = Analysis(

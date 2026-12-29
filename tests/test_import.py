@@ -39,7 +39,7 @@ def test_reading_a_step_file(two_bodies, tmp_path):
 
 
 def test_what_cant_be_imported(tmp_path):
-    with pytest.raises(ValueError, match="only STEP, IGES, BREP or STL"):
+    with pytest.raises(ValueError, match="only STEP, IGES, BREP, STL or 3MF"):
         imports.read(str(tmp_path / "part.obj"))
     junk = tmp_path / "junk.step"
     junk.write_text("not a step file")
@@ -98,7 +98,8 @@ def test_import_in_the_app(qapp, monkeypatch, two_bodies, tmp_path):
     assert w.doc.part.volume == pytest.approx(PLATE + PARTS) and w.dirty
     assert w.statusBar().currentMessage() == "Imported parts.step: 2 bodies."
     w.edit_feature(w.features.item(2))
-    assert "nothing to set" in w.statusBar().currentMessage() and not w.tool_bar.active
+    assert w.tool_bar.active and "simplify" not in w.tool_bar.fields  # its scale and what to take away; it's no mesh
+    w._cancel_session()
     w.undo()
     assert len(w.doc.features) == 2
     bad = tmp_path / "junk.step"

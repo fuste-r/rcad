@@ -174,7 +174,7 @@ class Feature:
             on = " on a body" if self.joint.get("parent") else ""
             return f"Joint: {' '.join(parts)}{on}"
         if self.kind == "import" and self.imported:
-            return imports.describe(self.imported)
+            return imports.describe(self.imported, unit)
         if self.kind in ("plane", "axis") and self.datum:
             return construction.describe(self.datum, unit)
         if self.kind == "pattern" and self.pattern:
@@ -1548,7 +1548,7 @@ class Document:
         if f.kind == "import":
             if not f.imported or not f.imported.get("brep"):
                 raise ValueError("the imported part is missing from the project")
-            return self._combine(part, imports.unpack(f.imported["brep"]), False)
+            return self._combine(part, imports.shape_of(f.imported), False)
         if f.kind in ("fillet", "chamfer"):
             if part is None:
                 raise ValueError("nothing to modify")
@@ -2726,15 +2726,9 @@ class Document:
 
     def _export_3mf(self, path: str) -> None:
         """Each body as its own object, named "Body N" (as the selection names it) with its colour,
-        in millimetres: slicers keep the parts apart and can print them in their colours. (lib3mf sets
-        the whole program's locale to "C" and leaves it so, after which text files read without an
-        encoding fail: it is put back.)"""
-        import locale
-        was = locale.setlocale(locale.LC_ALL)
-        try:
+        in millimetres: slicers keep the parts apart and can print them in their colours."""
+        with imports.locale_kept():
             self._write_3mf(path)
-        finally:
-            locale.setlocale(locale.LC_ALL, was)
 
     def _write_3mf(self, path: str) -> None:
         import copy

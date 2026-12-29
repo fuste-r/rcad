@@ -437,7 +437,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
                 ("save_as", "Save as…", self.file_save_as, QKeySequence.SaveAs, "Save the project as another file"),
                 None,
                 ("import", "Import…", self.file_import, QKeySequence("Ctrl+I"),
-                 "Import a part (STEP, IGES, BREP, or an STL mesh made solid), or a DXF or SVG drawing into a sketch (Ctrl+I)"),
+                 "Import a part (STEP, IGES, BREP, or an STL or 3MF mesh made solid), or a DXF or SVG drawing into a sketch (Ctrl+I)"),
                 ("export", "Export…", self.file_export, None, "Export the model as STEP, STL or 3MF (bodies kept apart, in their colours)"),
                 ("drawing", "2D drawing…", self.open_drawing, QKeySequence("Ctrl+D"),
                  "2D drawing: the model's views with hidden lines and dimensions, saved as PDF, SVG or DXF (Ctrl+D)"),
@@ -1307,8 +1307,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
             self._pattern_session(f, "Edit pattern", new=False)
             return
         if f.kind == "import":
-            self.statusBar().showMessage(f"{f.label()}: nothing to set. Move it with Move body, or delete it "
-                                         "and import the file again.", 8000)
+            self._import_session(f)
             return
         if f.kind == "plane":
             self._plane_session(f, "Edit plane", new=False)
@@ -1333,7 +1332,7 @@ def _forward(holder: str, names: str):
         setattr(MainWindow, name, call)
 
 
-_forward("sessions", """_value_session _shell_session _pattern_session _hole_session _begin_session _open_session
+_forward("sessions", """_value_session _shell_session _pattern_session _hole_session _import_session _begin_session _open_session
 _cancel_session _settle_session""")
 _forward("selector", """_update_regions _quick_spec _refresh_quick _place_quick _picking_regions_of _pick_region on_click
 _clear_model_selection _body_faces _selected_bodies on_double_click select_tangent_chain select_loop

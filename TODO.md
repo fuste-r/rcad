@@ -97,6 +97,9 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 - [x] Import STEP solids (units converted to mm, every body kept, stored in the project as a history step).
 - [x] Import DXF/SVG drawings into a sketch.
 - [x] Import IGES and BREP solids and STL meshes (made solid).
+- [x] Import 3MF: every body where its plate puts it, in mm, with its name and colour.
+- [x] Edit an imported part in its step: scale, simplify a mesh, make its many-sided holes and pins round, fill small holes, remove small rounds.
+- [ ] Make a mesh's many-sided holes round when they end in a chamfer or countersink, or on a slope (only those that end square on flat faces are now).
 - [x] Add atomic project saves, autosave, and crash recovery.
 - [x] Offer unsaved work in a notice in the view's corner and File → Recover unsaved work, not a pop-up at the start.
 - [x] File → Open recent: the last ten projects opened or saved.

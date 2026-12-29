@@ -32,13 +32,13 @@ from .kernel import COUPLINGS, EXPLODE_ALONG, JOINTS, Document, Feature, build_m
 from .model_tools import ModelTools
 from .tool_bar import Choice, Number, Words
 
-FILTER = "Parts (*.rcad *.step *.stp *.iges *.igs *.brep *.brp *.stl);;rCad projects (*.rcad);;All files (*)"
+FILTER = "Parts (*.rcad *.step *.stp *.iges *.igs *.brep *.brp *.stl *.3mf);;rCad projects (*.rcad);;All files (*)"
 GAP = 10.0  # mm between the model and a new component beside it
 
 
 def read_component(path: str) -> dict:
     """A component step's `imported` settings from a file: an rCad project's finished model, or the
-    bodies of a STEP, IGES, BREP or STL file. Raises ValueError when it has no bodies."""
+    bodies of a STEP, IGES, BREP, STL or 3MF file. Raises ValueError when it has no bodies."""
     base = os.path.basename(path)
     if os.path.splitext(path)[1].lower() == ".rcad":
         try:
@@ -53,6 +53,7 @@ def read_component(path: str) -> dict:
         data = {"name": base, "format": "rcad", "bodies": len(solids), "brep": imports.pack(body)}
     else:
         data = imports.read(path)
+        imports.take_notes(data)
     data["path"] = os.path.abspath(path)
     return data
 
