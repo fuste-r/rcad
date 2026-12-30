@@ -241,7 +241,7 @@ def test_plane_from_a_face_then_sketch_on_it(qapp, monkeypatch):
     assert w.view.construction_planes["#2"]["origin"][2] == pytest.approx(25)
     w.view.sel_plane = "#2"
     w._update_regions()
-    assert w.quick.labels() == ["✏️ Sketch", "▱ Plane", "🗑"] and w._selection_text() == "Plane 1"
+    assert w.quick.labels() == ["✏️ Sketch", "▱ Plane", "🗑", "⋯"] and w._selection_text() == "Plane 1"
     w.sketch_on_step()
     assert w.mode == "sketch" and w.doc.features[3].datum_ref == 2
     assert w.sketch.plane.origin[2] == pytest.approx(25)

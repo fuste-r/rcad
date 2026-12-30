@@ -182,7 +182,9 @@ class Viewport(TouchMixin, QOpenGLWidget):
         self.sketch_sel: set[tuple[str, int]] = set()
         self.tool_sel: set[tuple[str, int]] = set()  # what a sketch tool has picked: drawn as if selected
         self.preview: list[np.ndarray] = []  # world-space polylines for rubber-banding
-        self.show_planes = True  # the Top, Front and Right reference planes (P toggles them)
+        self.planes_on = set(datum.PLANES)  # which of the Top, Front and Right reference planes are shown
+        self._planes_back = set(datum.PLANES)  # those P brings back
+        self.planes_in_sketch: set[str] = set()  # and which while sketching (none, until asked for)
         self.hover_plane: str | None = None
         self.sel_plane: str | None = None
         self._datum_half = datum.MIN_HALF
@@ -1169,14 +1171,20 @@ class Viewport(TouchMixin, QOpenGLWidget):
         GL.glEnable(GL.GL_LIGHTING)
 
     # -- origin and reference planes
-    def planes_shown(self) -> bool:
-        return self.show_planes and self.sketch is None
+    @property
+    def show_planes(self) -> bool:
+        """Whether any reference plane is shown."""
+        return bool(self.planes_on)
 
     def plane_keys(self) -> list[str]:
-        """The planes on show: the reference planes (unless hidden) and the construction planes."""
-        if self.sketch is not None:
-            return []
-        return (list(datum.PLANES) if self.show_planes else []) + list(self.construction_planes)
+        """The planes on show: the reference planes (unless hidden) and, but not in a sketch, the
+        construction planes."""
+        shown = [k for k in datum.PLANES if k in self.shown_planes()]
+        return shown if self.sketch is not None else shown + list(self.construction_planes)
+
+    def shown_planes(self) -> set[str]:
+        """The reference planes shown now: a sketch has its own choice of them."""
+        return self.planes_in_sketch if self.sketch is not None else self.planes_on
 
     def plane_frame(self, key: str) -> tuple:
         """(centre, normal, right, up, half side) of a reference or construction plane."""
@@ -1196,7 +1204,9 @@ class Viewport(TouchMixin, QOpenGLWidget):
 
     def pick_plane(self, x, y) -> str | None:
         """The plane under view point (x, y) (a reference plane's name or a construction plane's
-        "#<step>"), or None (also while they are hidden)."""
+        "#<step>"), or None (also while they are hidden, or in a sketch)."""
+        if self.sketch is not None:
+            return None
         o, d = self.camera.ray(x, y, self.width(), self.height())
         o, d = np.asarray(o, float), np.asarray(d, float)
         best = None
@@ -1214,12 +1224,34 @@ class Viewport(TouchMixin, QOpenGLWidget):
         return None if best is None else best[0]
 
     def toggle_planes(self):
-        self.show_planes = not self.show_planes
-        if not self.show_planes:
-            for attr in ("hover_plane", "sel_plane"):
-                if getattr(self, attr) in datum.PLANES:
-                    setattr(self, attr, None)
+        """P: hide the reference planes, or show again those that were (all, if they were hidden one by one).
+        In a sketch: show them all there, or none."""
+        if self.sketch is not None:
+            self.planes_in_sketch = set() if self.planes_in_sketch else set(datum.PLANES)
+            self.planes_toggled.emit(bool(self.planes_in_sketch))
+            self.update()
+            return
+        if self.planes_on:
+            self._planes_back = set(self.planes_on)
+            self._set_planes(set())
+        else:
+            self._set_planes(self._planes_back or set(datum.PLANES))
         self.planes_toggled.emit(self.show_planes)
+
+    def show_plane(self, name: str, on: bool):
+        """Show or hide one reference plane (in a sketch: only while sketching)."""
+        if self.sketch is not None:
+            self.planes_in_sketch = self.planes_in_sketch | {name} if on else self.planes_in_sketch - {name}
+            self.update()
+            return
+        self._set_planes(self.planes_on | {name} if on else self.planes_on - {name})
+        self._planes_back = set(self.planes_on)
+
+    def _set_planes(self, names: set):
+        self.planes_on = set(names)
+        for attr in ("hover_plane", "sel_plane"):
+            if getattr(self, attr) in datum.PLANES and getattr(self, attr) not in self.planes_on:
+                setattr(self, attr, None)
         self.update()
 
     def _draw_planes(self):

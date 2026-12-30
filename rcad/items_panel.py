@@ -1,9 +1,11 @@
-"""The Items panel: what the model is made of, by kind (bodies, sketches, construction planes and
-axes, and the history's folders with what is in them), each with a check box that shows or hides it
+"""The Items panel: what the model is made of, by kind (bodies, sketches, the reference planes and
+construction planes and axes, and the history's folders with what is in them), each with a check box that shows or hides it
 in the view. Hiding never changes the model: a hidden body is still there (and exported), a hidden
 plane still places what uses it. Switching a step off is the History panel's check box.
 
-Clicking a body selects it; double-clicking a sketch edits it; clicking a plane, axis or folder
+The Top, Front and Right planes aren't part of the project: showing them is no change to it, or undo step.
+
+Clicking a body or reference plane selects it; double-clicking a sketch edits it; clicking a plane, axis or folder
 step picks its row in the History panel."""
 from __future__ import annotations
 
@@ -11,7 +13,9 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QTreeWidget, QTreeWidgetItem
 
-ROLE = Qt.UserRole  # ("body", index) | ("step", index) | ("folder", id) | ("group", name)
+from . import datum
+
+ROLE = Qt.UserRole  # ("body", index) | ("step", index) | ("ref", plane name) | ("folder", id) | ("group", name)
 GROUPS = [("bodies", "Bodies"), ("sketches", "Sketches"), ("datums", "Planes and axes"), ("folders", "Folders")]
 
 
@@ -53,6 +57,8 @@ class ItemsPanelMixin:
             shown = not looks.get(b, {}).get("hidden") and (isolated is None or b in isolated)
             name = looks.get(b, {}).get("name") or f"Body {b + 1}"
             out["bodies"].append((f"{name}  ({size} mm)", ("body", b), shown, False, []))
+        out["datums"] = [(f"{name} ({plane[0]})", ("ref", name), name in self.view.shown_planes(), False, [])
+                         for name, plane in datum.PLANES.items()]
         applied = doc.applied
         for i, f in enumerate(doc.features):
             label = f.name or f.kind.title()
@@ -60,7 +66,9 @@ class ItemsPanelMixin:
                 out["sketches"].append((label, ("step", i), f.visible, i >= applied, []))
             elif f.kind in ("plane", "axis"):
                 off = "" if f.visible else "  (switched off)"
-                out["datums"].append((label + off, ("step", i), not f.hidden, i >= applied or not f.visible, []))
+                sketching = self.view.sketch is not None  # (these aren't drawn in one)
+                out["datums"].append((label + off + ("  (not shown in a sketch)" if sketching else ""), ("step", i),
+                                      not f.hidden, sketching or i >= applied or not f.visible, []))
         for fid, info in doc.folders.items():
             kids = [(f"{i}: {doc.features[i].name or doc.features[i].label(self.unit)}", ("step", i),
                      self._step_shown(i), i >= applied, []) for i in doc.folder_steps(fid)]
@@ -153,8 +161,13 @@ class ItemsPanelMixin:
             self._items_handling = False
 
     def show_items(self, targets: list[tuple], on: bool):
-        """Show (or hide) bodies ("body", k) and sketch, plane and axis steps ("step", i) in the view.
-        One undo step; the model doesn't change."""
+        """Show (or hide) bodies ("body", k), sketch, plane and axis steps ("step", i) and reference planes
+        ("ref", name) in the view. One undo step (none for reference planes); the model doesn't change."""
+        planes = [k for kind, k in targets if kind == "ref"]
+        for name in planes:
+            self.view.show_plane(name, on)
+        if planes:
+            self._update_regions()  # (one that was selected isn't now)
         bodies = [k for kind, k in targets if kind == "body"]
         steps = [i for kind, i in targets if kind == "step" and self._step_shown(i) not in (None, on)]
         if self.doc.part is not None:
@@ -191,6 +204,12 @@ class ItemsPanelMixin:
             return
         if what[0] == "body":
             self.select_bodies([what[1]])
+        elif what[0] == "ref":
+            if what[1] in self.view.planes_on:
+                self.cancel()  # (whatever else is selected)
+                self.view.sel_plane = what[1]
+                self._update_regions()
+                self.view.update()
         elif what[0] == "step":
             self.features.setCurrentRow(self._row_of(what[1]))
 
@@ -233,6 +252,6 @@ def _children(item):
     for k in range(item.childCount()):
         c = item.child(k)
         what = c.data(0, ROLE)
-        if what and what[0] in ("body", "step"):
+        if what and what[0] in ("body", "step", "ref"):
             out.append(what)
     return out

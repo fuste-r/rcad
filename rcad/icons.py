@@ -226,7 +226,7 @@ BY_TEXT = {
     "Parallel": "parallel", "Perpendicular": "perpendicular", "Equal": "equal", "Equal radius": "equal_radius",
     "Tangent": "tangent", "Concentric": "concentric", "Distance": "distance", "Spacing": "spacing",
     "Diameter": "diameter", "Radius": "radius", "Angle": "angle", "Expression": "expression", "Symmetry": "symmetry",
-    "Fixed": "fixed", "Point on line": "point_on_line", "👁 Show constraint marks": "marks",
+    "Fixed": "fixed", "Point on line": "point_on_line", "👁 Show constraint marks": "marks", "👁 Hide": "marks",
     "┄ Construction (Q)": "construction", "⌗ Snap to model": "model_snap", "⧉ Offset": "offset", "✥ Move / rotate / scale (M)": "move_sk",
     "⁂ Pattern (Shift+P)": "pattern_sk", "🖼 Reference image… (I)": "ref_image", "📥 Import drawing…": "import_drawing",
     "⟋ Rib": "rib", "𝐀 Lettering": "lettering",

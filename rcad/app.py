@@ -859,6 +859,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
         self.view.snap_mark = None
         self.hover_region = None
         self._update_regions()
+        self.refresh_items()  # (a sketch has its own choice of reference planes)
 
     def mark_dirty(self, dirty=True):
         self.dirty = dirty

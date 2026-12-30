@@ -123,10 +123,14 @@ class Selection:
                 tools = [("✏️ Sketch", lambda i=step: self.win.sketch_on_step(i), "Start a sketch on this plane"),
                          ("▱ Plane", self.win.construct_plane, "Another plane, offset from this one")]
                 delete = ("🗑", lambda i=step: self.win._delete_feature_at(i), "Delete this plane step")
-                return ("plane", name), anchor, tools, [], delete
+                more = [("👁 Hide", lambda i=step: self.win.show_items([("step", i)], False),
+                         "Hide this plane (its check box in the Items panel shows it again)")]
+                return ("plane", name), anchor, tools, more, delete
             tools = [("✏️ Sketch", lambda name=name: self.win._sketch_on_plane(name), f"Start a sketch on the {name} plane"),
                      ("▱ Plane", self.win.construct_plane, f"A construction plane offset from the {name} plane")]
-            return ("plane", name), anchor, tools, [], None
+            more = [("👁 Hide", lambda name=name: self.win.show_items([("ref", name)], False),
+                     f"Hide the {name} plane (its check box in the Items panel shows it again)")]
+            return ("plane", name), anchor, tools, more, None
         mesh = self.win.doc.mesh
         if v.sel_verts and mesh is not None:  # corners: build planes and axes through them
             pts = sorted(k for k in v.sel_verts if 0 <= k < len(mesh.points))

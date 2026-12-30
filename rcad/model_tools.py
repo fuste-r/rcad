@@ -29,6 +29,7 @@ class ModelTools:
         self.win.statusBar().showMessage("Reference planes shown (P hides them)" if shown
                                      else "Reference planes hidden (P shows them)", 4000)
         self.win._update_regions()
+        self.win.refresh_items()
 
     def _sketch_on_selected_face(self):
         self.win.plane_combo.setCurrentText("Selected face")
