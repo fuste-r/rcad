@@ -30,7 +30,7 @@ def test_a_build_carries_every_licence_text_it_can_and_names_the_rest(tmp_path):
     with open(os.path.join(dest, "rcad", "LICENSE"), encoding="utf-8") as fh:
         assert "GNU GENERAL PUBLIC LICENSE" in fh.read(200)
     assert os.path.exists(os.path.join(dest, "rcad", "LICENSES.md"))
-    assert os.listdir(os.path.join(dest, "py-slvs")) == ["GPL-3.0.txt"]
+    assert "GPL-3.0.txt" in os.listdir(os.path.join(dest, "py-slvs"))  # (some of its wheels carry it too)
     assert sorted(os.listdir(os.path.join(dest, "pyside6"))) == ["GPL-3.0.txt", "LGPL-3.0-only.txt"]
     occ = sorted(os.listdir(os.path.join(dest, "cadquery-ocp-novtk")))
     assert "Apache-2.0.txt" in occ and "LGPL-2.1-only.txt" in occ and any(f.endswith(".json") for f in occ)
@@ -59,7 +59,7 @@ def test_a_release_build_stops_on_missing_licences(capsys, monkeypatch):
     problems = build.check_licences(dev=False)
     assert len(problems) == 1 and "No-such-licence" in problems[0]
     assert "A release build needs these settled first" in capsys.readouterr().out
-    assert build.platform_name().count("-") >= 1 and build.version() == "0.1.0"
+    assert build.platform_name().count("-") >= 1 and build.version() == about.VERSION
 
 
 def test_the_spec_keeps_the_libraries_apart():

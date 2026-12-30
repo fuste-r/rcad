@@ -17,15 +17,12 @@ PARTS = [  # (what, used for, licence, source)
     ("SolveSpace (libslvs)", "solving sketches", "GPL-3.0", "https://github.com/solvespace/solvespace"),
     ("build123d, OCP", "modelling in Python", "Apache-2.0", "https://github.com/gumyr/build123d"),
 ]
+VERSION = "0.2.0"  # as in pyproject.toml (an installed build has no other record of it)
 SOURCE = "https://github.com/fuste-r/rcad"
 
 
 def version() -> str:
-    try:
-        from importlib.metadata import version as v
-        return v("rcad")
-    except Exception:
-        return "0.1.0"
+    return VERSION
 
 
 def licence_place() -> str | None:

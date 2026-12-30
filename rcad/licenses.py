@@ -45,7 +45,8 @@ REVIEWED = {
     "threejs-materials": ("Apache-2.0", "permissive"),
     "packaging": ("Apache-2.0 OR BSD-2-Clause", "permissive"),
     "bd-materials": (("not stated", "Apache-2.0"), "permissive"),  # (0.2.4 states none; its repository and 0.2.6: Apache-2.0)
-    "numpy": ("BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0", "permissive"),
+    "numpy": (("BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0",
+               "BSD-3-Clause AND 0BSD AND MIT AND CC0-1.0"), "permissive"),  # (2.6 has no libdivide, the Zlib part)
     "pyopengl": (("BSD", "BSD-3-Clause"), "permissive"),  # (4.0.0 says which BSD; the terms are the same)
     "scipy": ("BSD", "permissive"),
     "scikit-learn": ("BSD-3-Clause", "permissive"),

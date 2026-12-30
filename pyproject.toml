@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rcad"
-version = "0.1.0"
+version = "0.2.0"  # and VERSION in rcad/about.py
 description = "A small parametric 3D CAD app: constrained sketches, extrude, push/pull, fillet and chamfer"
 readme = "README.md"
 license = "GPL-3.0-or-later"

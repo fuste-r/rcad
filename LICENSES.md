@@ -53,7 +53,7 @@ GPL-3.0-or-later was chosen (5 December 2026). The options that were weighed:
 
 build123d, cadquery-ocp-proxy, ocp-gordon, ocpsvg, anytree, asttokens,
 requests, threejs-materials (Apache-2.0); packaging (Apache-2.0 OR BSD-2-Clause); numpy
-(BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0); PyOpenGL (4.0.0 states BSD-3-Clause;
+(BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0; 2.6 without the Zlib part, libdivide); PyOpenGL (4.0.0 states BSD-3-Clause;
 its terms are those of 3.1.10), scipy, sympy, mpmath, lib3mf,
 prompt-toolkit, ipython-pygments-lexers (BSD); scikit-learn, ipython, traitlets, matplotlib-inline,
 joblib, threadpoolctl, idna, webcolors, cloudpickle, colorama, psutil (BSD-3-Clause); pygments,
