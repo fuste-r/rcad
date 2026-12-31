@@ -18,7 +18,7 @@ from .sketch import Constraint, end_direction, Sketch, tangent_arc
 from .offset import chains, offset, OffsetError
 from .tool_bar import Choice, Number
 from .trim import piece_at, trim
-from .refs import RefError, Topology, edge_signature, resolve_edge
+from .refs import RefError, edge_signature, resolve_edge, topology
 from .snapping import grid_step, Snap, START
 from .viewport import Viewport
 
@@ -1327,7 +1327,7 @@ class SketchEditor:
         if reach is None:
             self.win.statusBar().showMessage("That is built from this sketch, so the sketch can't be drawn on it.", 6000)
             return False
-        shown = reach.topo if reach.part is part else Topology(part)
+        shown = reach.topo if reach.part is part else topology(part)
         self._move_after()
         added, why = 0, set()
         for edge in edges:

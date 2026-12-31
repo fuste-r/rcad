@@ -74,7 +74,7 @@ def build(part, d: dict, sigs: list, base_at: dict | None) -> list:
     """Place the plane or axis on `part` (the model at that step): sets d["at"] and returns the
     signatures of what it was made from, found again (to follow them). `base_at` is the "at" of
     the plane step it is offset from (base "step")."""
-    topo = refs.Topology(part) if part is not None and sigs else None
+    topo = refs.topology(part) if part is not None and sigs else None
     found = []
 
     def face(k, what):

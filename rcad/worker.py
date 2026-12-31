@@ -66,6 +66,7 @@ class Builder:
     def __init__(self):
         self.cache: dict[str, dict] = {}  # step key -> {"part", "error", "post", "extra", "id", "changed"}
         self._recent: list[set] = []  # entry ids used by the last two rebuilds (kept; others dropped)
+        self._sent: list[tuple] = []  # the last few parts sent, and their bytes
         self.applied = 0  # how many steps were computed (not taken from the cache) in the last rebuild
 
     def rebuild(self, d: dict) -> dict:
@@ -107,7 +108,17 @@ class Builder:
         keep = set().union(*self._recent)
         self.cache = {k: e for k, e in self.cache.items() if e["id"] in keep}
         return {"posts": posts, "extras": extras, "errors": errors, "keys": keys, "changed": changed,
-                "part": shape_bytes(part), "mesh": mesh_arrays(part) if part is not None else None}
+                "part": self._bytes(part), "mesh": mesh_arrays(part) if part is not None else None}
+
+    def _bytes(self, part) -> bytes | None:
+        """The part as bytes: the very same ones for the same part, so the window can tell (written again,
+        they'd have the triangles it has been given since)."""
+        for known, data in self._sent:
+            if known is part:
+                return data
+        data = shape_bytes(part)
+        self._sent = [(part, data)] + self._sent[:2]
+        return data
 
     def shapes(self, keys: list) -> list:
         return [shape_bytes(self.cache[k]["part"]) if k in self.cache else None for k in keys]
@@ -247,6 +258,8 @@ def apply_result(doc, r: dict) -> None:
             setattr(f, name, getattr(g, name))
         f.resolved_cut = extra["resolved_cut"]
     doc.errors = {int(i): m for i, m in r["errors"].items()}
-    doc.part = shape_from_bytes(r["part"])
-    doc.mesh = mesh_from_arrays(r["mesh"], doc.part) if doc.part is not None else None
+    if doc.part is None or doc.mesh is None or getattr(doc, "_part_bytes", None) != r["part"]:
+        doc.part = shape_from_bytes(r["part"])
+        doc.mesh = mesh_from_arrays(r["mesh"], doc.part) if doc.part is not None else None
+        doc._part_bytes = r["part"]  # (the same part again, a step having failed or changed nothing: kept as it is)
     doc._outlines = {}

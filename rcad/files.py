@@ -13,9 +13,15 @@ from .tool_bar import Choice, Number
 
 SOLID_GLOBS = " ".join(f"*{ext}" for ext in imports.FORMATS)
 SOLIDS = f"Parts: STEP, IGES, BREP, STL, 3MF ({SOLID_GLOBS})"
-MANY_FACES = 3000  # an imported mesh of more is slow to work on
+MANY_FACES = 1000  # an imported mesh of more is slow to work on: simplifying it is offered
 
 FILE_FILTER = "rCad project (*.rcad)"
+
+
+def simplify_within(shape) -> float:
+    """How far off a simplified mesh may be without it showing: about a thousandth of its size, a round number."""
+    size = float(shape.bounding_box().diagonal) * 1e-3
+    return next((v for v in (0.5, 0.2, 0.1, 0.05, 0.02) if v <= size * 1.2), 0.01)
 
 
 class FilesMixin:
@@ -168,10 +174,20 @@ class FilesMixin:
         if "left_out" in notes:
             k = notes["left_out"]
             said.append(f"{k} object{'s' if k != 1 else ''} left out: the mesh isn't closed.")
-        if import_edit.is_mesh(data) and len(imports.unpack(data["brep"]).faces()) > MANY_FACES:
-            said.append("Double-click its step to simplify it.")
+        faces = len(imports.unpack(data["brep"]).faces()) if import_edit.is_mesh(data) else 0
+        if faces > MANY_FACES:
+            step = self.doc.features[self.doc.applied - 1]
+            within = simplify_within(imports.unpack(data["brep"]))
+            self.picks.say(data["name"], f"It has {faces:,} faces, which makes every change slower.",
+                           f"Simplify within {self.unit.fmt(within)}", lambda: self._simplify_import(step, within), stay=True)
         self.statusBar().showMessage(" ".join(said), 6000 if len(said) == 1 else 12000)
         return True
+
+    def _simplify_import(self, step, within: float):
+        """Open an imported mesh's settings with it simplified, to look at and keep (✓) or not."""
+        if any(f is step for f in self.doc.features):
+            self._import_session(step)
+            self.tool_bar.set_values({"simplify": within})
 
     def _look_as_read(self, data: dict, parts: list[dict]) -> None:
         """Give the bodies just imported the names and colours they have in their file (not a body that

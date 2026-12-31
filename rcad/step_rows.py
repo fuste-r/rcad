@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import re
 
-from PySide6.QtCore import QPointF, Qt
-from PySide6.QtGui import QColor, QTextCharFormat, QTextLayout, QTextOption
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import QColor, QPainter, QPen, QTextCharFormat, QTextLayout, QTextOption
 from PySide6.QtWidgets import QApplication, QStyle, QStyledItemDelegate, QStyleOptionViewItem
+
+from . import style
 
 SEP = " · "  # between a row's name and its details
 _BUILT = re.compile(r"^(?P<what>[^(]+?) \((?P<how>.*)\) of (?P<of>.+)$")
@@ -47,7 +49,46 @@ def title(doc, i: int, unit) -> str:
     return said or f.kind.capitalize()
 
 
-class StepDelegate(QStyledItemDelegate):
+class CheckDelegate(QStyledItemDelegate):
+    """Draws a row's tick box itself: Qt's own outline is hardly there on the light panels."""
+
+    colours = style.LIGHT_UI
+
+    def paint(self, painter, option, index):
+        super().paint(painter, option, index)
+        self.draw_box(painter, option, index)
+
+    def draw_box(self, painter, option, index):
+        state = index.data(Qt.CheckStateRole)
+        if state is None:
+            return
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        qt = opt.widget.style() if opt.widget else QApplication.style()
+        r = QRectF(qt.subElementRect(QStyle.SE_ItemViewItemCheckIndicator, opt, opt.widget))
+        side = min(r.width(), r.height()) - 1
+        box = QRectF(r.center().x() - side / 2, r.center().y() - side / 2, side, side)
+        state, c = Qt.CheckState(state), self.colours
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing)
+        # (first Qt's own box is painted over, with what is behind the row)
+        behind = c.selected if opt.state & QStyle.State_Selected else c.hover if opt.state & QStyle.State_MouseOver else c.panel
+        painter.fillRect(r.adjusted(-1, -1, 1, 1), QColor(behind))
+        empty = state == Qt.Unchecked
+        painter.setPen(QPen(QColor(c.sub if empty else c.accent), 1.2))
+        painter.setBrush(QColor(c.field if empty else c.accent))
+        painter.drawRoundedRect(box, 3, 3)
+        if not empty:
+            painter.setPen(QPen(QColor(c.on_accent), 1.8, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+
+            def at(x, y):
+                return QPointF(box.left() + x * side, box.top() + y * side)
+            painter.drawPolyline([at(0.24, 0.52), at(0.43, 0.71), at(0.77, 0.31)] if state == Qt.Checked
+                                 else [at(0.26, 0.5), at(0.74, 0.5)])
+        painter.restore()
+
+
+class StepDelegate(CheckDelegate):
     """Draws what follows a row's first " · " in quieter text. (The text is wrapped, never cut off.)"""
 
     quiet = QColor("#9aa2af")
@@ -60,11 +101,12 @@ class StepDelegate(QStyledItemDelegate):
         if cut < 0 or index.data(Qt.ForegroundRole) is not None:  # (failed, off or rolled back: one colour)
             super().paint(painter, option, index)
             return
-        style = opt.widget.style() if opt.widget else QApplication.style()
-        room = style.subElementRect(QStyle.SE_ItemViewItemText, opt, opt.widget)
+        qt = opt.widget.style() if opt.widget else QApplication.style()
+        room = qt.subElementRect(QStyle.SE_ItemViewItemText, opt, opt.widget)
         opt.text = ""
-        style.drawControl(QStyle.CE_ItemViewItem, opt, painter, opt.widget)
-        margin = style.pixelMetric(QStyle.PM_FocusFrameHMargin, None, opt.widget) + 1
+        qt.drawControl(QStyle.CE_ItemViewItem, opt, painter, opt.widget)
+        self.draw_box(painter, option, index)
+        margin = qt.pixelMetric(QStyle.PM_FocusFrameHMargin, None, opt.widget) + 1
         room = room.adjusted(margin, 0, -margin, 0)
         layout = QTextLayout(text, opt.font)
         wrap = QTextOption()

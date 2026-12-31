@@ -42,7 +42,7 @@ from .sketch import end_direction, Sketch, SketchPlane, standard_plane
 from .sketch_editor import SketchEditor
 from .theme import apply_choice, CHOICES
 from .tool_bar import ToolSettingsBar
-from . import errors, icons, shortcuts, sketch_face, picks
+from . import errors, icons, mouse_hints, shortcuts, sketch_face, picks
 from .tool_search import ToolSearch
 from .ribbon import Ribbon
 from . import step_rows, style
@@ -419,6 +419,9 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
         self._apply_units()
         saved = str(QSettings("rcad", "rcad").value("theme", "system"))
         self.set_theme(saved if saved in CHOICES else "system", save=False)
+        self.mouse_hints = mouse_hints.MouseHints(self)  # what the mouse does now, in the status bar
+
+    mouse_hints = None  # (until the window is built)
 
     # ---- UI construction
     def _act(self, text, slot, tip="", shortcut=None, checkable=False):
@@ -881,6 +884,9 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
         """The side panels, the settings bar and the tags over the view, in the theme's colours."""
         self.setStyleSheet(style.sheet(dark))
         step_rows.StepDelegate.quiet = QColor(style.ui(dark).sub)
+        step_rows.CheckDelegate.colours = style.ui(dark)
+        if self.mouse_hints is not None:
+            self.mouse_hints.soon()
         refresh = getattr(self, "refresh_history_icons", None)
         if refresh is not None:
             refresh()

@@ -9,7 +9,7 @@ import math
 import numpy as np
 
 from . import projection
-from .refs import Topology
+from .refs import Topology, topology
 from .sketch import CONSTRAINT_KINDS, Sketch
 from .snapping import Snap, find_snap
 
@@ -71,7 +71,7 @@ class ModelEdges:
     @property
     def topo(self) -> Topology:
         if self._topo is None:
-            self._topo = Topology(self.part)
+            self._topo = topology(self.part)
         return self._topo
 
     def _smooth(self, edge) -> bool:

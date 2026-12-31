@@ -22,7 +22,7 @@ from OCP.GeomAbs import GeomAbs_Intersection
 from OCP.BRepOffsetAPI import BRepOffsetAPI_DraftAngle
 from OCP.gp import gp_Dir, gp_Pln, gp_Pnt
 
-from . import construction, holes, imports, patterns, projection, refs, ribs, script_step, sketch_face, threads
+from . import construction, holes, imports, patterns, projection, refs, ribs, script_step, shape_cache, sketch_face, threads
 from .sketch import Sketch, SketchPlane
 from .units import MM, UNITS, Unit
 
@@ -449,6 +449,7 @@ class MeshData:
                 self._face_points[f] = mids[0]
         return self._face_points[f]
     _away: dict = field(default_factory=dict, repr=False)
+    _ends: dict = field(default_factory=dict, repr=False)  # body -> its edges' ends by vertex (see tangent_chain)
     _edge_index: dict = field(default_factory=dict, repr=False)
 
     def edge_index(self, edge) -> int | None:
@@ -464,20 +465,22 @@ class MeshData:
         theirs in turn: a filleted outline is picked round in one go. Sorted indices."""
         if not 0 <= i < len(self._edge_shapes):
             return []
-        at_vertex: dict = {}  # vertex hash -> [(edge index, vertex, tangent pointing away from it)]
-        for k, e in enumerate(self._edge_shapes):
-            if self.edge_body and k < len(self.edge_body) and self.edge_body[k] != self.edge_body[i]:
+        body = self.edge_body[i] if i < len(self.edge_body) else None
+        at_vertex: dict = self._ends.get(body, {})  # vertex hash -> [(edge index, vertex, tangent pointing away from it)]
+        for k, e in enumerate(self._edge_shapes if body not in self._ends else ()):
+            if self.edge_body and k < len(self.edge_body) and self.edge_body[k] != body:
                 continue
             vs = e.vertices()
             if not vs:
                 continue
+            t0, t1 = _vec(e.tangent_at(0.0)), _vec(e.tangent_at(1.0))
+            start, end = _vec(e @ 0.0), _vec(e @ 1.0)
             for v in vs:
                 p = _vec(v)
-                t0, t1 = _vec(e.tangent_at(0.0)), _vec(e.tangent_at(1.0))
-                start, end = _vec(e @ 0.0), _vec(e @ 1.0)
                 for spot, t in ((start, t0), (end, -t1)):
                     if np.linalg.norm(spot - p) < 1e-6:
                         at_vertex.setdefault(hash(v), []).append((k, v, t / max(np.linalg.norm(t), 1e-12)))
+        self._ends[body] = at_vertex
         found, todo = {i}, [i]
         while todo:
             k = todo.pop()
@@ -696,37 +699,57 @@ def _triangles(face, tol: float) -> tuple[list, list]:
     return face.tessellate(tol)
 
 
+_MESHED: list = []  # the last few parts meshed: (shape, tolerance, arrays)
+
+
 def mesh_arrays(shape: Shape, tol: float = 0.05) -> dict:
     """The display mesh of a shape as plain data (numbers and lists only, so it can be sent between
     processes): mesh_from_arrays turns it back into MeshData for the same shape."""
+    for known, t, arrays in _MESHED:
+        if known is shape and t == tol:
+            return arrays  # (the last step changed nothing, or failed)
+    shape_cache.turn()
     verts, tris, owner, faces, face_ids, face_body = [], [], [], [], [], []
     base = 0
     face_of = _body_index(shape, "faces")
     for k, face in enumerate(shape.faces()):
-        v, t = _triangles(face, tol)
-        if not t:
+        v, t, info = shape_cache.face_value(face, tol, lambda: _face_drawn(face, tol))
+        if not len(t):
             continue  # (nothing to show: a face with no area, or a broken one from a file)
-        verts += [[p.X, p.Y, p.Z] for p in v]
-        tris += [[a + base, b + base, c + base] for a, b, c in t]
-        owner += [len(faces)] * len(t)
+        verts.append(v)
+        tris.append(t + base)
+        owner.append(np.full(len(t), len(faces), np.int32))
         base += len(v)
-        planar = face.geom_type == GeomType.PLANE
-        faces.append((_vec(face.center()), _vec(face.normal_at()) if planar else None))
+        faces.append(info)
         face_ids.append(k)
         face_body.append(face_of(face))
     edges, edge_body = [], []
     edge_of = _body_index(shape, "edges")
     seams = _seams(shape)
-    for e in shape.edges():
-        n = 2 if e.geom_type == GeomType.LINE else 32
-        pts = np.array([_vec(e @ (i / (n - 1))) for i in range(n)])
-        edges.append((_vec(e @ 0.5), pts))
+    all_edges = shape.edges()
+    for e in all_edges:
+        _name, mid, pts, _length = shape_cache.edge_facts(e)
+        edges.append((mid, pts))
         edge_body.append(edge_of(e))
-    return {"verts": np.array(verts, np.float32).reshape(-1, 3), "tris": np.array(tris, np.uint32).reshape(-1, 3),
-            "owner": np.array(owner, np.int32), "faces": faces, "face_ids": face_ids, "face_body": face_body,
-            "edges": edges, "edge_body": edge_body,
-            "edge_seam": [any(e.wrapped.IsSame(s.wrapped) for s in seams.get(hash(e), [])) for e in shape.edges()],
-            **_corners(shape)}
+    out = {"verts": np.concatenate(verts).astype(np.float32) if verts else np.zeros((0, 3), np.float32),
+           "tris": np.concatenate(tris).astype(np.uint32) if tris else np.zeros((0, 3), np.uint32),
+           "owner": np.concatenate(owner) if owner else np.zeros(0, np.int32), "faces": faces, "face_ids": face_ids,
+           "face_body": face_body, "edges": edges, "edge_body": edge_body,
+           "edge_seam": [any(e.wrapped.IsSame(s.wrapped) for s in seams.get(hash(e), ())) for e in all_edges],
+           **_corners(shape)}
+    _MESHED.insert(0, (shape, tol, out))
+    del _MESHED[3:]
+    return out
+
+
+def _face_drawn(face, tol: float) -> tuple:
+    """(corners, triangles, (centre, normal or None for a face that isn't flat)) of one face."""
+    v, t = _triangles(face, tol)
+    if not t:
+        return np.zeros((0, 3)), np.zeros((0, 3), np.int64), None
+    flat = face.geom_type == GeomType.PLANE
+    return (np.array([[p.X, p.Y, p.Z] for p in v], float), np.array(t, np.int64),
+            (_vec(face.center()), _vec(face.normal_at()) if flat else None))
 
 
 def _seams(shape: Shape) -> dict:
@@ -859,6 +882,34 @@ def exploded_shape(part, spread: float, along: str = "out"):
         return part
     from build123d import Compound
     return Compound(exploded_solids(part, spread, along))
+
+
+SLIVER = 0.05  # mm: a body thinner than this is what a cut that just missed leaves behind
+
+
+def thickness(solid) -> float:
+    """About how thick a body is, were it a plate: its volume over half its skin."""
+    area = float(solid.area)
+    return 2 * abs(float(solid.volume)) / area if area > 0 else 0.0
+
+
+def slivers(part) -> list[int]:
+    """The bodies too thin to be meant (their numbers)."""
+    solids = part.solids() if part is not None else []
+    return [k for k, s in enumerate(solids) if len(solids) > 1 and thickness(s) < SLIVER]
+
+
+def _no_room(kind: str, size: str, value: float, solid, edges, topo) -> str:
+    """Why edges can't be rounded or bevelled that much: on a sliver, or beside a face too narrow for it."""
+    thick = thickness(solid)
+    if thick < SLIVER:
+        return (f"the edge is on a sliver only {max(thick, 0.001):.2g} mm thick, left over by an earlier step: "
+                f"make that step go right through, then pick the edge again")
+    widths = [float(g.area) / float(e.length) for e in edges for g in topo.faces_of(e)
+              if g.geom_type == GeomType.PLANE and e.length > 1e-9]
+    if widths and min(widths) < value:
+        return (f"{kind} {size} is too large: a face beside the edge is only about {max(min(widths), 0.001):.2g} mm wide")
+    return f"{kind} {size} is too large for the picked edges or the shape around them"
 
 
 def _is_seam(topo: refs.Topology, e) -> bool:
@@ -1442,7 +1493,7 @@ class Document:
             return self._outlines[key]
         before, _ = self.step_shapes(i)
         if before is not None:
-            topo = refs.Topology(before)
+            topo = refs.topology(before)
             for sig in f.ref_sigs:
                 try:
                     kind = sig.get("kind")
@@ -1576,7 +1627,7 @@ class Document:
         if f.kind == "pushpull":
             if part is None:
                 raise ValueError("nothing to push/pull")
-            topo = refs.Topology(part)
+            topo = refs.topology(part)
             sig = f.ref_sigs[0] if f.ref_sigs else {"kind": "face", "center": list(f.face[0]),
                                                      "normal": list(f.face[1])}
             face = refs.resolve_face(topo, sig, "its face")
@@ -1635,7 +1686,7 @@ class Document:
             size = "radius" if f.kind == "fillet" else "length"
             if not f.value > 0:
                 raise ValueError(f"{f.kind} {size} must be greater than zero")
-            topo = refs.Topology(part)
+            topo = refs.topology(part)
             edges = []
             for k, m in enumerate(f.edges):
                 sig = f.ref_sigs[k] if k < len(f.ref_sigs) else {"kind": "edge", "mid": list(m)}
@@ -1664,8 +1715,7 @@ class Document:
                     modified.append(s.fillet(f.value, s_edges) if f.kind == "fillet"
                                     else s.chamfer(f.value, None, s_edges))
                 except Exception as e:  # build123d's own message names its API (max_fillet())
-                    raise ValueError(f"{f.kind} {size} is too large for the picked edges "
-                                     f"or the shape around them") from e
+                    raise ValueError(_no_room(f.kind, size, f.value, s, s_edges, topo)) from e
             # Multi-solid parts (e.g. a disconnected model) keep every modified
             # body; fuse into one Part rather than the old Solid(...) container.
             return modified[0] if len(modified) == 1 else Compound(modified)  # bodies stay apart
@@ -1742,7 +1792,7 @@ class Document:
             k = next((k for k, g in enumerate(f.ref_sigs) if g.get("kind") == "face"), None)
             if k is None:
                 raise ValueError("its face is missing")
-            topo = refs.Topology(part)
+            topo = refs.topology(part)
             face = refs.resolve_face(topo, f.ref_sigs[k], "its face")
             if face.geom_type != GeomType.PLANE:
                 raise ValueError("its face is no longer flat")
@@ -1930,7 +1980,7 @@ class Document:
             raise ValueError(f"the {what_value} must not be zero")
         if not f.ref_sigs:
             raise ValueError("no faces picked")
-        topo = refs.Topology(part)
+        topo = refs.topology(part)
         faces = []
         for k, sig in enumerate(f.ref_sigs):
             what = "its face" if len(f.ref_sigs) == 1 else f"face {k + 1} of {len(f.ref_sigs)}"
@@ -1986,7 +2036,7 @@ class Document:
             raise ValueError("pick one round face")
         if f.value < 0:
             raise ValueError("the length can't be negative")
-        topo = refs.Topology(part)
+        topo = refs.topology(part)
         face = refs.resolve_any_face(topo, f.ref_sigs[0], "its face")
         f.ref_sigs = [refs.face_signature(topo, face)]
         solids = part.solids()
@@ -2018,7 +2068,7 @@ class Document:
             raise ValueError("nothing to letter")
         if not f.lettering or len(f.ref_sigs) != 1:
             raise ValueError("pick one face")
-        topo = refs.Topology(part)
+        topo = refs.topology(part)
         face = refs.resolve_any_face(topo, f.ref_sigs[0], "its face")
         f.ref_sigs = [refs.face_signature(topo, face)]
         letters = ribs.lettering_solid(face, f.lettering)
@@ -2347,7 +2397,7 @@ class Document:
         if part is None:
             raise ValueError("a hole needs a body to go into")
         h = f.hole
-        topo = refs.Topology(part)
+        topo = refs.topology(part)
         centre0, n0 = np.asarray(f.face[0], float), np.asarray(f.face[1], float)
         sig = f.ref_sigs[0] if f.ref_sigs else {"kind": "face", "center": centre0.tolist(), "normal": n0.tolist()}
         face = refs.resolve_face(topo, sig, "its face")
@@ -2584,7 +2634,7 @@ class Document:
         """A mate's two flat faces: its body's (ref_sigs[1]) and the one it goes on (ref_sigs[2])."""
         if len(f.ref_sigs) < 3:
             raise ValueError("pick a flat face on each of two bodies")
-        topo = refs.Topology(part)
+        topo = refs.topology(part)
         faces = []
         for k, what in ((1, "its face"), (2, "the face it goes on")):
             face = refs.resolve_any_face(topo, f.ref_sigs[k], what)
@@ -2659,7 +2709,7 @@ class Document:
         (ref_sigs[2], each a round face or an edge), and the body that one is on."""
         if len(f.ref_sigs) < 3:
             raise ValueError("pick a round face or an edge on each of two bodies")
-        topo = refs.Topology(part)
+        topo = refs.topology(part)
         found, axes, bodies = [], [], []
         for k, what in ((1, "what it lines up"), (2, "what it goes on")):
             sig = f.ref_sigs[k]

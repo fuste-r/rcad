@@ -93,7 +93,7 @@ class ModelTools:
             self.win.view.dismiss_value_box()
             return
         profiles = [list(p) for p in target["profiles"]]
-        op = self.win.doc.drag_operation(i, float(dist), profiles)
+        op, before = self.win.doc.drag_operation(i, float(dist), profiles), self.win.doc.part
         had_model = self.win.doc.part is not None and bool(self.win.doc.part.solids())
         feature = Feature("extrude", sketch_ref=i, value=float(dist), cut=op == "cut", new_body=op == "new",
                           profiles=profiles)
@@ -105,11 +105,30 @@ class ModelTools:
             if had_model:  # (the first body has nothing to add to or cut)
                 self.win.view.extrude_op = op  # Add · Cut · New body beside the size, to change it
                 self.win.view.update()
+            self._say_slivers("Cut" if op == "cut" else "Extrude", before)
             what = {"add": "added to the model", "cut": "cut from the model", "new": "a new body"}[op]
             self.win.statusBar().showMessage(f"Extruded {self.win.unit.fmt(abs(dist))}: {what}. Type a size, or pick "
                                          "Add, Cut or New body beside it.", 8000)
         else:
             self.win.view.dismiss_value_box()
+
+    def _say_slivers(self, tool: str, before) -> None:
+        """Point out a body as thin as a hair that a step has just left (its sketch stops short, or is a little
+        askew): it can't be seen, and is in the way of what comes next."""
+        win = self.win
+        now = kernel.slivers(win.doc.part)
+        if len(now) <= len(kernel.slivers(before)):
+            return
+        thick = kernel.thickness(win.doc.part.solids()[now[-1]])
+
+        def show():
+            now = kernel.slivers(win.doc.part)
+            if now:
+                win.selector._clear_model_selection()
+                win.view.sel_faces.update(*(win._body_faces(b) for b in now))
+                win._update_regions()
+        win.picks.say(tool, f"This left a sliver about {win.unit.fmt(max(thick, 0.001))} thick: the sketch stops just short, or "
+                      "isn't quite square to the part.", "Show it", show, stay=True)
 
     def on_region_arrow_click(self, target: dict):
         """A click on the regions' extrude arrow: extrude them by the last distance used."""
@@ -294,6 +313,7 @@ class ModelTools:
         def done(f):
             win._last_extrude = f.value
             scope.end()
+            self._say_slivers(title, before)
 
         win._begin_session(title, items, f, new, apply, done, validate, review)
         if win._session is not None and scope.offered:
@@ -356,7 +376,7 @@ class ModelTools:
         solids = self.win.doc.part.solids()
         sigs = [refs.body_signature(solids[b]) for b in bodies if b < len(solids)]
         if face is not None:
-            sigs.append(refs.face_signature(refs.Topology(self.win.doc.part), self.win.doc.mesh._face_shapes[face]))
+            sigs.append(refs.face_signature(refs.topology(self.win.doc.part), self.win.doc.mesh._face_shapes[face]))
         f = Feature(kind, ref_sigs=sigs, copy=kind == "mirror", plane="face" if face is not None else "YZ")
         self.win._clear_model_selection()  # the faces renumber as the bodies move
         self.win._update_regions()
@@ -730,7 +750,7 @@ class ModelTools:
         faces = sorted(f for f in self.win.view.sel_faces if m is not None and 0 <= f < len(m._face_shapes))
         if not faces:
             return None
-        topo = refs.Topology(self.win.doc.part)
+        topo = refs.topology(self.win.doc.part)
         return [refs.face_signature(topo, m._face_shapes[f]) for f in faces]
 
     def shell(self):
@@ -786,7 +806,7 @@ class ModelTools:
         part = self.win.doc.step_shapes(i)[0] if i is not None else self.win.doc.part
         part = part if part is not None else self.win.doc.part
         try:
-            shape = refs.resolve_any_face(refs.Topology(part), f.ref_sigs[0], "its face")
+            shape = refs.resolve_any_face(refs.topology(part), f.ref_sigs[0], "its face")
         except Exception:
             shape = None
         mids, axes = [], []
@@ -875,7 +895,7 @@ class ModelTools:
         part = self.win.doc.step_shapes(i)[0] if i is not None else self.win.doc.part
         part = part if part is not None else self.win.doc.part
         try:
-            return refs.resolve_any_face(refs.Topology(part), f.ref_sigs[0], "its face")
+            return refs.resolve_any_face(refs.topology(part), f.ref_sigs[0], "its face")
         except Exception:
             return None
 
@@ -949,7 +969,7 @@ class ModelTools:
                 if len(picks.faces(win)) == 2 else picks.READY if len(picks.faces(win)) == 1 and planes else None,
                 several=True), self.flush_face)
             return
-        topo = refs.Topology(self.win.doc.part)
+        topo = refs.topology(self.win.doc.part)
         sigs = [refs.face_signature(topo, m._face_shapes[k]) for k in flat]
         f = Feature("flush_face", ref_sigs=sigs)
         if len(flat) == 1:
@@ -1002,7 +1022,7 @@ class ModelTools:
             self.win.picks.ask("Thread", "Click the outside of a rod or the wall of a hole (or its rim)", picks.ROUND, self.thread)
             return
         size = threads.default_size(shape)
-        sig = refs.face_signature(refs.Topology(self.win.doc.part), shape)
+        sig = refs.face_signature(refs.topology(self.win.doc.part), shape)
         f = Feature("thread", thread=threads.new_thread(size), value=0.0, ref_sigs=[sig])
         f.thread["span"] = threads.Round(shape).t1 - threads.Round(shape).t0
         self._thread_session(f, "Thread", new=True)
@@ -1059,7 +1079,7 @@ class ModelTools:
             self.win.picks.ask("Lettering", "Click a flat face, or the outside of a rod, for the letters", picks.FLAT_OR_ROUND,
                                self.lettering)
             return
-        sig = refs.face_signature(refs.Topology(self.win.doc.part), shape)
+        sig = refs.face_signature(refs.topology(self.win.doc.part), shape)
         t = {**ribs.new_lettering(), **self.win._last_lettering}
         f = Feature("lettering", ref_sigs=[sig], lettering=t)
         self._lettering_session(f, "Lettering", new=True, round_face=kind == "CYLINDER")
@@ -1069,7 +1089,7 @@ class ModelTools:
         if round_face is None:  # (an edit: what the face is now)
             round_face = False
             try:
-                topo = refs.Topology(self.win.doc.step_shapes(self.win.doc.features.index(f))[0])
+                topo = refs.topology(self.win.doc.step_shapes(self.win.doc.features.index(f))[0])
                 round_face = refs.resolve_any_face(topo, f.ref_sigs[0], "its face").geom_type.name == "CYLINDER"
             except (ValueError, IndexError, AttributeError):
                 pass
@@ -1130,7 +1150,7 @@ class ModelTools:
         if abs(dist) < 0.01 or m is None or not 0 <= face < len(m._face_shapes):
             self.win.view.dismiss_value_box()
             return
-        sig = refs.face_signature(refs.Topology(self.win.doc.part), m._face_shapes[face])
+        sig = refs.face_signature(refs.topology(self.win.doc.part), m._face_shapes[face])
         feature = Feature("offset_face", value=dist, ref_sigs=[sig])
         if self.win.commit(feature):
             self.win._value_feature = feature

@@ -15,6 +15,7 @@ class Selection:
 
     def __init__(self, win):
         self.win = win
+        self.sketch_under = None  # the sketch item under the pointer, (kind, index)
 
     def _update_regions(self):
         """Refresh the fill for selected and hovered sketch regions (hover_region = (feature index, region))."""
@@ -250,6 +251,8 @@ class Selection:
         return None
 
     def _refresh_quick(self):
+        if self.win.mouse_hints is not None:
+            self.win.mouse_hints.soon()
         spec = None if self.win.picks.asking else self._quick_spec()  # (a tool is waiting: it isn't the time for others)
         if spec is None:
             self.win.quick.clear()
@@ -739,7 +742,8 @@ class Selection:
                 self.win.sketcher.update_preview(x, y)
                 return
             uv = self.win.view.sketch_uv(x, y)
-            near = self.win.view.pick_sketch(x, y) is not None
+            self.sketch_under = self.win.view.pick_sketch(x, y)
+            near = self.sketch_under is not None
             r = None if uv is None or near else self.win.sketch.region_at(*uv)
             region = None if r is None else (self.win.sketch_index, r)
             if region != self.win.hover_region:

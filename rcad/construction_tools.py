@@ -77,7 +77,7 @@ class ConstructionMixin:
         key = self.view.sel_plane
         flat, curved, lines, rounds = self._picked()
         points = self._picked_points()
-        topo = refs.Topology(self.doc.part) if self.doc.part is not None else None
+        topo = refs.topology(self.doc.part) if self.doc.part is not None else None
         sigs, ref = [], -1
         if points:
             if len(points) != 3 or flat or curved or lines or rounds:
@@ -124,7 +124,7 @@ class ConstructionMixin:
         where two flat faces meet, or through the centres of two round edges."""
         flat, curved, lines, rounds = self._picked()
         points = self._picked_points()
-        topo = refs.Topology(self.doc.part) if self.doc.part is not None else None
+        topo = refs.topology(self.doc.part) if self.doc.part is not None else None
         if points and len(points) == 2 and not (flat or curved or lines or rounds):
             d, sigs = construction.new_axis("points"), [refs.vertex_signature(topo, p) for p in points]
         elif points:

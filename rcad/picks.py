@@ -149,15 +149,19 @@ class PickCard(QFrame):
         v.setFocus()
         win.selector._update_regions()
 
-    def say(self, tool: str, text: str, button: str = "", do: Callable[[], object] | None = None) -> None:
-        """Say why `tool` can't be used now; `button` does what is needed first. It goes away by itself."""
+    def say(self, tool: str, text: str, button: str = "", do: Callable[[], object] | None = None,
+            stay: bool = False) -> None:
+        """Say why `tool` can't be used now; `button` does what is needed first. It goes away by itself,
+        unless it is to `stay` until it is closed or something else starts."""
         self.want = self.again = None
         self._do = do
         self.title.setText(tool)
         self.text.setText(text)
         self.button.setText(button)
         self._show()
-        self._timer.start(SAY_MS)
+        self._timer.stop()
+        if not stay:
+            self._timer.start(SAY_MS)
         self.win.selector._refresh_quick()
 
     def _show(self):

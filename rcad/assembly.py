@@ -373,7 +373,7 @@ class Assembly:
             return
         (a, ba), (b, bb) = self._mate_picks()
         solids = self.win.doc.part.solids()
-        topo = refs.Topology(self.win.doc.part)
+        topo = refs.topology(self.win.doc.part)
         if solids[ba].volume > solids[bb].volume:  # the smaller one moves at first
             (a, ba), (b, bb) = (b, bb), (a, ba)
 
@@ -397,7 +397,7 @@ class Assembly:
         on_axis = f.joint.get("on") == "axis"
         pos = self.win._step_position(f, new)
         before = self.win.doc.step_shapes(pos)[0] if not new else self.win.doc.part
-        topo = refs.Topology(before)
+        topo = refs.topology(before)
         try:
             found = [refs.resolve_edge(topo, sig) if sig.get("kind") == "edge" else refs.resolve_any_face(topo, sig)
                      for sig in first[1:3]]

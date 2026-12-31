@@ -508,7 +508,7 @@ def make_sheet(shape, names=("front", "top", "right", "iso"), paper: str = "A3",
     def topology():
         if not topo:
             from . import refs
-            topo.append(refs.Topology(shape) if shape is not None else None)
+            topo.append(refs.topology(shape) if shape is not None else None)
         return topo[0]
 
     for dm in dims or ():
@@ -876,7 +876,7 @@ def pick_corner(shape, v: View, p2, reach: float) -> tuple[dict, np.ndarray] | N
     """The model corner (or circle centre, for a circle seen face on) that shows at view point p2,
     within `reach` (view units); the one nearest the eye when several line up. (ref, model point)."""
     from . import refs
-    topo = refs.Topology(shape)
+    topo = refs.topology(shape)
     d = _eye(v)
     best = None
     for vx in topo.vertices:
@@ -902,7 +902,7 @@ def pick_edge(shape, v: View, p2, reach: float, kind: str):
     """The model edge seen at view point p2 (within `reach`): a "circle" (or arc) seen face on, or a
     "line" not seen end on; the one nearest the eye when several line up. (edge sig, edge) or None."""
     from . import refs
-    topo = refs.Topology(shape)
+    topo = refs.topology(shape)
     d = _eye(v)
     best = None
     for e in topo.edges:

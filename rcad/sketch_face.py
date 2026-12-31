@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 from build123d import GeomType, Vector
 
-from .refs import RefError, Topology, _face_alike, face_signature, resolve_face
+from .refs import RefError, _face_alike, face_signature, resolve_face, topology
 from .sketch import SketchPlane
 
 ON = 1e-4  # mm
@@ -17,7 +17,7 @@ def _unit(v) -> np.ndarray:
 
 
 def signature(part, face) -> dict:
-    return face_signature(Topology(part), face)
+    return face_signature(topology(part), face)
 
 
 def face_under(part, sketch) -> dict | None:
@@ -48,7 +48,7 @@ def follow(plane: SketchPlane, sig: dict, part) -> tuple[SketchPlane, dict]:
     moves it in or out, so that what is drawn stays where it is across the face. Raises ValueError."""
     if part is None:
         raise ValueError("the face it is on is gone: there is no model before it")
-    topo = Topology(part)
+    topo = topology(part)
     try:
         face = resolve_face(topo, sig, "the face it is on")
     except RefError as e:

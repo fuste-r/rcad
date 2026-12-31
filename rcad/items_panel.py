@@ -13,7 +13,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QTreeWidget, QTreeWidgetItem
 
-from . import datum
+from . import datum, step_rows
 
 ROLE = Qt.UserRole  # ("body", index) | ("step", index) | ("ref", plane name) | ("folder", id) | ("group", name)
 GROUPS = [("bodies", "Bodies"), ("sketches", "Sketches"), ("datums", "Planes and axes"), ("folders", "Folders")]
@@ -24,6 +24,7 @@ class ItemsPanelMixin:
 
     def _init_items_panel(self) -> QTreeWidget:
         t = QTreeWidget()
+        t.setItemDelegate(step_rows.CheckDelegate(t))
         t.setHeaderHidden(True)
         t.setColumnCount(1)
         t.itemChanged.connect(self._item_toggled)

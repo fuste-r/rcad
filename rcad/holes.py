@@ -104,7 +104,7 @@ def measure(part, centre, normal) -> list[dict] | None:
     (with their signatures, to find them again). None when there's no such face there."""
     if part is None:
         return None
-    topo = refs.Topology(part)
+    topo = refs.topology(part)
     sig = {"kind": "face", "center": list(map(float, centre)), "normal": list(map(float, normal))}
     try:
         face = refs.resolve_face(topo, sig, "the face")

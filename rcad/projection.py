@@ -8,7 +8,7 @@ import math
 import numpy as np
 from build123d import GeomType
 
-from .refs import RefError, Topology, edge_signature, resolve_edge
+from .refs import RefError, Topology, edge_signature, resolve_edge, topology
 from .sketch import Constraint, Sketch
 
 TOL = 1e-6
@@ -161,7 +161,7 @@ def item_at(sk: Sketch, shape) -> tuple[str, int] | None:
 
 def project(sk: Sketch, part, edge, topo: Topology | None = None) -> tuple[str, int]:
     """Add the edge of `part` to the sketch as projected reference geometry; returns the new item."""
-    topo = topo or Topology(part)
+    topo = topo or topology(part)
     sig = edge_signature(topo, edge)
     shape = curve_of(sk, edge)
     if item_at(sk, shape) is not None:
@@ -201,7 +201,7 @@ def update(sk: Sketch, part) -> bool:
         return False
     if part is None:
         raise ValueError("its projected edges are gone: there is no model before it")
-    topo = Topology(part)
+    topo = topology(part)
     moved = False
     for n, pr in enumerate(sk.projected, 1):
         try:

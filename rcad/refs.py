@@ -32,6 +32,8 @@ import math
 import numpy as np
 from build123d import GeomType, Shape, Vector
 
+from . import shape_cache
+
 EXACT_TOL = 1e-3  # mm: the old position still holds a matching face/edge
 MAX_SCORE = 1.5  # beyond this, the best candidate is too different to be the same one
 MARGIN = 0.1  # the runner-up must score at least this much worse (plus a share of the best score)
@@ -68,12 +70,13 @@ class Topology:
         self.scale = max(float(part.bounding_box().diagonal), 1e-6)
         self.tol = max(EXACT_TOL, 1e-5 * self.scale)  # "lands on the face" tolerance
         self._edge_faces = None
+        self._table = None
 
     def faces_of(self, edge) -> list:
         if self._edge_faces is None:
             self._edge_faces = {}
             for f in self.faces:
-                for fe in f.edges():
+                for fe in shape_cache.edges_of(f):
                     self._edge_faces.setdefault(hash(fe), []).append((fe, f))
         out = []
         for fe, f in self._edge_faces.get(hash(edge), []):
@@ -82,9 +85,38 @@ class Topology:
         return out
 
 
+    def edge_table(self) -> tuple:
+        """Every edge's (type name, middle, direction: NaN for one that isn't straight, length), as arrays."""
+        if self._table is None:
+            facts = [shape_cache.edge_facts(e) for e in self.edges]
+            dirs = np.full((len(facts), 3), np.nan)
+            for k, (name, _mid, pts, _length) in enumerate(facts):
+                if name == "LINE":
+                    d = pts[1] - pts[0]
+                    n = float(np.linalg.norm(d))
+                    if n > 1e-12:
+                        dirs[k] = d / n
+            self._table = (np.array([f[0] for f in facts], object), np.array([f[1] for f in facts], float).reshape(-1, 3),
+                           dirs, np.array([f[3] for f in facts], float))
+        return self._table
+
     def faces_at(self, vertex) -> list:
         """The faces meeting at a vertex."""
         return [f for f in self.faces if any(v.wrapped.IsSame(vertex.wrapped) for v in f.vertices())]
+
+
+_RECENT: list[Topology] = []
+
+
+def topology(part: Shape) -> Topology:
+    """The Topology of a part, kept for the last few: steps in a row look for things on the same one."""
+    for t in _RECENT:
+        if t.part is part:
+            return t
+    t = Topology(part)
+    _RECENT.insert(0, t)
+    del _RECENT[4:]
+    return t
 
 
 # -- signatures
@@ -176,13 +208,15 @@ def _edge_twins(topo: Topology, edge, sig) -> list:
     """Where the edges are that already look just like this one (see _look_alike)."""
     d0 = _line_dir(edge)
     out = []
-    for e in topo.edges:
-        if e.geom_type != edge.geom_type or e.wrapped.IsSame(edge.wrapped) or not _same_size(e.length, edge.length):
+    types, _mids, dirs, lengths = topo.edge_table()
+    mine = float(edge.length)
+    near = (types == edge.geom_type.name) & (np.abs(lengths - mine) <= LIKE_SIZE * np.maximum(np.abs(lengths), abs(mine)) + 1e-6)
+    if d0 is not None:
+        near &= np.abs(dirs @ d0) >= 0.999  # (never so for NaN)
+    for k in np.flatnonzero(near):
+        e = topo.edges[k]
+        if e.wrapped.IsSame(edge.wrapped):
             continue
-        if d0 is not None:
-            d = _line_dir(e)
-            if d is None or abs(float(np.dot(d, d0))) < 0.999:
-                continue
         circle = _circle(e) if sig.get("radius") is not None else None
         if _edge_alike(topo, sig, e, circle):
             out.append(_edge_where(e, circle).tolist())
@@ -340,25 +374,25 @@ def resolve_edge(topo: Topology, sig: dict, what: str = "its edge"):
     # a circle is placed by its centre: the midpoint sits wherever the seam puts it on the rim
     c0 = None if sig.get("center") is None else np.asarray(sig["center"], float)
     a0 = None if sig.get("axis") is None else np.asarray(sig["axis"], float)
+    types, mids, dirs, lengths = topo.edge_table()
+    fits = np.ones(len(types), bool) if etype is None else types == etype
+    away = np.linalg.norm(mids - m0, axis=1)
+    there = np.flatnonzero(fits & (away < EXACT_TOL))
+    if len(there):
+        return topo.edges[there[0]]  # exact: still there
+    if d0 is not None:
+        fits = fits & (np.abs(dirs @ d0) >= 0.999)  # a straight edge keeps its direction
     cands = []
-    for e in topo.edges:
-        if etype is not None and e.geom_type.name != etype:
-            continue
-        mid = _vec(e @ 0.5)
-        if float(np.linalg.norm(mid - m0)) < EXACT_TOL:
-            return e  # exact: still there
-        if d0 is not None:
-            d = _line_dir(e)
-            if d is None or abs(float(np.dot(d, d0))) < 0.999:
-                continue  # a straight edge keeps its direction
+    for k in np.flatnonzero(fits):
+        e = topo.edges[k]
         circle = _circle(e) if c0 is not None else None
         if circle is not None:
             if a0 is not None and abs(float(np.dot(circle[1], a0))) < 0.999:
                 continue  # a circle keeps its axis direction
             moved = float(np.linalg.norm(circle[0] - c0))
         else:
-            moved = float(np.linalg.norm(mid - m0))
-        s = moved / topo.scale + 0.5 * _ratio(e.length, sig.get("length"))
+            moved = float(away[k])
+        s = moved / topo.scale + 0.5 * _ratio(float(lengths[k]), sig.get("length"))
         if circle is not None:
             s += 0.5 * _ratio(circle[2], sig.get("radius"))
         cands.append((s, e, circle))
@@ -405,10 +439,10 @@ def _edge_alike(topo: Topology, sig: dict, e, circle) -> bool:
         return False
     if not sig.get("faces"):
         return False  # (an old signature without them: too little to know it by)
-    if "convex" in sig and _convex(topo, e) != sig["convex"]:
-        return False  # (an inside corner where it was an outside one)
     mid = e @ 0.5
-    return _normals_mismatch(sig["faces"], [_normal_at(f, mid) for f in topo.faces_of(e)]) == 0.0
+    if _normals_mismatch(sig["faces"], [_normal_at(f, mid) for f in topo.faces_of(e)]) != 0.0:
+        return False
+    return "convex" not in sig or _convex(topo, e) == sig["convex"]  # (not an inside corner where it was an outside one)
 
 
 # -- bodies
