@@ -18,7 +18,7 @@ import copy
 import os
 
 import numpy as np
-from PySide6.QtWidgets import QFileDialog, QMessageBox
+from PySide6.QtWidgets import QFileDialog
 
 from . import sheet_metal, picks
 from .kernel import Feature
@@ -268,7 +268,7 @@ class SheetTool:
         try:
             flat = win.doc.flat_pattern(i)
         except ValueError as e:
-            QMessageBox.warning(win, "Flat pattern", f"Can't unfold it: {e}")
+            win.picks.tell("Flat pattern", f"Can't unfold it: {e}")
             return None
         if path is None:
             base = os.path.splitext(os.path.basename(win.path))[0] if win.path else "part"
@@ -281,7 +281,7 @@ class SheetTool:
         try:
             sheet_metal.write_dxf(path, flat, win.unit.name)
         except OSError as e:
-            QMessageBox.warning(win, "Flat pattern", f"Can't write {path}: {e}")
+            win.picks.tell("Flat pattern", f"Can't write {path}: {e}")
             return None
         w, h = flat["size"]
         win.statusBar().showMessage(f"Wrote {os.path.basename(path)}: a blank {win.unit.fmt(w)} × {win.unit.fmt(h)} "

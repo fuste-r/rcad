@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QCursor
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication
 
 from . import drive
 from .kernel import JOINTS, interference
@@ -168,5 +168,5 @@ class DriveTool:
             QApplication.restoreOverrideCursor()
         win.rebuild()  # (the joint is back where it was: show it there)
         self.report = lines
-        QMessageBox.information(win, "Sweep", "\n".join(lines))
+        win.picks.tell("Sweep", "\n".join(lines), wrong=any(s.startswith("  ") for s in lines))
         return lines

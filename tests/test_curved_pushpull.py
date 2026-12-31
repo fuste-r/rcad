@@ -26,6 +26,7 @@ def w(monkeypatch):
     sk.add_circle(sk.add_point(0, 0), 10)
     win.doc = Document([Feature("sketch", "S", sketch=sk), Feature("extrude", sketch_ref=0, value=20)])
     win.rebuild()
+    monkeypatch.setattr(win.picks, "tell", lambda title, text, wrong=True: warnings.append(text))
     win.warnings = warnings
     return win
 

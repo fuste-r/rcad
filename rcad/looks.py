@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 
 from PySide6.QtGui import QAction, QColor, QCursor
-from PySide6.QtWidgets import QColorDialog, QFileDialog, QMenu, QMessageBox
+from PySide6.QtWidgets import QColorDialog, QFileDialog, QMenu
 
 from . import refs, rendering
 
@@ -119,7 +119,7 @@ class LooksMixin:
             v.capturing = False
             v.update()
         if img.isNull() or not img.save(path):
-            QMessageBox.warning(self, "Save image", f"Can't save the image to {path}.")
+            self.picks.tell("Save image", f"Can't save the image to {path}.")
             return False
         self.statusBar().showMessage(f"Saved {os.path.basename(path)} ({img.width()} × {img.height()}).", 5000)
         return True

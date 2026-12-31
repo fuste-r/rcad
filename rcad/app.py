@@ -16,7 +16,6 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QMainWindow,
     QMenu,
-    QMessageBox,
     QTabWidget,
     QToolBar,
     QToolButton,
@@ -874,7 +873,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
         icons.set_colours(*icons.colours_for(dark))
         self.ribbon.restyle()
         self._restyle_panels(dark)
-        self.view._restyle_dims()  # (the sketch's marks read on the new background)
+        self.view.restyle()  # (the sketch's marks and the cube's buttons read on the new background)
         self.theme_actions[name].setChecked(True)
         if save:
             QSettings("rcad", "rcad").setValue("theme", name)
@@ -907,7 +906,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
         try:
             self.doc.follow_variables(dict(variables))
         except ValueError as error:
-            QMessageBox.warning(self, "Invalid variables", str(error))
+            self.picks.tell("Invalid variables", str(error))
             return False
         v = self.doc.variant  # (still that variant only if the values are its own)
         if v and (v not in self.doc.variants or self.doc.variant_values(v) != self.doc.variables):
@@ -997,6 +996,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
     def _push_undo(self):
         if self._restoring:
             return
+        self.picks.let_go()
         self._settle_session()  # another change: keep (or drop, if failing) the open tool's feature
         self._undo.append(self.doc.to_dict())
         self._redo.clear()
@@ -1184,7 +1184,8 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
             msg = self.doc.errors[idx]
             self.doc.delete(idx)
             self.rebuild()
-            QMessageBox.warning(self, "Operation failed", msg)
+            self.statusBar().clearMessage()  # (it isn't skipped: it is gone)
+            self.picks.tell(f"{feature.name or feature.kind.replace('_', ' ').capitalize()} didn't work", msg)
             return False
         return True
 

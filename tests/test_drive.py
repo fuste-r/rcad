@@ -81,6 +81,7 @@ def w(monkeypatch):
     from rcad.app import MainWindow
     win = MainWindow()
     win.view.resize(1000, 700)
+    monkeypatch.setattr(win.picks, "tell", lambda title, text, wrong=True: said.append(text))
     win.said = said
     return win
 

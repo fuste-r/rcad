@@ -89,7 +89,7 @@ class FilesMixin:
         try:
             self._load(Document.load(path, rebuild=False), path)
         except (OSError, ValueError, KeyError) as e:
-            QMessageBox.warning(self, "Open failed", str(e))
+            self.picks.tell("Open failed", str(e))
             return False
         note_project(path)
         return True
@@ -118,7 +118,7 @@ class FilesMixin:
                 self.doc.export(path)
                 getattr(self, "tutorial_note", lambda _n: None)("export")
             except Exception as e:  # kernel or I/O error
-                QMessageBox.warning(self, "Export failed", str(e))
+                self.picks.tell("Export failed", str(e))
 
     def export_sketch_dxf(self, i: int | None, path: str | None = None) -> bool:
         """Write sketch step i as DXF (asking where, unless path is given)."""
@@ -135,7 +135,7 @@ class FilesMixin:
         try:
             n = dxf.write(f.sketch, path)
         except Exception as e:  # I/O error
-            QMessageBox.warning(self, "Export failed", str(e))
+            self.picks.tell("Export failed", str(e))
             return False
         parts = [f"{v} {k if v != 1 else k[:-1]}" for k, v in n.items() if v]
         self.statusBar().showMessage(f"Exported {f.name or 'the sketch'} as DXF: {', '.join(parts) or 'empty'}.", 6000)
@@ -158,7 +158,7 @@ class FilesMixin:
         try:
             data = imports.read(path)
         except ValueError as e:
-            QMessageBox.warning(self, "Import failed", str(e))
+            self.picks.tell("Import failed", str(e))
             return False
         notes = imports.take_notes(data)
         name = os.path.splitext(data["name"])[0]
@@ -211,7 +211,7 @@ class FilesMixin:
         try:
             d = drawing_import.read(path)
         except ValueError as e:
-            QMessageBox.warning(self, "Import failed", str(e))
+            self.picks.tell("Import failed", str(e))
             return False
         if self.mode != "sketch":
             self.new_sketch()

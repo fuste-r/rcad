@@ -171,7 +171,7 @@ class RecoveryTool:
         try:
             doc = rec.document()
         except (ValueError, KeyError, TypeError) as e:
-            QMessageBox.warning(win, "Recovery failed", f"The recovery copy can't be read: {e}")
+            win.picks.tell("Recovery failed", f"The recovery copy can't be read: {e}")
             return False
         win._load(doc, rec.project)
         win.autosaver.adopt(rec)

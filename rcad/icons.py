@@ -51,6 +51,11 @@ ICONS: dict[str, str] = {
     "mouse": _p("M8 9a4 4 0 0 1 8 0v6a4 4 0 0 1-8 0z") + _p("M12 5v4", _A),
     "theme": _c(12, 12, 8) + _p("M12 4a8 8 0 0 1 0 16z", _AF),
     "menu": _p("M4 7h16M4 12h16M4 17h16"),
+    # turning the view
+    "turn_left": _p("M15 5l-7 7 7 7"), "turn_right": _p("M9 5l7 7-7 7"), "turn_up": _p("M5 15l7-7 7 7"),
+    "turn_down": _p("M5 9l7 7 7-7"),
+    "roll_left": _p("M5.5 9A7.5 7.5 0 1 1 5 14") + _p("M5 4v5h5", _A),
+    "roll_right": _p("M18.5 9A7.5 7.5 0 1 0 19 14") + _p("M19 4v5h-5", _A),
     # sketching on a plane
     "sketch_xy": _p("M3 15l9-5 9 5-9 5z") + _p("M10 14l6-9 2 1-6 9-2.5 1z", _A),
     "sketch_xz": _p("M5 4h12v14H5z") + _p("M11 15l6-9 2 1-6 9-2.5 1z", _A),

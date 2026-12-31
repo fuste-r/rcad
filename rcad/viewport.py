@@ -12,6 +12,7 @@ from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QRubberBand, QToolButton, QWidget
 
 from . import datum, display, gimbal, icons, navigation, viewcube
+from .style import CARD, CARD_LINE, CARD_TEXT, DARK_UI, WARNING, ui
 from .camera import between, Camera, FOV_TAN, point_segment_dist, ray_plane, ray_triangles
 from .kernel import MeshData
 from .sketch import Sketch
@@ -43,7 +44,7 @@ class OperationButtons(QWidget):
         for key, text in self.CHOICES:
             b = QToolButton(self)
             b.setText(text)
-            b.setIcon(icons.icon(icons.CHOICES[key]))
+            b.setIcon(icons.icon(icons.CHOICES[key], "#ffffff", "#ffffff"))
             b.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
             b.setCheckable(True)
             b.setFocusPolicy(Qt.NoFocus)
@@ -52,8 +53,9 @@ class OperationButtons(QWidget):
             b.clicked.connect(lambda _=False, k=key: (self.set_current(k), self.chosen.emit(k)))
             lay.addWidget(b)
             self.buttons[key] = b
-        self.setStyleSheet("QToolButton { padding: 2px 6px; border-radius: 3px; background: palette(button); }"
-                           "QToolButton:checked { background: palette(highlight); color: palette(highlighted-text); }")
+        self.setStyleSheet(f"QToolButton {{ color: {CARD_TEXT}; background: {CARD}; border: 1px solid {CARD_LINE}; border-radius: 6px;"
+                           f" padding: 3px 8px; }} QToolButton:hover {{ background: {DARK_UI.hover}; }}"
+                           f"QToolButton:checked {{ background: {DARK_UI.accent}; border-color: {DARK_UI.accent}; color: #ffffff; }}")
         self.hide()
 
     def set_current(self, key: str):
@@ -64,44 +66,30 @@ class OperationButtons(QWidget):
 class DimLabel(QLabel):
     """A dimension shown on the sketch: hover highlights what it measures, a click edits it,
     a right-click offers its menu. `cid` is the constraint's index in the sketch."""
-    STYLE = ("color: {fg}; background: {bg}; padding: 2px 4px; border-radius: 3px;"
-             " border: 1px solid {border};")
+    STYLE = "color: {fg}; background: {bg}; border: 1px solid {border}; border-radius: 5px;"
 
     def __init__(self, view: "Viewport", mark: bool = False):
         super().__init__(view)
         self.view = view
         self.cid = -1
         self.mark = mark  # a constraint mark (H, ∥, T, ...) rather than a dimension
-        self.color = (1.0, 0.24, 0.24)
         self.setCursor(Qt.PointingHandCursor)
         self.setToolTip("Click to change this dimension; right-click to delete it")
         self._look = None
 
     def set_look(self, look: str):
         """normal, hover (pointer over it), active (being edited, or a selected mark) or conflict."""
-        light = getattr(getattr(self.view, "theme", None), "name", "dark") == "light"
-        key = (look, self.color, light)
-        if key == self._look:
+        dark = self.view.theme.name == "dark"
+        if (look, dark) == self._look:
             return
-        self._look = key
-        if self.mark:
-            r, g, b = (int(c * 255) for c in self.color)
-            dr, dg, db = (int(c * 255 * 0.62) for c in self.color)  # (darker, to read on a light background)
-            normal = ((f"rgb({dr},{dg},{db})", "rgba(255,255,255,210)", f"rgba({r},{g},{b},140)") if light
-                      else (f"rgba({r},{g},{b},150)", "rgba(0,0,0,60)", "transparent"))
-            fg, bg, border = {"normal": normal,
-                              "hover": (f"rgb({r},{g},{b})", "rgba(0,0,0,170)", f"rgb({r},{g},{b})"),
-                              "active": ("#ffffff", f"rgba({r},{g},{b},210)", "#ffffff"),
-                              "conflict": ("#ffffff", "rgba(220,30,30,230)", "#ffffff")}[look]
-            self.setStyleSheet(f"color: {fg}; background: {bg}; border: 1px solid {border};"
-                               " border-radius: 3px; padding: 0px 3px; font-size: 10px; font-weight: 600;")
-            self.adjustSize()  # the style changes the text's size
-            return
-        fg, bg, border = {"normal": ("#ff3c3c", "rgba(0,0,0,120)", "transparent"),
-                          "hover": ("#ffffff", "rgba(200,40,40,200)", "#ff8080"),
-                          "active": ("#ffffff", "rgba(230,120,20,220)", "#ffc080"),
-                          "conflict": ("#ffffff", "rgba(220,30,30,230)", "#ffffff")}[look]
-        self.setStyleSheet(self.STYLE.format(fg=fg, bg=bg, border=border))
+        self._look = look, dark
+        c, lit = ui(dark), "rgb({}, {}, {})".format(*(round(v * 255) for v in self.view.lit_color()))
+        fg, bg, border = {"normal": (c.accent if self.mark else c.text, c.panel, c.line),
+                          "hover": (c.accent if self.mark else c.text, c.panel, lit),
+                          "active": ("#ffffff", lit, lit),
+                          "conflict": ("#ffffff", WARNING, WARNING)}[look]
+        size = " padding: 0px 3px; font-size: 10px; font-weight: 600;" if self.mark else " padding: 2px 6px;"
+        self.setStyleSheet(self.STYLE.format(fg=fg, bg=bg, border=border) + size)
         self.adjustSize()  # the style changes the text's size
 
     @property
@@ -1467,7 +1455,7 @@ class Viewport(TouchMixin, QOpenGLWidget):
 
         focus = next((c for c in (self.dim_hover, self.dim_active, self.sel_constraint) if c is not None), None)
         measured = self.dim_items(focus) if sk is self.sketch else set()
-        measured_color = self.mark_color(sk.constraints[focus].kind) if measured else self.DIM_COLOR
+        measured_color = self.lit_color()
         projected = sk.projected_items()
         select, faded = tuple(self.theme.sketch_select), tuple(base_color)
 
@@ -1557,7 +1545,7 @@ class Viewport(TouchMixin, QOpenGLWidget):
         if sk is not None and self.trim_preview:
             GL.glLineWidth(4)
             polys = [np.asarray(p, float).reshape(-1, 3) for p in self.trim_preview]
-            draw_strips(gpu, polys, [self.DIM_COLOR] * len(polys))
+            draw_strips(gpu, polys, [self.REMOVED] * len(polys))
         if self.preview:
             GL.glLineWidth(1.5)
             polys = [np.asarray(p, float).reshape(-1, 3) for p in self.preview]
@@ -1706,24 +1694,28 @@ class Viewport(TouchMixin, QOpenGLWidget):
         GL.glDisable(GL.GL_TEXTURE_2D)
         GL.glDisable(GL.GL_BLEND)
 
-    # under the cube: (key, text, tip); turns are (axis, degrees)
-    CUBE_BUTTONS = [(("roll", 90), "⟲", "Roll the model a quarter turn anticlockwise on screen"),
-                    (("up", -90), "◀", "Turn to see the side on the left"),
-                    (("right", -90), "▲", "Turn to see the side above"),
-                    (("right", 90), "▼", "Turn to see the side below"),
-                    (("up", 90), "▶", "Turn to see the side on the right"),
-                    (("roll", -90), "⟳", "Roll the model a quarter turn clockwise on screen"),
-                    ("views", "☰", "Saved views: save this one, or go back to one")]
+    # under the cube: (key, icon, tip); turns are (axis, degrees)
+    CUBE_BUTTONS = [(("roll", 90), "roll_left", "Roll the model a quarter turn anticlockwise on screen"),
+                    (("up", -90), "turn_left", "Turn to see the side on the left"),
+                    (("right", -90), "turn_up", "Turn to see the side above"),
+                    (("right", 90), "turn_down", "Turn to see the side below"),
+                    (("up", 90), "turn_right", "Turn to see the side on the right"),
+                    (("roll", -90), "roll_right", "Roll the model a quarter turn clockwise on screen"),
+                    ("views", "menu", "Saved views: save this one, or go back to one")]
 
     def _make_cube_buttons(self) -> dict:
         out = {}
-        for key, text, tip in self.CUBE_BUTTONS:
+        for key, drawn, tip in self.CUBE_BUTTONS:
             b = QToolButton(self)
-            b.setText(text)
+            b.setProperty("drawn", drawn)
+            b.setIconSize(QSize(16, 16))
             b.setToolTip(tip)
-            b.setAutoRaise(True)
+            b.setAccessibleName(tip)
             b.setFixedSize(18, 18)
-            b.setStyleSheet("QToolButton { padding: 0; font-size: 11px; }")
+            b.setFocusPolicy(Qt.NoFocus)
+            b.setStyleSheet("QToolButton { padding: 0; border: none; border-radius: 4px; background: transparent; }"
+                            "QToolButton:hover { background: rgba(128,136,150,80); }"
+                            "QToolButton:pressed { background: rgba(128,136,150,130); }")
             if key == "views":
                 b.clicked.connect(lambda _=False, b=b: self.views_menu.emit(b.mapToGlobal(b.rect().bottomLeft())))
             else:
@@ -2396,31 +2388,33 @@ class Viewport(TouchMixin, QOpenGLWidget):
             self._restyle_dims()
             self.update()
 
-    DIM_COLOR = (1.0, 0.24, 0.24)  # dimension labels (#ff3c3c) and the geometry they measure
+    REMOVED = (1.0, 0.24, 0.24)  # the pieces trim would take away
     PROJECTED = (0.85, 0.55, 1.0)  # model edges projected into the sketch
 
-    # kind -> (symbol, colour); colours group the kinds: orientation, relation, incidence, tangency
+    # kind -> symbol
     MARKS = {
-        "horizontal": ("H", (0.35, 0.65, 1.0)), "vertical": ("V", (0.35, 0.65, 1.0)),
-        "phorizontal": ("H", (0.35, 0.65, 1.0)), "pvertical": ("V", (0.35, 0.65, 1.0)),
-        "parallel": ("∥", (0.3, 0.85, 0.45)), "perpendicular": ("⊥", (0.3, 0.85, 0.45)),
-        "equal": ("=", (0.3, 0.85, 0.45)),
-        "coincident": ("●", (0.75, 0.5, 1.0)), "point_on_line": ("∈", (0.75, 0.5, 1.0)),
-        "point_on_circle": ("∈", (0.75, 0.5, 1.0)), "point_on_arc": ("∈", (0.75, 0.5, 1.0)),
-        "point_on_spline": ("∈", (0.75, 0.5, 1.0)),
-        "point_on_ellipse": ("∈", (0.75, 0.5, 1.0)),
-        "midpoint": ("M", (0.75, 0.5, 1.0)),
-        "tangent": ("T", (1.0, 0.65, 0.2)), "tangent_arcs": ("T", (1.0, 0.65, 0.2)),
-        "tangent_spline": ("T", (1.0, 0.65, 0.2)),
-        "touch_circle": ("T", (1.0, 0.65, 0.2)), "touch_arc": ("T", (1.0, 0.65, 0.2)),
-        "symmetry": ("⇋", (0.25, 0.85, 0.85)), "fixed": ("Fix", (0.7, 0.7, 0.7)),
-        "expression": ("ƒ", (1.0, 0.24, 0.24)),
-        "equal_radius": ("=R", (0.3, 0.85, 0.45)), "equal_radius_ca": ("=R", (0.3, 0.85, 0.45)),
-        "equal_radius_aa": ("=R", (0.3, 0.85, 0.45)),
+        "horizontal": "H", "vertical": "V",
+        "phorizontal": "H", "pvertical": "V",
+        "parallel": "∥", "perpendicular": "⊥",
+        "equal": "=",
+        "coincident": "●", "point_on_line": "∈",
+        "point_on_circle": "∈", "point_on_arc": "∈",
+        "point_on_spline": "∈",
+        "point_on_ellipse": "∈",
+        "midpoint": "M",
+        "tangent": "T", "tangent_arcs": "T",
+        "tangent_spline": "T",
+        "touch_circle": "T", "touch_arc": "T",
+        "symmetry": "⇋", "fixed": "Fix",
+        "expression": "ƒ",
+        "equal_radius": "=R", "equal_radius_ca": "=R",
+        "equal_radius_aa": "=R",
     }
 
-    def mark_color(self, kind: str):
-        return self.MARKS.get(kind, ("", self.DIM_COLOR))[1]
+    def lit_color(self):
+        """What a dimension or mark under the pointer (or picked) holds, and its border: the colour of what is
+        selected. Red is only for constraints that clash."""
+        return tuple(self.theme.sketch_select)
 
     def _mark_spots(self, cid, c):
         """Where constraint c's marks go: [(screen x, y)], beside the geometry it holds."""
@@ -2515,9 +2509,8 @@ class Viewport(TouchMixin, QOpenGLWidget):
             self._mark_labels.append(lbl)
         taken: dict = {}
         for lbl, (cid, kind, q) in zip(self._mark_labels, wanted):
-            symbol, color = self.MARKS[kind]
-            lbl.cid, lbl.color = cid, color
-            lbl.setText(symbol)
+            lbl.cid = cid
+            lbl.setText(self.MARKS[kind])
             lbl.setToolTip(f"{kind.replace('_', ' ')} (click to select, right-click to delete)")
             lbl.setAttribute(Qt.WA_TransparentForMouseEvents, not self.marks_clickable)
             lbl.adjustSize()
@@ -2535,6 +2528,12 @@ class Viewport(TouchMixin, QOpenGLWidget):
         self.dim_active = cid
         self._restyle_dims()
         self.update()
+
+    def restyle(self):
+        """The colours of what lies over the view, after a change of theme."""
+        self._restyle_dims()
+        for b in self.cube_buttons.values():
+            b.setIcon(icons.icon(b.property("drawn")))
 
     def _restyle_dims(self):
         for lbl in self._dim_labels + self._mark_labels:

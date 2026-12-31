@@ -16,7 +16,7 @@ import os
 import numpy as np
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage
-from PySide6.QtWidgets import QFileDialog, QMessageBox
+from PySide6.QtWidgets import QFileDialog
 
 from .tool_bar import Number
 
@@ -75,7 +75,7 @@ class ReferenceImagesMixin:
         try:
             im = load(path)
         except (OSError, ValueError) as e:
-            QMessageBox.warning(self, "Reference image", f"Can't use {os.path.basename(path)}: {e}.")
+            self.picks.tell("Reference image", f"Can't use {os.path.basename(path)}: {e}.")
             return
         v = self.view
         mid = v.sketch_uv(v.width() / 2, v.height() / 2) or (0.0, 0.0)

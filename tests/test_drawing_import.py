@@ -129,6 +129,7 @@ def w(qapp, monkeypatch):
     monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: warned.append(a[2]))
     from rcad.app import MainWindow
     win = MainWindow()
+    monkeypatch.setattr(win.picks, "tell", lambda title, text, wrong=True: warned.append(text))
     win.warned = warned
     return win
 

@@ -90,6 +90,7 @@ def test_import_in_the_app(qapp, monkeypatch, two_bodies, tmp_path):
     warned = []
     monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: warned.append(a[2]))
     w = MainWindow()
+    monkeypatch.setattr(w.picks, "tell", lambda title, text, wrong=True: warned.append(text))
     w.doc = plate()
     w.rebuild()
     w.refresh()

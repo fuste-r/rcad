@@ -25,7 +25,7 @@ import os
 
 import numpy as np
 from build123d import Face
-from PySide6.QtWidgets import QFileDialog, QMessageBox
+from PySide6.QtWidgets import QFileDialog
 
 from . import drive, imports, library, refs, picks
 from .kernel import COUPLINGS, EXPLODE_ALONG, JOINTS, Document, Feature, build_mesh, exploded_shape, interference
@@ -98,7 +98,7 @@ class Assembly:
         try:
             data = read_component(path)
         except ValueError as e:
-            QMessageBox.warning(self.win, "Insert component", str(e))
+            self.win.picks.tell("Insert component", str(e))
             return False
         f = Feature("component", os.path.splitext(data["name"])[0], imported=data)
         part = self.win.doc.part
@@ -502,8 +502,8 @@ class Assembly:
         found = interference(self.win.doc.part)
         names = dict(self.body_names())
         if not found:
-            QMessageBox.information(self.win, "Interference", "No bodies overlap." if self.win.doc.part is not None
-                                    and len(self.win.doc.part.solids()) > 1 else "There's only one body.")
+            self.win.picks.tell("Interference", "No bodies overlap." if self.win.doc.part is not None
+                                    and len(self.win.doc.part.solids()) > 1 else "There's only one body.", wrong=False)
             return found
         inch = getattr(self.win.unit, "name", "mm") == "in"
         lines = [f"{names[str(i)]} and {names[str(k)]}: "
@@ -512,5 +512,5 @@ class Assembly:
         self.win.view.sel_faces = set().union(*(self.win._body_faces(b) for i, k, _v in found for b in (i, k)))
         self.win.view.update()
         self.win._refresh_quick()
-        QMessageBox.information(self.win, "Interference", "These overlap:\n" + "\n".join(lines))
+        self.win.picks.tell("Interference", "These overlap:\n" + "\n".join(lines))
         return found

@@ -17,6 +17,9 @@ from .style import card
 
 READY, GO = "ready", "go"  # enough to go on with, but more could be added; all there is to pick
 SAY_MS = 7000  # how long a notice stays
+WIDEST = 860  # px: a longer text goes on more lines
+MOST_LINES = 7
+WRONG = "#ff8078"  # (as an error reads on the other cards)
 
 
 @dataclass(frozen=True)
@@ -83,6 +86,9 @@ class PickCard(QFrame):
         row = QHBoxLayout(self)
         row.setContentsMargins(14, 8, 8, 8)
         row.setSpacing(10)
+        self.sign = QLabel(self)  # a warning triangle, when something went wrong
+        self.sign.setPixmap(icons.icon("warning", WRONG, WRONG).pixmap(18, 18))
+        self.sign.hide()
         self.title = QLabel(self)
         self.title.setObjectName("title")
         self.text = QLabel(self)
@@ -94,7 +100,7 @@ class PickCard(QFrame):
         self.close_button.setIcon(icons.icon("cancel", "#ffffff", "#ffffff"))
         self.close_button.setToolTip("Never mind (Esc)")
         self.close_button.clicked.connect(self.close_card)
-        for w in (self.title, self.text, self.button, self.close_button):
+        for w in (self.sign, self.title, self.text, self.button, self.close_button):
             row.addWidget(w)
         for b in (self.button, self.close_button):
             b.setFocusPolicy(Qt.NoFocus)  # (the view keeps the keyboard)
@@ -128,6 +134,7 @@ class PickCard(QFrame):
                 return
         win._settle_session()
         self._timer.stop()
+        self.sign.hide()
         self.want, self.again, self._do = want, again, None
         # what can't be used here is no longer picked
         kinds = want.kinds
@@ -155,6 +162,7 @@ class PickCard(QFrame):
         unless it is to `stay` until it is closed or something else starts."""
         self.want = self.again = None
         self._do = do
+        self.sign.hide()
         self.title.setText(tool)
         self.text.setText(text)
         self.button.setText(button)
@@ -163,6 +171,23 @@ class PickCard(QFrame):
         if not stay:
             self._timer.start(SAY_MS)
         self.win.selector._refresh_quick()
+
+    def tell(self, title: str, text: str, wrong: bool = True) -> None:
+        """Say what went wrong (or, with wrong=False, what was found), instead of a message box: the work can
+        go on. It stays until it is closed, or the next change to the model."""
+        lines = text.strip().splitlines() or [""]
+        if len(lines) > MOST_LINES:
+            lines[MOST_LINES - 1:] = [f"… and {len(lines) - MOST_LINES + 1} more"]
+        if lines[0].partition(" ")[0].isalpha():  # (not a file's name)
+            lines[0] = lines[0][:1].upper() + lines[0][1:]
+        self.say(title, "\n".join(lines), stay=True)
+        self.sign.setVisible(wrong)
+        self._place()
+
+    def let_go(self):
+        """Something is being changed: what was told is over."""
+        if not self.asking:
+            self.close_card()
 
     def _show(self):
         self._sync_button()
@@ -229,11 +254,12 @@ class PickCard(QFrame):
         self.text.setWordWrap(False)
         self.text.setMinimumWidth(0)
         self.adjustSize()
-        if self.width() > p.width() - 24:  # (a narrow window: on more lines)
+        most = min(p.width() - 24, WIDEST)
+        if self.width() > most:  # (a narrow window, or a long text: on more lines)
             self.text.setWordWrap(True)
             rest = self.width() - self.text.width()
-            self.text.setMinimumWidth(max(p.width() - 24 - rest, 120))
-            self.resize(min(self.width(), p.width() - 24), self.sizeHint().height())
+            self.text.setMinimumWidth(max(most - rest, 120))
+            self.resize(min(self.width(), most), self.sizeHint().height())
             self.setFixedHeight(self.layout().heightForWidth(self.width()))
         else:
             self.setMinimumHeight(0)

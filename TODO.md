@@ -188,7 +188,7 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 - [x] A Home tab with the everyday tools; steps and constraints named in words (`step_rows.py`).
 - [x] A calmer 3D view, and a camera that glides.
 - [x] Tools that say what to pick, instead of a message box when nothing fits is selected (`picks.py`).
-- [ ] The remaining boxes ("Operation failed", Interference) as cards too.
+- [x] The remaining boxes (a step that failed, Interference, Sweep, files that can't be read) as cards too.
 - [x] Shortcut keys in the tooltips, and a search for tools by name (`tool_search.py`).
 - [x] A Cut tool (an extrude taken away), and which bodies an extrude joins or cuts (`merge_scope.py`).
 - [x] Unchecked boxes in the History and Items lists that can be seen in the light theme.
@@ -197,4 +197,4 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 - [x] Faster changes to parts of thousands of faces (`shape_cache.py`); a heavy mesh is offered simplified; slivers a
   cut leaves are pointed out.
 - [x] Settings, Variables, 2D drawing and the other windows in the same style (`windows.py`).
-- [ ] Drawn icons under the view cube; dimension and constraint marks in the shared colours.
+- [x] Drawn icons under the view cube; dimension and constraint marks in the shared colours.

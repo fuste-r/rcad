@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import numpy as np
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QMessageBox
 
 from . import datum, holes, kernel, merge_scope, patterns, refs, ribs, threads, picks
 from .kernel import MAX_TURNS, Document, Feature
@@ -159,7 +158,7 @@ class ModelTools:
             self.win.rebuild()
             self.win.view.extrude_op = "cut" if f.cut else "new" if f.new_body else "add"
             self.win.view.update()
-            QMessageBox.warning(self.win, "Operation failed", msg)
+            self.win.picks.tell("Put back as it was", msg)
             return
         self.win.view.extrude_op = op
         self.win.view.update()
@@ -1191,7 +1190,7 @@ class ModelTools:
             self.win._undo.pop()
             self.win.rebuild()
             self.win.view.set_post_value(prev)
-            QMessageBox.warning(self.win, "Operation failed", msg)
+            self.win.picks.tell("Put back as it was", msg)
         if f.kind == "fillet":
             f.result_edges = self._fillet_result_edges(f)
 
@@ -1399,12 +1398,13 @@ class ModelTools:
                     self.win.rebuild()
                     if idx in self.win.doc.errors:
                         # New size invalid: back to the pre-drag fillet.
+                        failed = self.win.doc.errors[idx]
                         f.value = float(self.win._fillet_mod_prev or f.value)
                         f.kind = self.win._fillet_mod_prev_kind or "fillet"
                         f.version += 1
                         self.win.rebuild()
                         f.result_edges = self._fillet_result_edges(f)
-                        QMessageBox.warning(self.win, f"Edit {kind}", "Reverted (it failed at the new size).")
+                        self.win.picks.tell("Put back as it was", failed)
                     else:
                         f.result_edges = self._fillet_result_edges(f)
                 else:

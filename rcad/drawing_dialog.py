@@ -799,7 +799,7 @@ class DrawingMixin:
     def open_drawing(self):
         self._settle_session()
         if self.doc.part is None:
-            QMessageBox.information(self, "2D drawing", "Make a part first: a drawing shows the model's views.")
+            self.picks.say("2D drawing", "Make a part first: a drawing shows the model's views.")
             return None
         getattr(self, "tutorial_note", lambda _n: None)("drawing")
         name = os.path.splitext(os.path.basename(self.path))[0] if self.path else "Untitled"
