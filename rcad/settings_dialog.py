@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout
                                QLabel, QPushButton, QSpinBox, QTableWidget, QTableWidgetItem, QTabWidget,
                                QVBoxLayout, QWidget)
 
-from . import shortcuts
+from . import shortcuts, windows
 from .units import UNITS
 
 WHERE = {"model": "Model", "sketch": "Sketch", "both": "Both"}
@@ -68,7 +68,8 @@ class SettingsDialog(QDialog):
         close = QDialogButtonBox(QDialogButtonBox.Close, self)
         close.rejected.connect(self.close)
         lay.addWidget(close)
-        self.resize(720, 560)
+        windows.dress(self)
+        self.resize(740, 560)
 
     # -- general
     def _general(self) -> QWidget:
@@ -93,8 +94,13 @@ class SettingsDialog(QDialog):
         form.addRow("Copy unsaved work every", self.autosave)
         note = QLabel("The copy is for recovery after a crash: rCad offers it in the corner of the view the next time it "
                       "starts, and in File → Recover unsaved work.", page)
-        note.setWordWrap(True)
-        form.addRow(note)
+        form.addRow("", windows.quiet(note))
+        form.setContentsMargins(4, 18, 4, 4)
+        form.setHorizontalSpacing(18)
+        form.setVerticalSpacing(12)
+        form.setFieldGrowthPolicy(QFormLayout.FieldsStayAtSizeHint)
+        for w in (self.theme, self.units, self.autosave):
+            w.setMinimumWidth(200)
         return page
 
     def _autosave_changed(self, minutes: int):
@@ -105,8 +111,9 @@ class SettingsDialog(QDialog):
     def _keys(self) -> QWidget:
         page = QWidget()
         lay = QVBoxLayout(page)
-        lay.addWidget(QLabel("Type a new key in the Key column: a letter, Shift+ a letter or Delete for the "
-                             "single keys; Ctrl+ (or Alt+) a key for the window's.", page))
+        lay.setContentsMargins(0, 14, 0, 0)
+        lay.addWidget(windows.quiet(QLabel("Double-click a key to change it: a letter, Shift+ a letter or Delete for the "
+                                           "single keys; Ctrl+ (or Alt+) a key for the window's.", page)))
         self.table = QTableWidget(0, 3, page)
         self.table.setHorizontalHeaderLabels(["Where", "What", "Key"])
         self.table.verticalHeader().hide()
@@ -142,8 +149,8 @@ class SettingsDialog(QDialog):
                         item.setFlags(item.flags() & ~Qt.ItemIsEditable)
                     item.setData(Qt.UserRole, ident)
                     self.table.setItem(r, c, item)
-            self.table.resizeColumnToContents(0)
-            self.table.resizeColumnToContents(2)
+            self.table.setColumnWidth(0, 80)
+            self.table.setColumnWidth(2, 104)
         finally:
             self._filling = False
 

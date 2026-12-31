@@ -16,6 +16,7 @@ from PySide6.QtGui import QFontDatabase, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QHBoxLayout, QLabel, QLineEdit,
                                QMessageBox, QPlainTextEdit, QPushButton, QVBoxLayout)
 
+from . import windows
 from .scripting import Model
 
 HELLO = ("Python, with the model at hand: add(bd.Box(20, 10, 5), \"Block\"), var(\"width\", 40), steps(), "
@@ -183,6 +184,7 @@ class ConsoleTool:
             b.clicked.connect(lambda _=False, s=slot: s())
             row.addWidget(b)
         lay.addLayout(row)
+        windows.dress(d)
         d.resize(760, 460)
         self.dialog = d
 
@@ -228,6 +230,7 @@ class ConsoleTool:
         buttons.accepted.connect(save)
         buttons.rejected.connect(d.reject)
         lay.addWidget(buttons)
+        windows.dress(d)
         d.resize(640, 420)
         d.title_edit, d.code_edit, d.save = title, text, save  # (for tests)
         d.show()

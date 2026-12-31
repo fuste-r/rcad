@@ -196,5 +196,5 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 - [x] A status bar that says what the mouse does now (`mouse_hints.py`).
 - [x] Faster changes to parts of thousands of faces (`shape_cache.py`); a heavy mesh is offered simplified; slivers a
   cut leaves are pointed out.
-- [ ] Settings, Variables, 2D drawing and the other windows in the same style.
+- [x] Settings, Variables, 2D drawing and the other windows in the same style (`windows.py`).
 - [ ] Drawn icons under the view cube; dimension and constraint marks in the shared colours.

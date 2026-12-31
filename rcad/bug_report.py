@@ -19,7 +19,7 @@ from PySide6.QtGui import QDesktopServices, QFontDatabase, QGuiApplication
 from PySide6.QtWidgets import (QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QToolButton,
                                QVBoxLayout)
 
-from . import errors
+from . import errors, windows
 from .about import SOURCE, commit, version
 from .style import card
 
@@ -165,8 +165,7 @@ class BugReport(QDialog):
         note = QLabel("Folders and file names are left out. Your project isn't included: if it helps to show the bug and "
                       "you're happy for anyone to see it, attach it to the issue yourself (zipped: GitHub doesn't take "
                       ".rcad files as they are).", self)
-        note.setWordWrap(True)
-        lay.addWidget(note)
+        lay.addWidget(windows.quiet(note))
         self.said = QLabel("", self)
         self.said.setWordWrap(True)
         self.said.hide()
@@ -187,7 +186,8 @@ class BugReport(QDialog):
             b.clicked.connect(lambda _=False, slot=slot: slot())
             row.addWidget(b)
         lay.addLayout(row)
-        self.resize(680, 620)
+        windows.dress(self, self.buttons["Open on GitHub"])
+        self.resize(680, 640)
         self.title.setFocus()
 
     def text(self) -> str:

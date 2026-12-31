@@ -42,7 +42,7 @@ from .sketch import end_direction, Sketch, SketchPlane, standard_plane
 from .sketch_editor import SketchEditor
 from .theme import apply_choice, CHOICES
 from .tool_bar import ToolSettingsBar
-from . import errors, icons, mouse_hints, shortcuts, sketch_face, picks
+from . import errors, icons, mouse_hints, shortcuts, sketch_face, picks, windows
 from .tool_search import ToolSearch
 from .ribbon import Ribbon
 from . import step_rows, style
@@ -882,7 +882,8 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
 
     def _restyle_panels(self, dark: bool):
         """The side panels, the settings bar and the tags over the view, in the theme's colours."""
-        self.setStyleSheet(style.sheet(dark))
+        self.setStyleSheet(style.sheet(dark) + windows.sheet(dark))
+        windows.recolour(self)
         step_rows.StepDelegate.quiet = QColor(style.ui(dark).sub)
         step_rows.CheckDelegate.colours = style.ui(dark)
         if self.mouse_hints is not None:

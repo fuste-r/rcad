@@ -11,7 +11,7 @@ from PySide6.QtGui import QFont, QFontDatabase
 from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QHBoxLayout, QLabel, QLineEdit,
                                QMessageBox, QPlainTextEdit, QVBoxLayout)
 
-from . import script_step
+from . import script_step, windows
 from .kernel import Feature
 
 
@@ -79,7 +79,7 @@ class ScriptTool:
         row.addWidget(self.op)
         lay.addLayout(row)
         self.note = QLabel(d)
-        self.note.setWordWrap(True)
+        windows.quiet(self.note)
         lay.addWidget(self.note)
         self.code = QPlainTextEdit(d)
         font = QFontDatabase.systemFont(QFontDatabase.FixedFont)
@@ -90,13 +90,14 @@ class ScriptTool:
         lay.addWidget(self.code, 1)
         self.error = QLabel(d)
         self.error.setWordWrap(True)
-        self.error.setStyleSheet("color: #d0453a")
+        self.error.setProperty("wrong", True)
         lay.addWidget(self.error)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel, d)
         buttons.button(QDialogButtonBox.Ok).setToolTip("Run the script and keep the step if it works")
         buttons.accepted.connect(self._ok)
         buttons.rejected.connect(d.reject)
         lay.addWidget(buttons)
+        windows.dress(d)
         d.resize(640, 460)
         self.dialog = d
 

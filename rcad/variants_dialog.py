@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from . import windows
 from .expression_eval import _evaluate_expression
 
 NONE = "No variant"
@@ -86,10 +87,11 @@ class VariantsTool:
         d.setWindowModality(Qt.NonModal)
         lay = QVBoxLayout(d)
         self.note = QLabel(d)
-        self.note.setWordWrap(True)
+        windows.quiet(self.note)
         lay.addWidget(self.note)
         self.table = QTableWidget(0, 1, d)
         self.table.verticalHeader().hide()
+        self.table.horizontalHeader().setStretchLastSection(True)
         self.table.itemChanged.connect(self._edited)
         self.table.setToolTip("A row a variant, a column a variable (mm, or degrees for angles). Type in a cell "
                               "to change it; the name renames the variant.")
@@ -108,7 +110,8 @@ class VariantsTool:
         close.clicked.connect(d.close)
         row.addWidget(close)
         lay.addLayout(row)
-        d.resize(640, 320)
+        windows.dress(d)
+        d.resize(640, 340)
         self.dialog = d
 
     def names(self) -> list[str]:
@@ -142,7 +145,7 @@ class VariantsTool:
             self.note.setText("There are no variables yet: Variables (Ctrl+Shift+V) makes them, and a variant is a "
                               "set of their values.")
         elif not doc.variants:
-            self.note.setText("No variants yet: set the variables, then ＋ Add keeps their values as a variant.")
+            self.note.setText("No variants yet: set the variables, then Add keeps their values as a variant.")
         else:
             now = f"Now: <b>{doc.variant}</b>." if doc.variant else "The variables aren't one of these now."
             self.note.setText(f"{now} The Variant list on the Variables bar switches between them.")
@@ -257,7 +260,7 @@ class VariantsTool:
         win = self.win
         doc = win.doc
         if not doc.variants:
-            QMessageBox.information(win, "Export each variant", "There are no variants yet (＋ Add makes one).")
+            QMessageBox.information(win, "Export each variant", "There are no variants yet (Add makes one).")
             return []
         if path is None:
             base = os.path.splitext(os.path.basename(win.path))[0] if win.path else "part"

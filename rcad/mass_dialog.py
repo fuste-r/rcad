@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from . import drawing, mass
+from . import drawing, mass, windows
 
 COLUMNS = ["Body", "Material", "Density g/cm³", "Volume", "Mass"]
 
@@ -120,7 +120,7 @@ class MassTool:
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.itemChanged.connect(self._edited)
         self.table.setToolTip("Type a body's own density (g/cm³) to use instead of its material's; clear it "
-                              "to go back to the material's. ✨ Material… sets the material.")
+                              "to go back to the material's. Material… sets the material.")
         lay.addWidget(self.table)
         self.total = QLabel(d)
         self.total.setTextInteractionFlags(Qt.TextSelectableByMouse)
@@ -142,7 +142,8 @@ class MassTool:
         close.clicked.connect(d.close)
         row.addWidget(close)
         lay.addLayout(row)
-        d.resize(620, 360)
+        windows.dress(d)
+        d.resize(620, 400)
         self.dialog = d
 
     def selected(self) -> list[int] | None:

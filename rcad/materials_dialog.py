@@ -5,8 +5,8 @@ to add, change and remove; each change is one undo step. A body whose material i
 and weighed as plastic."""
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QBrush, QColor
+from PySide6.QtCore import QSize, Qt
+from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QColorDialog,
     QDialog,
@@ -18,7 +18,23 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from . import windows
+
 COLUMNS = ["Name", "Colour", "Density g/cm³", "Shine 0–1", "See-through", "Bodies"]
+
+
+def swatch(colour: QColor) -> QIcon:
+    """A dab of the colour, for its cell."""
+    pix = QPixmap(64, 32)
+    pix.setDevicePixelRatio(2)
+    pix.fill(Qt.transparent)
+    p = QPainter(pix)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setPen(QColor(128, 128, 128, 120))
+    p.setBrush(colour)
+    p.drawRoundedRect(1, 1, 30, 14, 4, 4)
+    p.end()
+    return QIcon(pix)
 
 
 class MaterialsTool:
@@ -46,11 +62,13 @@ class MaterialsTool:
         d.setWindowModality(Qt.NonModal)
         lay = QVBoxLayout(d)
         self.note = QLabel(d)
-        self.note.setWordWrap(True)
+        windows.quiet(self.note)
         lay.addWidget(self.note)
         self.table = QTableWidget(0, len(COLUMNS), d)
         self.table.setHorizontalHeaderLabels(COLUMNS)
         self.table.verticalHeader().hide()
+        self.table.setIconSize(QSize(32, 16))
+        self.table.horizontalHeader().setStretchLastSection(True)
         self.table.itemChanged.connect(self._edited)
         self.table.cellDoubleClicked.connect(self._double_clicked)
         lay.addWidget(self.table)
@@ -68,7 +86,8 @@ class MaterialsTool:
         close.clicked.connect(d.close)
         row.addWidget(close)
         lay.addLayout(row)
-        d.resize(680, 300)
+        windows.dress(d)
+        d.resize(680, 340)
         self.dialog = d
 
     def used_by(self, key: str) -> list[int]:
@@ -86,7 +105,7 @@ class MaterialsTool:
                          QTableWidgetItem(f"{m['density']:g}"), QTableWidgetItem(f"{m['shine']:g}"),
                          QTableWidgetItem(""), QTableWidgetItem(str(len(self.used_by(key))))]
                 if m["color"]:
-                    cells[1].setBackground(QBrush(QColor.fromRgbF(*m["color"])))
+                    cells[1].setIcon(swatch(QColor.fromRgbF(*m["color"])))
                 cells[1].setToolTip("Double-click to pick the colour")
                 cells[4].setFlags((cells[4].flags() | Qt.ItemIsUserCheckable) & ~Qt.ItemIsEditable)
                 cells[4].setCheckState(Qt.Checked if m["clear"] else Qt.Unchecked)
@@ -98,10 +117,10 @@ class MaterialsTool:
             self.table.resizeColumnsToContents()
         finally:
             self._filling = False
-        self.note.setText("This project's own materials: ✨ Material… lists them under the built-in ones. Type in "
+        self.note.setText("This project's own materials: Material… lists them under the built-in ones. Type in "
                           "a cell to change it; double-click a colour to pick another." if mats else
-                          "No materials of this project's own yet: ＋ New makes one (its name, colour, density and "
-                          "shine), and ✨ Material… then lists it.")
+                          "No materials of this project's own yet: New makes one (its name, colour, density and "
+                          "shine), and Material… then lists it.")
 
     # -- changes (each one undo step)
     def _change(self, edit):

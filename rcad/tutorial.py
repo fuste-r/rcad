@@ -18,6 +18,7 @@ from PySide6.QtCore import QSettings, Qt, QTimer
 from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QFrame, QHBoxLayout, QLabel, QListWidget,
                                QListWidgetItem, QPushButton, QToolButton, QVBoxLayout, QWidget)
 
+from . import windows
 from .style import card
 
 CHECK_MS = 300  # how often the current step is checked
@@ -602,6 +603,7 @@ class TutorialPicker(QDialog):
                              "rCad, step by step.", self))
         self.list = QListWidget(self)
         self.list.setWordWrap(True)
+        self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.list.setSpacing(2)
         self.list.itemDoubleClicked.connect(lambda _i: self._start())
         lay.addWidget(self.list, 1)
@@ -610,8 +612,10 @@ class TutorialPicker(QDialog):
         buttons.accepted.connect(self._start)
         buttons.rejected.connect(self.reject)
         lay.addWidget(buttons)
+        self.start_button.setDefault(True)
+        windows.dress(self)
         self.fill()
-        self.resize(520, 560)
+        self.resize(560, 600)
 
     def fill(self):
         done = finished()

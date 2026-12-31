@@ -10,6 +10,8 @@ from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
 
+from . import windows
+
 PARTS = [  # (what, used for, licence, source)
     ("Qt 6 / Qt for Python (PySide6)", "the windows", "LGPL-3.0", "https://code.qt.io/cgit/pyside/pyside-setup.git"),
     ("Open CASCADE Technology", "the solid modelling", "LGPL-2.1 with the Open CASCADE exception",
@@ -89,7 +91,9 @@ def show_about(win) -> QDialog:
     close.clicked.connect(d.close)
     row.addWidget(close)
     lay.addLayout(row)
-    d.resize(560, 360)
+    windows.dress(d)
+    d.ensurePolished()
+    d.resize(600, max(d.layout().totalHeightForWidth(600), 360))  # (all of it, whatever the font)
     d.show()
     win.about_dialog = d
     return d

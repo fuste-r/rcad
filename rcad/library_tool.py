@@ -12,7 +12,7 @@ from __future__ import annotations
 import numpy as np
 from PySide6.QtWidgets import QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QLabel
 
-from . import imports, library, threads
+from . import imports, library, threads, windows
 from .assembly import GAP
 from .kernel import Feature
 
@@ -87,13 +87,14 @@ class LibraryTool:
         self.nut.setToolTip("For a hole that goes right through: the screw made long enough to reach")
         form.addRow(self.nut)
         self.where = QLabel(d)
-        self.where.setWordWrap(True)
+        windows.quiet(self.where)
         form.addRow(self.where)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel, d)
         buttons.button(QDialogButtonBox.Ok).setText("Insert")
         buttons.accepted.connect(self._ok)
         buttons.rejected.connect(d.reject)
         form.addRow(buttons)
+        windows.dress(d)
         self.dialog = d
 
     def _fitting(self) -> str | None:

@@ -9,11 +9,11 @@ from build123d import Compound
 import numpy as np
 from PySide6.QtCore import QPointF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFormLayout, QHBoxLayout,
-                               QLabel, QLineEdit, QListWidget, QMessageBox, QPlainTextEdit, QPushButton, QVBoxLayout,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFormLayout, QGridLayout, QHBoxLayout,
+                               QLabel, QLineEdit, QListWidget, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout,
                                QWidget)
 
-from . import construction, drawing, mass, threads as threads_mod
+from . import construction, drawing, mass, threads as threads_mod, windows
 from .kernel import exploded_solids
 
 VIEW_CHOICES = [("front", "Front"), ("top", "Top"), ("right", "Right"), ("left", "Left"), ("iso", "3D view")]
@@ -135,7 +135,6 @@ class DrawingDialog(QDialog):
         self.current = 0
         self._loading = False
         self.preview = SheetPreview(self)
-        side = QFormLayout()
         self.sheet_pick = QComboBox()
         add = QPushButton("＋")
         add.setToolTip("A new sheet (kept in the project)")
@@ -144,7 +143,7 @@ class DrawingDialog(QDialog):
         remove.setToolTip("Remove this sheet from the project")
         remove.clicked.connect(self.remove_sheet)
         for b in (add, remove):
-            b.setFixedWidth(34)
+            b.setFixedWidth(36)
         row = QHBoxLayout()
         row.addWidget(self.sheet_pick, 1)
         row.addWidget(add)
@@ -215,14 +214,14 @@ class DrawingDialog(QDialog):
         self.added.setMaximumHeight(90)
         self.added.currentRowChanged.connect(self._added_picked)
         drop = QPushButton("🗑")
-        drop.setFixedWidth(34)
+        drop.setFixedWidth(36)
         drop.setToolTip("Remove the picked dimension or detail")
         drop.clicked.connect(self.remove_added)
         self.preview.clicked.connect(self.on_paper_click)
         self.view_boxes = {key: QCheckBox(label) for key, label in VIEW_CHOICES}
         self.hidden = QCheckBox("Hidden lines (dashed)")
         self.dims = QCheckBox("Dimensions and hole sizes")
-        self.exploded = QCheckBox("Exploded (as 💥 Explode left it)")
+        self.exploded = QCheckBox("Exploded (as Explode left it)")
         self.exploded.setToolTip("Draw the bodies spread apart the way the model's exploded view has them")
         self.flat_box = QCheckBox("Flat pattern (sheet metal)")
         self.flat_box.setToolTip("The sheet metal part unfolded, beside the views: its outline, the bend lines "
@@ -231,75 +230,17 @@ class DrawingDialog(QDialog):
         self.parts_box = QCheckBox("Parts list and balloons")
         self.parts_box.setToolTip("A table of the parts (item, name, quantity, material, mass) above the title "
                                   "block, and a numbered balloon on the 3D view for each")
-        side.addRow("Sheet", row)
-        side.addRow("Title", self.title_edit)
-        side.addRow("Paper", self.paper)
-        side.addRow("Scale", self.scale)
-        side.addRow("Projection", self.projection)
-        views = QVBoxLayout()
-        for box in self.view_boxes.values():
-            views.addWidget(box)
-        side.addRow("Views", views)
-        side.addRow("Section", self.section)
-        cut_row = QHBoxLayout()
-        cut_row.addWidget(self.through, 1)
-        cut_row.addWidget(self.section_at)
-        side.addRow("Through", cut_row)
-        add_row = QHBoxLayout()
-        add_row.addWidget(self.add_dim)
-        add_row.addWidget(self.dim_kind)
-        side.addRow(add_row)
-        tol_row = QHBoxLayout()
-        tol_row.addWidget(self.tol_kind)
-        tol_row.addWidget(self.tol_text, 1)
-        side.addRow("Tolerance", tol_row)
-        mark_row = QHBoxLayout()
-        mark_row.addWidget(self.add_mark)
-        mark_row.addWidget(self.mark_kind, 1)
-        side.addRow(mark_row)
-        side.addRow("Symbol text", self.mark_text)
-        det_row = QHBoxLayout()
-        det_row.addWidget(self.add_detail)
-        det_row.addWidget(self.zoom)
-        side.addRow(det_row)
-        list_row = QHBoxLayout()
-        list_row.addWidget(self.added, 1)
-        list_row.addWidget(drop, 0, Qt.AlignTop)
-        side.addRow(list_row)
-        side.addRow(self.hidden)
-        side.addRow(self.dims)
-        side.addRow(self.exploded)
-        side.addRow(self.parts_box)
-        side.addRow(self.flat_box)
         self.centre_box = QCheckBox("Centre lines")
         self.centre_box.setToolTip("Chain lines across each round hole seen end on, and along each seen from the side")
-        side.addRow(self.centre_box)
         self.notes = QPlainTextEdit()
         self.notes.setPlaceholderText("Notes, a line each (numbered on the sheet): Break sharp edges…")
         self.notes.setFixedHeight(64)
         self.notes.setToolTip("General notes, at the bottom left of the sheet: material, finish, what isn't drawn")
-        side.addRow("Notes", self.notes)
-        self.status = QLabel("")
-        self.status.setWordWrap(True)
-        side.addRow(self.status)
-        save = QPushButton("💾 Save…")
-        save.setToolTip("Save the sheet as SVG, PDF or DXF")
-        save.clicked.connect(lambda: self.save())
-        close = QPushButton("Close")
-        close.clicked.connect(self.accept)
-        buttons = QHBoxLayout()
-        buttons.addWidget(save)
-        buttons.addWidget(close)
-        left = QVBoxLayout()
-        left.addLayout(side)
-        left.addStretch(1)
-        left.addLayout(buttons)
-        holder = QWidget()
-        holder.setLayout(left)
-        holder.setFixedWidth(300)
+        holder = self._side(row, drop)
         layout = QHBoxLayout(self)
         layout.addWidget(holder)
         layout.addWidget(self.preview, 1)
+        windows.dress(self, self.save_button)
         for w in (self.paper, self.scale, self.projection, self.section, self.through):
             w.currentIndexChanged.connect(self._edited)
         self.section_at.valueChanged.connect(self._edited)
@@ -313,6 +254,79 @@ class DrawingDialog(QDialog):
         self.sheet = None
         self._fill_pick()
         self.show_sheet(0)
+
+    def _side(self, sheets: QHBoxLayout, drop: QPushButton) -> QWidget:
+        """The settings beside the sheet, under headings; they scroll when the window is low, Save doesn't."""
+        side = QFormLayout()
+        side.setContentsMargins(0, 0, 10, 0)
+        side.setHorizontalSpacing(10)
+        side.setVerticalSpacing(7)
+        side.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+        for pick in (self.sheet_pick, self.paper, self.scale, self.projection, self.section, self.through, self.dim_kind,
+                     self.mark_kind, self.zoom, self.tol_kind):  # (as wide as there is room, not as their longest choice)
+            pick.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            pick.setMinimumContentsLength(4)
+            pick.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.section_at.setFixedWidth(96)
+
+        def beside(*widgets) -> QHBoxLayout:
+            row = QHBoxLayout()
+            row.setSpacing(7)
+            for w, stretch in widgets:
+                row.addWidget(w, stretch)
+            return row
+        sheets.setSpacing(7)
+        side.addRow(sheets)
+        side.addRow("Title", self.title_edit)
+        side.addRow("Paper", self.paper)
+        side.addRow("Scale", self.scale)
+        side.addRow("Projection", self.projection)
+        side.addRow(windows.heading("Views"))
+        views = QGridLayout()
+        views.setVerticalSpacing(7)
+        for k, box in enumerate(self.view_boxes.values()):
+            views.addWidget(box, k // 3, k % 3)
+        side.addRow(views)
+        side.addRow("Section", self.section)
+        side.addRow("Through", beside((self.through, 1), (self.section_at, 0)))
+        side.addRow(windows.heading("Show"))
+        for box in (self.hidden, self.dims, self.centre_box, self.parts_box, self.exploded, self.flat_box):
+            side.addRow(box)
+        side.addRow(windows.heading("Add to the sheet"))
+        for b in (self.add_dim, self.add_mark, self.add_detail):
+            b.setMinimumWidth(118)
+        side.addRow(beside((self.add_dim, 0), (self.dim_kind, 1)))
+        side.addRow(beside((self.add_mark, 0), (self.mark_kind, 1)))
+        side.addRow("Symbol text", self.mark_text)
+        side.addRow(beside((self.add_detail, 0), (self.zoom, 1)))
+        side.addRow(windows.heading("Added"))
+        added = beside((self.added, 1))
+        added.addWidget(drop, 0, Qt.AlignTop)
+        side.addRow(added)
+        side.addRow("Tolerance", beside((self.tol_kind, 1), (self.tol_text, 1)))
+        side.addRow(windows.heading("Notes"))
+        side.addRow(self.notes)
+        inside = QWidget()
+        inside.setLayout(side)
+        self.side_scroll = QScrollArea()
+        self.side_scroll.setWidgetResizable(True)
+        self.side_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.side_scroll.setWidget(inside)
+        self.status = windows.quiet(QLabel(""))
+        self.save_button = QPushButton("💾 Save…")
+        self.save_button.setToolTip("Save the sheet as SVG, PDF or DXF")
+        self.save_button.clicked.connect(lambda: self.save())
+        close = QPushButton("Close")
+        close.clicked.connect(self.accept)
+        left = QVBoxLayout()
+        left.setContentsMargins(0, 0, 0, 0)
+        left.addWidget(self.side_scroll, 1)
+        left.addWidget(self.status)
+        left.addLayout(beside((self.save_button, 1), (close, 1)))
+        holder = QWidget()
+        holder.setLayout(left)
+        holder.setFixedWidth(330)
+        return holder
 
     @property
     def shape(self):
