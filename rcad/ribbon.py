@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QMenu, 
 from . import icons
 
 PANEL_BIG = 4  # a panel with more tools than this shows them small, three to a column
-BIG, SMALL = 26, 18  # icon sizes
+BIG, SMALL = 28, 18  # icon sizes
 
 
 class Group:
@@ -83,7 +83,7 @@ class Ribbon(QWidget):
         head = QWidget(self)
         head.setObjectName("ribbonHead")
         self.head = QHBoxLayout(head)
-        self.head.setContentsMargins(6, 4, 8, 0)
+        self.head.setContentsMargins(6, 3, 8, 0)
         self.head.setSpacing(4)
         self.file_button = QToolButton(head)
         self.file_button.setObjectName("fileButton")
@@ -225,10 +225,8 @@ class Ribbon(QWidget):
         b.setProperty("big", big)
         b.ensurePolished()
         b.setMinimumWidth(max(b.sizeHint().width(), 54 if big else 0))  # (never squeezed to "Pa…rn")
-        if big:
-            b.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Expanding)
-        if a.menu() is not None:
-            b.setPopupMode(QToolButton.InstantPopup)
+        if a.menu() is not None:  # (a tool with choices of its own: the arrow opens them, unless they are all it has)
+            b.setPopupMode(QToolButton.MenuButtonPopup if a.property("split") else QToolButton.InstantPopup)
         b.installEventFilter(self)
         self._buttons.append(b)
         return b
@@ -245,9 +243,9 @@ class Ribbon(QWidget):
         col.setSpacing(0)
         if len(acts) <= (1 if small else PANEL_BIG):
             row = QHBoxLayout()
-            row.setSpacing(1)
+            row.setSpacing(2)
             for a in acts:
-                row.addWidget(self._button(a, True))
+                row.addWidget(self._button(a, True), 0, Qt.AlignVCenter)
             col.addLayout(row, 1)
         else:
             grid = QGridLayout()
@@ -269,7 +267,7 @@ class Ribbon(QWidget):
         """A tool at the right of every tab of the page (big when it has an icon)."""
         dress(action)
         b = self._button(action, True)
-        self.pages[page].layout().addWidget(b)
+        self.pages[page].layout().addWidget(b, 0, Qt.AlignVCenter)
         return b
 
     def add_widget(self, page: str, widget: QWidget):
@@ -342,6 +340,7 @@ class Ribbon(QWidget):
         h = self.body_height()
         self.stack.setFixedHeight(h)
         self.scroll.setFixedHeight(h + 2)
+        self.pinned.setFixedHeight(h)
 
     def _tab_changed(self, k: int):
         tabs = self.tabs_of.get(self.page, [])
@@ -423,53 +422,3 @@ class Ribbon(QWidget):
                     seen.add(id(a))
                 b.setIcon(ic)
         self.file_button.setIcon(icons.icon("menu"))
-
-
-def style_sheet(dark: bool) -> str:
-    """The ribbon's look in the light or dark theme."""
-    if dark:
-        head, body, line, text, hover, checked, tab = "#23252a", "#2d3036", "#3c4048", "#e3e5ea", "#3a3e46", "#2f5f9e", "#2d3036"
-        sub = "#9aa0aa"
-    else:
-        head, body, line, text, hover, checked, tab = "#e4e7ec", "#f7f8fa", "#d4d8de", "#24272d", "#e2e7f0", "#cfe0f7", "#f7f8fa"
-        sub = "#6b717b"
-    return f"""
-#ribbon {{ background: {head}; }}
-#ribbonHolder {{ background: {head}; border: none; padding: 0; spacing: 0; }}
-#ribbonHead {{ background: {head}; }}
-#ribbonBody {{ background: {body}; border-top: 1px solid {line}; border-bottom: 1px solid {line}; }}
-#ribbonBody QScrollArea, #ribbonBody QStackedWidget, #ribbonBody QStackedWidget > QWidget {{ background: transparent; }}
-#ribbonTabs::tab {{ background: transparent; color: {text}; padding: 6px 14px 7px 14px; border: none;
-    border-top-left-radius: 6px; border-top-right-radius: 6px; margin-right: 2px; }}
-#ribbonTabs::tab:selected {{ background: {tab}; font-weight: 600; }}
-#ribbonTabs::tab:hover:!selected {{ background: {hover}; }}
-#ribbon QToolButton {{ color: {text}; border: 1px solid transparent; border-radius: 6px; padding: 2px 5px; }}
-#ribbon QToolButton:hover {{ background: {hover}; }}
-#ribbon QToolButton:checked {{ background: {checked}; border-color: {checked}; }}
-#ribbon QToolButton[big="true"] {{ padding: 3px 6px 2px 6px; }}
-#ribbon QToolButton[hint="true"] {{ border: 2px solid #f0a030; background: {hover}; }}
-#ribbon QToolButton::menu-indicator {{ image: none; width: 0; }}
-#fileButton {{ font-weight: 600; padding: 4px 10px; }}
-#ribbonRule {{ color: {line}; }}
-#panelCaption {{ color: {sub}; font-size: 8pt; }}
-"""
-
-
-def panel_style(dark: bool) -> str:
-    """The window's docks (History, Items, constraints) and their lists."""
-    if dark:
-        bg, base, line, text, sub, sel, hover = "#2a2c31", "#23252a", "#3c4048", "#e3e5ea", "#9aa0aa", "#2f5f9e", "#33363d"
-    else:
-        bg, base, line, text, sub, sel, hover = "#eceef1", "#ffffff", "#d4d8de", "#24272d", "#6b717b", "#cfe0f7", "#eef2f8"
-    return f"""
-QMainWindow::separator {{ background: {line}; width: 1px; height: 1px; }}
-QDockWidget {{ color: {text}; font-weight: 600; }}
-QDockWidget::title {{ background: {bg}; padding: 6px 8px; border-bottom: 1px solid {line}; }}
-QDockWidget QListWidget, QDockWidget QTreeWidget {{ background: {base}; border: none; outline: none; }}
-QDockWidget QListWidget::item, QDockWidget QTreeWidget::item {{ padding: 3px 4px; border-radius: 4px; color: {text}; font-weight: 400; }}
-QDockWidget QListWidget::item:hover, QDockWidget QTreeWidget::item:hover {{ background: {hover}; }}
-QDockWidget QListWidget::item:selected, QDockWidget QTreeWidget::item:selected {{ background: {sel}; color: {text}; }}
-QTabBar#dockTabs::tab, QMainWindow > QTabBar::tab {{ padding: 5px 14px; }}
-QStatusBar {{ color: {sub}; }}
-#stepInfo {{ background: {bg}; color: {text}; border-top: 1px solid {line}; padding: 8px 10px; font-weight: 400; }}
-"""

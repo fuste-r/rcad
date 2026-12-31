@@ -113,7 +113,7 @@ def test_group_rename_fold_and_undo(w):
     editor.setText("Peg")
     QTest.keyClick(editor, Qt.Key_Return)
     QApplication.processEvents()
-    assert texts(w)[3] == "▾ 📁 Peg (2)" and texts(w)[4].startswith("    3: S2")
+    assert texts(w)[3] == "▾ 📁 Peg (2)" and texts(w)[4].startswith("    S2")
     assert w._row_of(4) == 5 and w._step_of(w.features.item(5)) == 4
     w.edit_feature(w.features.item(3))  # double-click: folded
     assert texts(w)[3] == "▸ 📁 Peg (2)" and w.features.item(4).isHidden() and w.features.item(5).isHidden()
@@ -121,7 +121,7 @@ def test_group_rename_fold_and_undo(w):
     w.undo()  # the rename
     assert w.doc.folders and next(iter(w.doc.folders.values()))["name"] == "Folder 1"
     w.undo()  # the grouping
-    assert w.doc.folders == {} and texts(w)[3].startswith("3: S2")
+    assert w.doc.folders == {} and texts(w)[3].startswith("S2")
     select(w, 0, 3)
     w.group_steps()
     assert w.doc.folders == {} and "next to each other" in w.statusBar().currentMessage()

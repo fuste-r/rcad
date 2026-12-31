@@ -13,18 +13,10 @@ from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QMenu, QToolButton, QWidget
 
 from . import icons
+from .style import QUICK
 
 # (label, slot, tooltip)
 Tool = tuple[str, Callable[[], None], str]
-
-STYLE = (
-    "#quickButtons { background: transparent; }"
-    "#quickButtons QToolButton { color: #ffffff; background: rgba(32,34,40,215); "
-    "  border: 1px solid rgba(255,255,255,45); border-radius: 13px; padding: 3px 10px 3px 8px; }"
-    "#quickButtons QToolButton:hover { background: rgba(70,110,200,230); }"
-    "#quickButtons QToolButton#delete:hover { background: rgba(200,60,60,230); }"
-    "#quickButtons QToolButton::menu-indicator { image: none; width: 0; }"
-)
 
 
 class QuickButtons(QFrame):
@@ -33,7 +25,7 @@ class QuickButtons(QFrame):
     def __init__(self, parent: QWidget):
         super().__init__(parent)
         self.setObjectName("quickButtons")
-        self.setStyleSheet(STYLE)
+        self.setStyleSheet(QUICK)
         self._layout = QHBoxLayout(self)
         self._layout.setContentsMargins(0, 0, 0, 0)
         self._layout.setSpacing(4)

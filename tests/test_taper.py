@@ -101,7 +101,7 @@ def test_the_extrude_bar_previews_a_taper(qapp, monkeypatch):
     assert not bar.tick.isEnabled() and "too steep" in w.doc.errors[1]  # the bar says why; ✓ is off
     bar.fields["taper"].setText("10")
     bar.finish()
-    assert w.features.item(1).text() == "1: Extrude auto (10 mm, taper 10°) of #0"
+    assert w.features.item(1).text() == "Extrude auto · 10 mm, taper 10° · from Sketch 1"
     w.edit_feature(w.features.item(1))
     assert bar.values()["taper"] == pytest.approx(10)
     bar.cancel()

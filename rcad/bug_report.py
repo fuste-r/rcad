@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, 
 
 from . import errors
 from .about import SOURCE, commit, version
-from .recovery_notice import card_style
+from .style import card
 
 NEW_ISSUE = SOURCE + "/issues/new"
 TEMPLATE = "bug_report.yml"  # in .github/ISSUE_TEMPLATE; the names below are its fields' ids
@@ -226,7 +226,7 @@ class BugNotice(QFrame):
     def __init__(self, parent, tool: "BugTool"):
         super().__init__(parent)
         self.setObjectName("bugNotice")
-        self.setStyleSheet(card_style("bugNotice"))
+        self.setStyleSheet(card("bugNotice"))
         box = QVBoxLayout(self)
         box.setContentsMargins(14, 8, 8, 8)
         box.setSpacing(2)

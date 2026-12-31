@@ -129,6 +129,21 @@ class Camera:
         return out
 
 
+def between(a: dict, b: dict, k: float) -> dict:
+    """The camera state a fraction k of the way from a to b: turned about one axis, zoomed evenly."""
+    ma, mb = (np.stack([np.asarray(s[n], float) for n in ("right", "up", "back")], axis=1) for s in (a, b))
+    turn = mb @ ma.T
+    ang = float(np.arccos(np.clip((np.trace(turn) - 1) / 2, -1.0, 1.0)))
+    axis = np.array([turn[2, 1] - turn[1, 2], turn[0, 2] - turn[2, 0], turn[1, 0] - turn[0, 1]])
+    if np.linalg.norm(axis) < 1e-6:  # no turn, or right round: about any axis that stays put
+        axis = np.linalg.svd(turn - np.eye(3))[2][-1]
+    axis = axis / np.linalg.norm(axis)
+    now = [_rot(ma[:, j], axis, ang * k) for j in range(3)]
+    target = np.asarray(a["target"], float) * (1 - k) + np.asarray(b["target"], float) * k
+    return {"target": target, "dist": float(a["dist"]) ** (1 - k) * float(b["dist"]) ** k,
+            "right": now[0], "up": now[1], "back": now[2]}
+
+
 def ray_triangles(origin, direction, tri: np.ndarray):
     """Möller–Trumbore against tri (M,3,3); returns (index, t) of the nearest hit or (None, None)."""
     e1, e2 = tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]

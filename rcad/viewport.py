@@ -7,12 +7,12 @@ import numpy as np
 from build123d import Vector
 from OpenGL import GL
 from PySide6.QtCore import QElapsedTimer, QRect, QRectF, QSettings, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QImage, QPainter
+from PySide6.QtGui import QColor, QFont, QGuiApplication, QImage, QPainter
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QRubberBand, QToolButton, QWidget
 
 from . import datum, display, gimbal, icons, navigation, viewcube
-from .camera import Camera, FOV_TAN, point_segment_dist, ray_plane, ray_triangles
+from .camera import between, Camera, FOV_TAN, point_segment_dist, ray_plane, ray_triangles
 from .kernel import MeshData
 from .sketch import Sketch
 from .theme import LIGHT, Theme
@@ -193,6 +193,7 @@ class Viewport(TouchMixin, QOpenGLWidget):
         self.sketch_sel: set[tuple[str, int]] = set()
         self.tool_sel: set[tuple[str, int]] = set()  # what a sketch tool has picked: drawn as if selected
         self.preview: list[np.ndarray] = []  # world-space polylines for rubber-banding
+        self.gliding = QGuiApplication.platformName() not in ("offscreen", "minimal")  # the camera glides
         saved = saved_planes()
         self.planes_on = saved.get("model", set(datum.PLANES))  # which of the Top, Front and Right reference planes are shown
         self._planes_back = set(datum.PLANES)  # those P brings back
@@ -727,6 +728,8 @@ class Viewport(TouchMixin, QOpenGLWidget):
         w, h = max(self.width(), 1), max(self.height(), 1)
         r = self.devicePixelRatio()
         GL.glViewport(0, 0, int(w * r), int(h * r))
+        if self.style != "hidden_lines":  # (whose faces are drawn in the background's one colour)
+            rendering.draw_backdrop(self, (self.theme.background_top, self.theme.background))
         view, proj = self.camera.matrices(w, h)
         GL.glMatrixMode(GL.GL_PROJECTION)
         GL.glLoadMatrixf(proj.T.astype(np.float32))
@@ -1282,6 +1285,8 @@ class Viewport(TouchMixin, QOpenGLWidget):
         if not keys:
             return
         t = self.theme
+        quiet = self.mesh is not None and len(self.mesh.verts) > 0  # there is a part to look at: planes step back
+        edge = tuple(0.4 * np.asarray(t.datum_edge) + 0.6 * np.asarray(t.background)) if quiet else tuple(t.datum_edge)
         GL.glDisable(GL.GL_LIGHTING)
         GL.glEnable(GL.GL_BLEND)
         GL.glBlendFuncSeparate(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA, GL.GL_ZERO, GL.GL_ONE)
@@ -1289,7 +1294,7 @@ class Viewport(TouchMixin, QOpenGLWidget):
         GL.glEnable(GL.GL_POLYGON_OFFSET_FILL)
         GL.glPolygonOffset(2.0, 4.0)  # a model face lying on a plane stays on top of it (the model's is 1, 1)
         for name in keys:
-            alpha = 0.2 if name == self.sel_plane else 0.14 if name == self.hover_plane else 0.07
+            alpha = 0.2 if name == self.sel_plane else 0.14 if name == self.hover_plane else 0.025 if quiet else 0.07
             GL.glColor4f(*t.datum_fill, alpha)
             GL.glBegin(GL.GL_QUADS)
             for p in self._corners(name):
@@ -1303,7 +1308,7 @@ class Viewport(TouchMixin, QOpenGLWidget):
         rest = [name for name in keys if name != self.sel_plane]
         GL.glLineWidth(1)
         draw_strips(gpu, [loop(name) for name in rest],
-                    [tuple(t.datum_hover if name == self.hover_plane else t.datum_edge) for name in rest])
+                    [tuple(t.datum_hover) if name == self.hover_plane else edge for name in rest])
         if self.sel_plane in keys:
             GL.glLineWidth(2)
             draw_strips(gpu, [loop(self.sel_plane)], [tuple(t.face_select)])
@@ -1363,7 +1368,6 @@ class Viewport(TouchMixin, QOpenGLWidget):
 
     def _sync_plane_labels(self):
         """Each plane's name inside its top-left corner; hidden when the plane is seen edge-on."""
-        color = "rgb({}, {}, {})".format(*(int(c * 255) for c in self.theme.datum_text))
         w, h = self.width(), self.height()
         keys = self.plane_keys() if self.style != "rendered" or self.sketch is not None else []
         for name in list(self._plane_labels):
@@ -1385,7 +1389,9 @@ class Viewport(TouchMixin, QOpenGLWidget):
             if facing < 0.2 or np.isnan(s).any():
                 lbl.hide()
                 continue
-            weight = 600 if name in (self.sel_plane, self.hover_plane) else 400
+            lit = name in (self.sel_plane, self.hover_plane)
+            weight = 600 if lit else 400
+            color = "rgba({}, {}, {}, {})".format(*(int(c * 255) for c in self.theme.datum_text), 255 if lit else 140)
             lbl.setStyleSheet(f"color: {color}; background: transparent; font-family: sans-serif;"
                               f" font-size: 11px; font-weight: {weight};")
             lbl.adjustSize()
@@ -1635,13 +1641,16 @@ class Viewport(TouchMixin, QOpenGLWidget):
                 GL.glVertex3f(*c)
             GL.glEnd()
         GL.glEnable(GL.GL_POINT_SMOOTH)
-        GL.glPointSize(10 * ratio)
+        GL.glEnable(GL.GL_BLEND)
+        GL.glBlendFuncSeparate(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA, GL.GL_ZERO, GL.GL_ONE)
+        GL.glPointSize(8 * ratio)
         GL.glBegin(GL.GL_POINTS)
         for name in viewcube.visible_corners(rot):
             GL.glColor3f(*(t.cube_hover if name == self.cube_hover else t.cube_edge))
             GL.glVertex3f(*(np.asarray(viewcube.CORNERS[name], float) * 1.025))
         GL.glEnd()
         GL.glDisable(GL.GL_POINT_SMOOTH)
+        GL.glDisable(GL.GL_BLEND)
         GL.glLineWidth(1)
         self._draw_cube_labels()
         GL.glEnable(GL.GL_LIGHTING)
@@ -1736,13 +1745,31 @@ class Viewport(TouchMixin, QOpenGLWidget):
     def swing_to(self, back, right, ms: int = 450):
         """Turn the camera smoothly (about the same target) until it looks along -back with right
         to the right."""
-        back = np.asarray(back, float) / np.linalg.norm(back)
-        up = np.cross(back, np.asarray(right, float))
-        up /= np.linalg.norm(up)
-        self._swing = (self.camera.back.copy(), self.camera.up.copy(), back, up, ms)
+        def turn():
+            self.camera.back = np.asarray(back, float) / np.linalg.norm(back)
+            self.camera.up = np.cross(self.camera.back, np.asarray(right, float))
+            self.camera._orthonormalize()
+        self._glide(turn, ms)
+
+    def glide(self, change, ms: int = 260):
+        """Move the camera as `change()` does, but smoothly from where it is now (at once where nobody
+        is watching: headless)."""
+        if self.gliding:
+            self._glide(change, ms)
+        else:
+            self.finish_swing()
+            change()
+            self.update()
+
+    def _glide(self, change, ms: int):
+        self.finish_swing()
+        start = self.camera.state()
+        change()
+        self._swing = (start, self.camera.state(), ms)
+        self.camera.set_state(start)
         if not hasattr(self, "_swing_timer"):
             self._swing_timer = QTimer(self)
-            self._swing_timer.setInterval(15)
+            self._swing_timer.setInterval(12)
             self._swing_timer.timeout.connect(self._swing_step)
             self._swing_clock = QElapsedTimer()
         self._swing_clock.start()
@@ -1751,21 +1778,20 @@ class Viewport(TouchMixin, QOpenGLWidget):
     def _swing_step(self, t: float | None = None):
         if getattr(self, "_swing", None) is None:
             return
-        b0, u0, b1, u1, ms = self._swing
+        a, b, ms = self._swing
         if t is None:
             t = min(1.0, self._swing_clock.elapsed() / max(ms, 1))
-        k = t * t * (3 - 2 * t)  # eased
-        self.camera.back = b0 + (b1 - b0) * k
-        self.camera.up = u0 + (u1 - u0) * k
-        if np.linalg.norm(self.camera.back) < 1e-6:
-            self.camera.back = b1.copy()
-        self.camera._orthonormalize()
+        self.camera.set_state(b if t >= 1.0 else between(a, b, t * t * (3 - 2 * t)))  # eased
         if t >= 1.0:
-            self.camera.back, self.camera.up = b1.copy(), u1.copy()
-            self.camera._orthonormalize()
             self._swing = None
             self._swing_timer.stop()
         self.update()
+
+    def stop_swing(self):
+        """Leave the camera where a swing in progress has brought it."""
+        if getattr(self, "_swing", None) is not None:
+            self._swing = None
+            self._swing_timer.stop()
 
     def finish_swing(self):
         """Go straight to where a swing in progress is heading."""
@@ -1773,17 +1799,19 @@ class Viewport(TouchMixin, QOpenGLWidget):
 
     def turn_view(self, axis: str, deg: float):
         """A quarter turn (or any) of the view about the screen's up or right axis, or a roll."""
-        self.camera.turn(axis, deg)
-        self.update()
+        self.glide(lambda: self.camera.turn(axis, deg))
 
     def _snap_view(self, face: str):
         normal, right = viewcube.view_for(face)
-        self.camera.look_at_plane(self.camera.target, normal, right)
-        self.update()
+        self.glide(lambda: self.camera.look_at_plane(self.camera.target, normal, right))
 
     # -- mouse
     def mousePressEvent(self, e):
         p = e.position()
+        if self.sketch is not None or viewcube.inside(p.x(), p.y(), self._cube_rect()):
+            self.finish_swing()
+        else:
+            self.stop_swing()  # (what is clicked is what is seen now)
         self.setFocus()
         if self.cheat_sheet is not None:
             self.cheat_sheet.hide()
@@ -2305,7 +2333,7 @@ class Viewport(TouchMixin, QOpenGLWidget):
         if self._press is not None and not self._dragged:
             p = e.position()
             if self._cube_press and double:
-                self.frame_all()  # double-click the cube: fit the model, looking the same way
+                self.glide(self.frame_all)  # double-click the cube: fit the model, looking the same way
             elif self._cube_press:
                 face = viewcube.pick(viewcube.rotation(self.camera), p.x(), p.y(), self._cube_rect())
                 if face:
@@ -2573,6 +2601,7 @@ class Viewport(TouchMixin, QOpenGLWidget):
             e.accept()
             self.update()
             return
+        self.finish_swing()
         steps = e.angleDelta().y() / 120 * (-1 if self.nav.reverse_wheel else 1)
         if self.nav.zoom_at_pointer:
             self.camera.zoom_at(steps, self._wheel_point(e.position().x(), e.position().y()))

@@ -181,3 +181,14 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 - [x] Keep which reference planes are shown, and Snap to model, between runs.
 - [x] Bug reports and About name the commit an installed build was made from.
 - [ ] Check on Windows whether another rCad is still running (recovery.py's `_alive` uses `os.kill(pid, 0)`, which means something else there), so its unsaved work isn't offered.
+
+## UI overhaul (branch ui-overhaul)
+
+- [x] One set of colours for every widget and card (`style.py`), light and dark.
+- [x] A Home tab with the everyday tools; steps and constraints named in words (`step_rows.py`).
+- [x] A calmer 3D view, and a camera that glides.
+- [ ] Tools that say what to pick, instead of a message box when nothing fits is selected.
+- [ ] Shortcut keys in the tooltips, and a search for tools by name.
+- [ ] A status bar that says what the mouse does now.
+- [ ] Settings, Variables, 2D drawing and the other windows in the same style.
+- [ ] Drawn icons under the view cube; dimension and constraint marks in the shared colours.

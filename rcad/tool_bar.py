@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QLineEdit, QMenu, QP
                                QWidget)
 
 from . import icons
+from .style import card
 from .units import Unit
 from .value_box import ANGLE_STEP, SCRUB_START_PX, NumberField
 
@@ -133,20 +134,10 @@ class ToolSettingsBar(QFrame):
         self._unit_fn = unit_fn
         self._variables_fn = variables_fn
         self.setObjectName("toolSettingsBar")
-        self.setStyleSheet(
-            "#toolSettingsBar { background: rgba(32,34,40,225); border-radius: 8px; }"
-            "#toolSettingsBar QLabel { color: #e8e8ec; }"
-            "#toolSettingsBar QLabel#title { font-weight: bold; }"
-            "#toolSettingsBar QLabel#error { color: #ff7070; }"
-            "#toolSettingsBar QPushButton { color: #ffffff; background: rgba(255,255,255,30); "
-            "  border: 1px solid rgba(255,255,255,60); border-radius: 4px; padding: 2px 8px; }"
-            "#toolSettingsBar QPushButton:hover { background: rgba(255,255,255,55); }"
-            "#toolSettingsBar QToolButton { color: #ffffff; font-size: 15px; border: none; padding: 2px 6px; }"
-            "#toolSettingsBar QToolButton:disabled { color: rgba(255,255,255,70); }"
-            "#toolSettingsBar QToolButton:hover { background: rgba(255,255,255,40); border-radius: 4px; }")
+        self.setStyleSheet(card("toolSettingsBar"))
         self._layout = QHBoxLayout(self)
-        self._layout.setContentsMargins(10, 6, 6, 6)
-        self._layout.setSpacing(6)
+        self._layout.setContentsMargins(14, 8, 8, 8)
+        self._layout.setSpacing(8)
         self.fields: dict[str, ScrubField] = {}
         self.choices: dict[str, tuple[QPushButton, Choice]] = {}
         self.words: dict[str, QLineEdit] = {}
@@ -227,8 +218,9 @@ class ToolSettingsBar(QFrame):
         self.error_label.hide()
         self._layout.addWidget(self.error_label)
         self.tick = QToolButton(self)
+        self.tick.setObjectName("primary")
         self.tick.setText("✓")
-        self.tick.setIcon(icons.icon("ok", WHITE, BLUE))
+        self.tick.setIcon(icons.icon("ok", WHITE, WHITE))
         self.tick.setIconSize(QSize(20, 20))
         self.tick.setToolTip("Done (Enter)")
         self.tick.clicked.connect(self.finish)

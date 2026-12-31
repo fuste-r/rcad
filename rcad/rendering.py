@@ -61,9 +61,10 @@ LIGHTS = [  # (camera-space direction toward the light, diffuse, specular)
 ]
 
 
-def draw_backdrop(view):
-    """A soft vertical gradient over the whole view (drawn first, behind everything)."""
-    top, bottom = BACKDROP["dark" if sum(view.theme.background) < 1.5 else "light"]
+def draw_backdrop(view, colours=None):
+    """A soft vertical gradient over the whole view (drawn first, behind everything): `colours` (top,
+    bottom), or the Rendered style's."""
+    top, bottom = colours or BACKDROP["dark" if sum(view.theme.background) < 1.5 else "light"]
     GL.glDisable(GL.GL_DEPTH_TEST)
     GL.glDisable(GL.GL_LIGHTING)
     GL.glMatrixMode(GL.GL_PROJECTION)

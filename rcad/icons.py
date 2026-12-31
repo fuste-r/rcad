@@ -49,6 +49,7 @@ ICONS: dict[str, str] = {
                  + _p("M9 9l6 6M15 9l-6 6", _A),
     "variants": _p("M4 6h7M4 12h7M4 18h7") + _c(17, 6, 2, _A) + _c(17, 12, 2) + _c(17, 18, 2),
     "mouse": _p("M8 9a4 4 0 0 1 8 0v6a4 4 0 0 1-8 0z") + _p("M12 5v4", _A),
+    "theme": _c(12, 12, 8) + _p("M12 4a8 8 0 0 1 0 16z", _AF),
     "menu": _p("M4 7h16M4 12h16M4 17h16"),
     # sketching on a plane
     "sketch_xy": _p("M3 15l9-5 9 5-9 5z") + _p("M10 14l6-9 2 1-6 9-2.5 1z", _A),
@@ -203,7 +204,7 @@ BY_TEXT = {
     "⟳ Sweep": "interference", "▶ Play": "play", "⌨ Script step…": "script",
     "🔩 Standard part…": "library", "⚙ Settings…": "settings", "⏸ Stop": "pause",
     "✏️ On XY (floor)": "sketch_xy", "✏️ On XZ (front)": "sketch_xz", "✏️ On YZ (side)": "sketch_yz",
-    "✏️ On selected face": "sketch_face", "✏️ Sketch on plane": "sketch_plane",
+    "✏️ Sketch": "sketch_face", "✏️ On selected face": "sketch_face", "✏️ Sketch on plane": "sketch_plane",
     "⇈ Extrude": "extrude", "⟳ Revolve": "revolve", "↝ Sweep": "sweep", "⌁ Loft": "loft",
     "▭ Sheet metal": "sheet", "⊓ Flange": "flange", "📄 Flat pattern…": "flat",
     "↕️ Push/Pull": "pushpull", "⊚ Hole": "hole", "◫ Shell": "shell", "▦ Pattern": "pattern",
@@ -323,7 +324,7 @@ def icon(name: str, fg: str | None = None, acc: str | None = None) -> QIcon:
 
 
 def colours_for(dark: bool) -> tuple[str, str]:
-    return ("#e3e5ea", "#5aa2f0") if dark else (FG, ACC)
+    return ("#e6e8ec", "#5b9bff") if dark else (FG, ACC)
 
 
 __all__ = ["ICONS", "BY_TEXT", "BY_KIND", "CHOICES", "icon", "label", "for_action", "set_colours", "colours_for"]

@@ -34,25 +34,25 @@ def test_themes_are_distinct():
 
 def test_default_follows_system_and_switch_persists(qapp):
     w = appmod.MainWindow()
-    assert w.theme_combo.currentText() == "System"
+    assert w.theme_actions["system"].isChecked()
     system_lightness = lightness(qapp)
     assert w.view.theme is (DARK if system_lightness < 128 else LIGHT)
 
-    w.theme_combo.setCurrentText("Dark")
+    w.theme_actions["dark"].trigger()
     assert w.view.theme is DARK and lightness(qapp) < 100
     assert QSettings("rcad", "rcad").value("theme") == "dark"
 
     w2 = appmod.MainWindow()  # a new window starts in the saved choice
-    assert w2.view.theme is DARK and w2.theme_combo.currentText() == "Dark"
+    assert w2.view.theme is DARK and w2.theme_actions["dark"].isChecked()
 
-    w2.theme_combo.setCurrentText("Light")
+    w2.theme_actions["light"].trigger()
     assert w2.view.theme is LIGHT and lightness(qapp) > 200
 
-    w2.theme_combo.setCurrentText("System")  # restores what the desktop provided
+    w2.theme_actions["system"].trigger()  # light or dark as the desktop is
     assert lightness(qapp) == system_lightness
     assert QSettings("rcad", "rcad").value("theme") == "system"
 
 
 def test_unknown_saved_theme_falls_back_to_system(qapp):
     QSettings("rcad", "rcad").setValue("theme", "neon")
-    assert appmod.MainWindow().theme_combo.currentText() == "System"
+    assert appmod.MainWindow().theme_actions["system"].isChecked()

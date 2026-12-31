@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QApplication, QLabel, QMessageBox, QToolButton
 
 from rcad import icons
 from rcad.app import MainWindow
+from rcad.style import DARK_UI, LIGHT_UI
 
 
 @pytest.fixture(scope="module")
@@ -44,7 +45,7 @@ def test_the_ribbon_has_a_tab_for_each_kind_of_tool(qapp, monkeypatch):
     w = _window(monkeypatch)
     rb = w.ribbon
     assert rb is w.tool_line and rb.page == "model"
-    assert rb.tabs_of["model"] == ["Sketch", "Create", "Modify", "Construct", "Assemble", "Inspect", "View", "Tools"]
+    assert rb.tabs_of["model"] == ["Home", "Create", "Modify", "Construct", "Assemble", "Inspect", "View", "Tools"]
     assert rb.tabs_of["sketch"] == ["Draw", "Constrain", "Modify", "Tools"]
     assert [rb.tab_bar.tabText(k) for k in range(rb.tab_bar.count())] == rb.tabs_of["model"]
     # each tool a button with its drawn icon and its name without the emoji (the menus keep the name)
@@ -78,7 +79,7 @@ def test_every_tool_has_a_drawn_icon(qapp, monkeypatch):
 
 def test_sketching_shows_the_sketch_tabs(qapp, monkeypatch):
     w = _window(monkeypatch)
-    _menu_action(w, "model", "Sketch", "XZ").trigger()
+    next(a for a in w.sketch_planes if "XZ" in a.text()).trigger()
     assert w.mode == "sketch" and w.tool_line.page == "sketch"
     assert w.ribbon.tabs_of["sketch"][0] == w.ribbon.current_tab() == "Draw"
     assert np.allclose(np.abs(w.sketch.plane.normal), (0, 1, 0))
@@ -128,10 +129,10 @@ def test_the_theme_recolours_the_icons_and_panels(qapp, monkeypatch):
     w.set_theme("light", save=False)
     b = _button(w, "model", "Create", "Extrude")
     light = b.icon().pixmap(24, 24).toImage()
-    assert "#ribbonBody" in w.styleSheet() and "#f7f8fa" in w.styleSheet()
+    assert "#ribbonBody" in w.styleSheet() and LIGHT_UI.panel in w.styleSheet()
     w.set_theme("dark", save=False)
     dark = b.icon().pixmap(24, 24).toImage()
-    assert light != dark and "#2d3036" in w.styleSheet()
+    assert light != dark and DARK_UI.panel in w.styleSheet()
     # the history's rows have their step's icon, and the picked step's details show under them
     w.new_sketch()
     w.sketch.add_rect(0, 0, 40, 30)
@@ -216,3 +217,37 @@ def test_the_sketch_tabs_fit_without_a_scrollbar(qapp, monkeypatch):
     qapp.processEvents()
     r._fit()
     assert not r.compact and tangent.toolButtonStyle() == Qt.ToolButtonTextBesideIcon
+
+
+def test_home_has_the_everyday_tools_and_sketch_picks_its_plane(qapp, monkeypatch):
+    w = _window(monkeypatch)
+    names = [a.iconText() for a in w.ribbon.groups[("model", "Home")].menu().actions() if a.text() and not a.isSeparator()]
+    assert names == ["Sketch", "Extrude", "Revolve", "Push/Pull", "Fillet", "Chamfer", "Hole", "Pattern", "Mirror step", "Plane"]
+    assert w.ribbon.current_tab() == "Home"
+    b = _button(w, "model", "Home", "Sketch")
+    assert b.popupMode() == QToolButton.MenuButtonPopup  # (the button sketches, its arrow picks the plane)
+    assert [a.text() for a in b.defaultAction().menu().actions()] == [a.text() for a in w.sketch_planes]
+    b.click()
+    assert w.mode == "sketch" and np.allclose(w.sketch.plane.normal, (0, 0, 1))
+
+
+def test_a_failed_step_is_drawn_in_red(qapp, monkeypatch):
+    """(The panel's style used to win over the row's own colour.)"""
+    from PySide6.QtGui import QColor
+    w = _window(monkeypatch)
+    w.set_theme("dark", save=False)
+    w.new_sketch()
+    w.sketch.add_rect(0, 0, 40, 30)
+    w.finish_sketch()
+    w.extrude()
+    w.tool_bar.finish()
+    w.features.resize(320, 300)
+
+    def reds():
+        img = w.features.viewport().grab(w.features.visualItemRect(w.features.item(1))).toImage()
+        cs = [QColor(img.pixel(x, y)) for x in range(60, img.width()) for y in range(img.height())]
+        return sum(c.red() > 150 and c.green() < 100 and c.blue() < 100 for c in cs)
+    assert reds() == 0
+    w.doc.errors[1] = "no good"
+    w.refresh()
+    assert reds() > 20

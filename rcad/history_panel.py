@@ -11,7 +11,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QListWidgetItem, QMenu
 
-from . import icons, sketch_face
+from . import icons, sketch_face, step_rows
 
 FOLDER = Qt.UserRole + 1
 ICON = Qt.UserRole + 2  # the row's icon (redrawn when the theme changes)
@@ -116,10 +116,13 @@ class HistoryPanelMixin:
         from html import escape
         f = self.doc.features[i]
         title = escape(f.name or f.kind.replace("_", " ").title())
-        lines = [f"<b>{title}</b> <span style='color:gray'>· step {i}</span>", escape(f.label(self.unit))]
+        lines = [f"<b>{title}</b> <span style='color:gray'>· step {i + 1}</span>", escape(step_rows.details(self.doc, i, self.unit))]
+        if not f.name and lines[1].startswith(title):  # (not its kind twice)
+            lines[1] = lines[1][len(title):].removeprefix(step_rows.SEP)
+        lines = [t for t in lines if t]
         built = [k for k in self.doc.uses(i) if k != i]
         if built:
-            names = ", ".join(escape(self.doc.features[k].name or f"{self.doc.features[k].kind} {k}") for k in built)
+            names = ", ".join(escape(step_rows.called(self.doc, k)) for k in built)
             lines.append(f"<span style='color:gray'>Built from</span> {names}")
         if i in self.doc.errors:
             lines.append(f"<span style='color:#d9534f'>⚠ {escape(self.doc.errors[i])}</span>")
@@ -132,9 +135,7 @@ class HistoryPanelMixin:
 
     def _step_item(self, i: int) -> QListWidgetItem:
         f, applied = self.doc.features[i], self.doc.applied
-        text = f"{i}: {f.label(self.unit)}"
-        if f.name and f.kind != "sketch":  # a step the user named
-            text = f"{i}: {f.name} — {f.label(self.unit)}"
+        text = step_rows.title(self.doc, i, self.unit)
         failed = self.doc.errors.get(i)
         off = not f.visible and f.kind != "sketch"  # switched off (a sketch only hides its curves)
         if failed:
@@ -198,8 +199,8 @@ class HistoryPanelMixin:
 
     def _marker_item(self) -> QListWidgetItem:
         n = self.doc.applied
-        item = QListWidgetItem("━━━━ rollback ━━━━" if n == len(self.doc.features)
-                               else f"━━━━ rolled back: {len(self.doc.features) - n} step(s) below ━━━━")
+        item = QListWidgetItem("▲ New steps go here ▲" if n == len(self.doc.features)
+                               else f"▲ Rolled back to here · {len(self.doc.features) - n} below not applied")
         item.setData(Qt.UserRole, None)
         item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsDragEnabled)
         item.setForeground(QColor(70, 130, 220))

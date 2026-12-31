@@ -66,7 +66,7 @@ def test_rebuilds_in_the_worker_match_and_steps_can_be_outlined(win):
     assert win.rebuild()
     doc = win.doc
     assert doc.errors == {} and doc.part.volume < BLOCK + PEG and len(doc.mesh.faces) == 13
-    assert win.features.item(2).text().startswith("2: Fillet")
+    assert win.features.item(2).text().startswith("Fillet")
     faces, edges = doc.step_outline(2)  # shapes fetched from the worker
     assert len(faces) == 1 and len(edges) == 4
     assert len(doc.step_outline(4)[0]) == 6

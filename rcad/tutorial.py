@@ -18,6 +18,8 @@ from PySide6.QtCore import QSettings, Qt, QTimer
 from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QFrame, QHBoxLayout, QLabel, QListWidget,
                                QListWidgetItem, QPushButton, QToolButton, QVBoxLayout, QWidget)
 
+from .style import card
+
 CHECK_MS = 300  # how often the current step is checked
 ADVANCE_MS = 900  # how long "Done" shows before the next step
 
@@ -189,7 +191,7 @@ FIRST = Tutorial("first", "A first part",
          lambda w, s: (sk := _sketch(w)) is not None and w.sketch_index >= s and bool(sk.circles),
          _count,
          tip="A sketch on a face moves with it: make the block taller and the circle stays on top.",
-         where="model/Sketch/On a face"),
+         where="model/Home/Sketch"),
     Step("Cut a hole",
          "<b>✓ Exit sketch</b>, click inside the circle and drag the arrow <i>down</i> into the part (in "
          "cuts, out adds). Type <b>-10</b> (down 10 mm) to go right through, then Enter.",
@@ -637,18 +639,8 @@ class TutorialCard(QFrame):
         super().__init__(parent)
         self.owner = owner
         self.setObjectName("tutorialCard")
-        self.setStyleSheet(
-            "#tutorialCard { background: rgba(28,30,36,235); border: 1px solid rgba(255,255,255,50);"
-            "  border-radius: 10px; }"
-            "#tutorialCard QLabel { color: #e8e8ec; }"
-            "#tutorialCard QLabel#count { color: #9aa0b0; font-size: 11px; }"
-            "#tutorialCard QLabel#title { font-weight: bold; font-size: 14px; }"
-            "#tutorialCard QLabel#tip { color: #aeb4c2; font-size: 11px; }"
-            "#tutorialCard QLabel#tick { color: #6fdc8c; font-weight: bold; }"
-            "#tutorialCard QPushButton { color: #ffffff; background: rgba(255,255,255,30);"
-            "  border: 1px solid rgba(255,255,255,60); border-radius: 4px; padding: 3px 10px; }"
-            "#tutorialCard QPushButton:hover { background: rgba(70,110,200,230); }"
-            "#tutorialCard QToolButton { color: #ffffff; border: none; padding: 0 4px; }")
+        self.setStyleSheet(card("tutorialCard") + "#tutorialCard QLabel#title { font-size: 14px; }"
+                           "#tutorialCard QLabel#tick { color: #6fdc8c; font-weight: bold; }")
         self.setFixedWidth(360)
         box = QVBoxLayout(self)
         box.setContentsMargins(14, 10, 10, 12)

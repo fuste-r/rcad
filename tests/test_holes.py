@@ -149,7 +149,7 @@ def test_the_hole_tool_in_the_settings_bar(qapp, monkeypatch):
     bar.finish()
     f = w.doc.features[2]
     assert f.hole["cb_depth"] == 2 and w._last_hole == ("M6", "cbore")
-    assert w.features.item(2).text() == "2: Hole M6 counterbored, through"
+    assert w.features.item(2).text() == "Hole M6 counterbored, through"
 
 
 def test_cancel_and_edit(qapp, monkeypatch):

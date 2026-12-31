@@ -64,6 +64,8 @@ class VariantsTool:
                 self.pick.addItem(name, name)
             self.pick.setCurrentIndex(max(self.pick.findData(doc.variant), 0))
             self.pick.setEnabled(bool(doc.variants))
+            if self.pick.parentWidget() is not None or not doc.variants:
+                self.pick.setVisible(bool(doc.variants))  # (nothing to pick from: out of the way)
             self.pick.blockSignals(False)
         if self.dialog is not None and self.dialog.isVisible():
             self._fill()

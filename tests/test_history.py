@@ -75,7 +75,7 @@ def test_the_panel_shows_failed_steps_in_red(qapp, monkeypatch):
     w.doc = history()
     w.rebuild()
     item = w.features.item(2)
-    assert item.text().startswith("⚠ 2:") and "too large" in item.text()
+    assert item.text().startswith("⚠ Fillet") and "too large" in item.text()
     assert item.foreground().color().red() > 200
     assert "failed and is skipped" in item.toolTip()
     assert not w.features.item(4).text().startswith("⚠")
@@ -180,7 +180,7 @@ def test_dragging_a_step_in_the_panel_reorders_the_history(qapp, monkeypatch):
     w = _panel(qapp, monkeypatch, fillet_radius=2.0)
     peg = w.doc.features[3]
     _drag(w, 3, 0)
-    assert w.doc.features[0] is peg and w.features.item(0).text().startswith("0: S2")
+    assert w.doc.features[0] is peg and w.features.item(0).text().startswith("S2")
     w.undo()
     assert w.doc.features[3].name == "S2"
 
@@ -193,7 +193,7 @@ def test_a_move_that_would_break_a_step_is_refused(qapp, monkeypatch):
     assert not w.move_feature(2, 0)  # the fillet before the block: no edge to round
     assert w.statusBar().currentMessage().startswith("Can't move it there: fillet would fail")
     assert [f.kind for f in w.doc.features] == ["sketch", "extrude", "fillet", "sketch", "extrude"]
-    assert w.doc.errors == {} and len(w._undo) == n and w.features.item(2).text().startswith("2: Fillet")
+    assert w.doc.errors == {} and len(w._undo) == n and w.features.item(2).text().startswith("Fillet")
     w.features.setCurrentRow(2)
     w.move_feature_by(1)  # down, past the peg's sketch: fine
     assert w.doc.features[3].kind == "fillet" and w.doc.errors == {}
@@ -210,7 +210,7 @@ def test_renaming_a_step_in_the_panel(qapp, monkeypatch):
     QTest.keyClick(editor, Qt.Key_Return)
     QApplication.processEvents()  # the item view closes its editor in a queued call
     assert w.doc.features[1].name == "Base block" and w.doc.features[1].visible
-    assert w.features.item(1).text().startswith("1: Base block — Extrude")
+    assert w.features.item(1).text().startswith("Base block · Extrude")
     w.undo()
     assert w.doc.features[1].name == ""
 
@@ -261,7 +261,7 @@ def test_the_marker_is_saved():
 def test_dragging_the_rollback_bar(qapp, monkeypatch):
     w = _panel(qapp, monkeypatch, fillet_radius=2.0)
     bar = w.features.item(5)
-    assert w._step_of(bar) is None and "rollback" in bar.text()
+    assert w._step_of(bar) is None and "New steps go here" in bar.text()
     _drag(w, 5, 2)  # up, to just after the block
     assert w.doc.applied == 2 and w.doc.part.volume == pytest.approx(BLOCK)
     assert "2 step" not in w.features.item(2).text() and w._step_of(w.features.item(2)) is None

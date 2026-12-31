@@ -160,7 +160,7 @@ def test_pattern_a_hole_from_its_wall(qapp, monkeypatch):
     assert not bar.fields["count"].is_valid()  # whole numbers only
     bar.fields["count"].setText("4")
     bar.finish()
-    assert w.features.item(3).text() == "3: Pattern 4 x 2 of #2"
+    assert w.features.item(3).text() == "Pattern 4 × 2 of Hole"
     w.edit_feature(w.features.item(3))
     w.tool_bar.fields["spacing"].setText("8")
     w.cancel()

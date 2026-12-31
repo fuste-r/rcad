@@ -5,7 +5,7 @@ import sys
 
 import numpy as np
 from PySide6.QtCore import QEvent, QSettings, QSize, Qt, QTimer
-from PySide6.QtGui import QAction, QActionGroup, QKeySequence, QShortcut, QSurfaceFormat
+from PySide6.QtGui import QAction, QActionGroup, QColor, QKeySequence, QShortcut, QSurfaceFormat
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -13,8 +13,11 @@ from PySide6.QtWidgets import (
     QDockWidget,
     QLabel,
     QListWidget,
+    QListWidgetItem,
     QMainWindow,
+    QMenu,
     QMessageBox,
+    QTabWidget,
     QToolBar,
     QToolButton,
     QVBoxLayout,
@@ -40,7 +43,8 @@ from .sketch_editor import SketchEditor
 from .theme import apply_choice, CHOICES
 from .tool_bar import ToolSettingsBar
 from . import errors, icons, sketch_face
-from .ribbon import Ribbon, panel_style, style_sheet
+from .ribbon import Ribbon
+from . import step_rows, style
 from .units import MM, UNITS
 from .rebuilding import RebuildMixin
 from .spline_tool import SplineTool
@@ -310,6 +314,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
         self.features.setSelectionMode(QAbstractItemView.ExtendedSelection)  # Shift/Ctrl-click to group
         self.features.model().rowsMoved.connect(self._rows_moved)
         self.features.setEditTriggers(QAbstractItemView.NoEditTriggers)  # rename_feature opens the editor
+        self.features.setItemDelegate(step_rows.StepDelegate(self.features))
         self.features.itemDelegate().closeEditor.connect(self._finish_rename)
         self._renaming = None  # row whose name is being edited in the panel
         self.step_actions = []
@@ -339,7 +344,8 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
         self.features.setWordWrap(True)
         self.features.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.features.setIconSize(QSize(18, 18))
-        self.features.setSpacing(1)
+        self.features.setSpacing(0)
+        self.features.setUniformItemSizes(False)
         self.step_info = QLabel()
         self.step_info.setObjectName("stepInfo")
         self.step_info.setWordWrap(True)
@@ -362,18 +368,28 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
         self.items_dock.setWidget(self._init_items_panel())
         self.addDockWidget(Qt.RightDockWidgetArea, self.items_dock)
         self.tabifyDockWidget(self.history_dock, self.items_dock)
+        self.setTabPosition(Qt.RightDockWidgetArea, QTabWidget.North)
+        for d in (self.history_dock, self.items_dock):  # (their tabs name them; a title bar only once pulled out)
+            bare_dock(d)
         self.history_dock.raise_()
         self.resizeDocks([self.history_dock], [320], Qt.Horizontal)
 
         self.constraints = QListWidget()
         self.constraints.itemDoubleClicked.connect(self.edit_constraint)
+        self.constraints.itemClicked.connect(self._constraint_clicked)
+        self.constraints.setIconSize(QSize(18, 18))
+        self.constraints.setItemDelegate(step_rows.StepDelegate(self.constraints))
         self.sketch_status = QLabel()
+        self.sketch_status.setObjectName("sketchStatus")
         holder = QWidget()
         lay = QVBoxLayout(holder)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
         lay.addWidget(self.sketch_status)
         lay.addWidget(self.constraints)
         self.constraint_dock = QDockWidget("Constraints", self)
         self.constraint_dock.setWidget(holder)
+        self.constraint_dock.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable)
         self.addDockWidget(Qt.RightDockWidgetArea, self.constraint_dock)
 
         self._build_actions()
@@ -501,11 +517,22 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
         self.unit_combo.setToolTip("Display and input units (geometry is stored in mm)")
         self.unit_combo.currentTextChanged.connect(self.set_units)
         rb.addWidget(self.unit_combo)
-        self.theme_combo = QComboBox()
-        self.theme_combo.addItems([n.title() for n in CHOICES])
-        self.theme_combo.setToolTip("The look: as the desktop has it, light or dark")
-        self.theme_combo.currentTextChanged.connect(lambda t: self.set_theme(t.lower()))
-        rb.addWidget(self.theme_combo)
+        self.theme_button = QToolButton()  # the look: as the desktop has it, light or dark
+        self.theme_button.setToolTip("Light or dark, or as the desktop has it")
+        self.theme_button.setProperty("icon_key", "theme")
+        self.theme_button.setAutoRaise(True)
+        self.theme_button.setPopupMode(QToolButton.InstantPopup)
+        looks, one = QMenu(self.theme_button), QActionGroup(self.theme_button)
+        self.theme_actions = {}
+        for name in CHOICES:
+            a = looks.addAction("As the desktop" if name == "system" else name.title(),
+                                lambda n=name: self.set_theme(n))
+            a.setCheckable(True)
+            one.addAction(a)
+            self.theme_actions[name] = a
+        self.theme_button.setMenu(looks)
+        rb.addWidget(self.theme_button)
+        rb._buttons.append(self.theme_button)
         self._build_nav_button(rb)
 
     def _build_tool_line(self):
@@ -522,16 +549,43 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
 
         def sketch_on(plane):
             return lambda _=False: (self.plane_combo.setCurrentText(plane), self.new_sketch())
-        line.add_group("model", "Sketch", [
+        self.sketch_action = act("✏️ Sketch", lambda: self.shortcut_sketch(), "Draw on the selected flat face or plane "
+                                 "(with nothing selected, on the floor); the arrow picks another plane")
+        planes = QMenu(self)
+        self.sketch_planes = [
             act("✏️ On XY (floor)", sketch_on("XY"), "Start a sketch on the XY plane"),
             act("✏️ On XZ (front)", sketch_on("XZ"), "Start a sketch on the XZ plane"),
             act("✏️ On YZ (side)", sketch_on("YZ"), "Start a sketch on the YZ plane"),
-            act("✏️ On selected face", sketch_on("Selected face"), "Start a sketch on the selected planar face"),
-        ])
+            act("✏️ On selected face", sketch_on("Selected face"), "Start a sketch on the selected planar face")]
+        for a in self.sketch_planes:
+            planes.addAction(a)
+        self.sketch_action.setMenu(planes)
+        self.sketch_action.setProperty("split", True)
+        # Home: what most parts are made with, in the order it is used; each is also on its own tab, with the
+        # rest of its kind
+        extrude = act("⇈ Extrude", self.extrude, "Extrude the selected (or last) sketch")
+        revolve = act("⟳ Revolve", self.revolve, "Revolve the selected (or last) sketch")
+        pushpull = act("↕️ Push/Pull", self.pushpull, "Move the selected face along its normal (a curved one out or in "
+                       "everywhere)")
+        fillet = act("◐ Fillet", self.fillet, "Round the selected edges")
+        chamfer = act("◺ Chamfer", self.chamfer, "Bevel the selected edges")
+        hole = act("⊚ Hole", self.hole, "A screw hole (ISO M2 to M12) where you clicked on the selected face")
+        shell = act("◫ Shell", self.shell, "Hollow the body out, leaving the selected faces open")
+        pattern = act("▦ Pattern", lambda: self.pattern(), "Repeat a step (the one that made the selected face, or "
+                      "the one picked in History) in a row, a grid or around an axis")
+        mirror = act("⇋ Mirror step", lambda: self.mirror_step(), "Mirror a step (the one that made the selected "
+                     "face, or the one picked in History) across a plane")
+        plane = act("▱ Plane", self.construct_plane, "A construction plane: offset from the selected plane or flat "
+                    "face, midway between two flat faces, or turned about a straight edge")
+        line.add_group("model", "Home", [
+            "Draw", self.sketch_action,
+            "Make", extrude, revolve,
+            "Shape", pushpull, fillet, chamfer, hole,
+            "Repeat", pattern, mirror,
+            "Guides", plane])
         line.add_group("model", "Create", [
             "Solid",
-            act("⇈ Extrude", self.extrude, "Extrude the selected (or last) sketch"),
-            act("⟳ Revolve", self.revolve, "Revolve the selected (or last) sketch"),
+            extrude, revolve,
             act("↝ Sweep", self.sweep, "Sweep a sketch profile along a sketch path"),
             act("⌁ Loft", self.loft, "Loft between sketch sections"),
             "Detail",
@@ -554,20 +608,12 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
         ])
         line.add_group("model", "Modify", [
             "Shape",
-            act("↕️ Push/Pull", self.pushpull, "Move the selected face along its normal (a curved one out or in "
-                "everywhere)"),
-            act("◐ Fillet", self.fillet, "Round the selected edges"),
-            act("◺ Chamfer", self.chamfer, "Bevel the selected edges"),
-            act("⊚ Hole", self.hole, "A screw hole (ISO M2 to M12) where you clicked on the selected face"),
-            act("◫ Shell", self.shell, "Hollow the body out, leaving the selected faces open"),
+            pushpull, fillet, chamfer, hole, shell,
             act("⇡ Thicken", self.thicken, "Grow the selected faces (flat or curved) by a thickness"),
             act("🔩 Thread", self.thread, "An ISO metric thread on the selected round face: outside on a "
                 "rod, inside a hole"),
             "Repeat",
-            act("▦ Pattern", lambda: self.pattern(), "Repeat a step (the one that made the selected face, or "
-                "the one picked in History) in a row, a grid or around an axis"),
-            act("⇋ Mirror step", lambda: self.mirror_step(), "Mirror a step (the one that made the selected "
-                "face, or the one picked in History) across a plane"),
+            pattern, mirror,
             "Faces",
             act("⇱ Offset face", self.offset_faces, "Move the selected faces (flat or curved) out or in; the faces "
                 "around them stretch to follow"),
@@ -593,8 +639,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
             act("🗑 Delete feature", self.delete_feature, "Delete the highlighted feature"),
         ])
         line.add_group("model", "Construct", [
-            act("▱ Plane", self.construct_plane, "A construction plane: offset from the selected plane or flat "
-                "face, midway between two flat faces, or turned about a straight edge"),
+            plane,
             act("⟋ Axis", self.construct_axis, "A construction axis: of a round edge or face, along a straight "
                 "edge, where two flat faces meet, or through the centres of two round edges"),
             act("✏️ Sketch on plane", lambda: self.sketch_on_step(), "Start a sketch on the selected "
@@ -622,7 +667,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
             "Manufacture", self.draft_action, self.overhang_action, self.thickness_action, self.clearance_action,
         ])
         line.add_group("model", "View", [
-            act("⛶ Fit", self.view.frame_all, "Fit the model in view (Home)"),
+            act("⛶ Fit", lambda: self.view.glide(self.view.frame_all), "Fit the model in view (Home)"),
             act("◧ Section", self.section_view, "Cut the model open on screen along a plane (the selected plane "
                 "or flat face, or XY, XZ, YZ); display only"),
             "Style", *styles,
@@ -737,7 +782,8 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
         for (page, _), b in line.groups.items():  # the model's tools preview too, under the pointer
             if page == "model":
                 for a in b.menu().actions():
-                    if a.text():
+                    if a.text() and not a.property("previewed"):  # (a tool can be on two tabs)
+                        a.setProperty("previewed", True)
                         a.hovered.connect(lambda a=a: self.hover_tool(a.text()))
         line.left.connect(lambda: self.hover_tool(""))
         self._region_anchor = None  # world centre of the highlighted region (set in _update_regions)
@@ -748,8 +794,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
         # a tag at the top of the view naming what is selected
         self.sel_tag = QLabel(self.view)
         self.sel_tag.setObjectName("selTag")
-        self.sel_tag.setStyleSheet("#selTag { color: #ffffff; background: rgba(32,34,40,200); "
-                                   "border-radius: 10px; padding: 2px 10px; }")
+        self.sel_tag.setStyleSheet(f"#selTag {{ {style.PILL} }}")
         self.sel_tag.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.sel_tag.hide()
         self.view.paint_hooks.append(self._place_tag)
@@ -791,16 +836,15 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
         self.ribbon.restyle()
         self._restyle_panels(dark)
         self.view._restyle_dims()  # (the sketch's marks read on the new background)
-        self.theme_combo.blockSignals(True)
-        self.theme_combo.setCurrentText(name.title())
-        self.theme_combo.blockSignals(False)
+        self.theme_actions[name].setChecked(True)
         if save:
             QSettings("rcad", "rcad").setValue("theme", name)
         self.view.update()
 
     def _restyle_panels(self, dark: bool):
         """The side panels, the settings bar and the tags over the view, in the theme's colours."""
-        self.setStyleSheet(style_sheet(dark) + panel_style(dark))
+        self.setStyleSheet(style.sheet(dark))
+        step_rows.StepDelegate.quiet = QColor(style.ui(dark).sub)
         refresh = getattr(self, "refresh_history_icons", None)
         if refresh is not None:
             refresh()
@@ -876,11 +920,31 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
             return
         sk = self.sketch
         for i, c in enumerate(sk.constraints):
-            self.constraints.addItem(f"{i}: {c.label(self.unit)}")
-        self.sketch_status.setText(f"{sk.status}  |  {len(sk.points)} points, {len(sk.lines)} lines, "
-                                   f"{len(sk.circles)} circles, {len(sk.arcs)} arcs"
-                                   + (f", {len(sk.splines)} splines" if sk.splines else "")
-                                   + (f", {len(sk.ellipses)} ellipses" if sk.ellipses else ""))
+            name = CONSTRAINT_LABELS.get(c.kind, c.kind.replace("_", " ").capitalize())
+            shown = c.label(self.unit).partition(" = ")[2]  # its size, and the formula if it has one
+            item = QListWidgetItem(name + (step_rows.SEP + shown if shown else ""))
+            key = icons.for_action(name)
+            if key:
+                item.setIcon(icons.icon(key))
+            item.setToolTip("Click to see what it holds; double-click to change its size; Delete removes it")
+            self.constraints.addItem(item)
+        self.sketch_status.setText(self._sketch_says(sk))
+
+    @staticmethod
+    def _sketch_says(sk: Sketch) -> str:
+        """How far the sketch is pinned down, and what is in it."""
+        free = sk.status.split(" ")[0] if sk.status.endswith("DOF") else ""
+        how = ("Fully defined" if sk.status == "fully constrained" else f"Can still move {free} way{'s' if free != '1' else ''}" if free
+               else sk.status[:1].upper() + sk.status[1:])
+        kinds = [(len(sk.lines), "line"), (len(sk.circles), "circle"), (len(sk.arcs), "arc"),
+                 (len(sk.splines), "spline"), (len(sk.ellipses), "ellipse")]
+        return "\n".join(t for t in (how, ", ".join(f"{n} {k}{'s' if n != 1 else ''}" for n, k in kinds if n)) if t)
+
+    def _constraint_clicked(self, item):
+        """A click on a constraint in the list lights up what it holds."""
+        i = self.constraints.row(item)
+        if self.view.sel_constraint != i:
+            self.select_constraint(i)
 
     @property
     def sketch(self) -> Sketch:
@@ -1110,12 +1174,14 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
         self.sketch_index = index
         self.set_mode("sketch")
         pl = self.sketch.plane
-        self.view.camera.look_at_plane(pl.origin, pl.normal, pl.xdir, max(self.view.camera.dist, 60))
+        self.view.glide(lambda: self.view.camera.look_at_plane(pl.origin, pl.normal, pl.xdir,
+                                                               max(self.view.camera.dist, 60)))
         self.sketch.solve()
         self.refresh()
 
     def finish_sketch(self):
         index = self.sketch_index
+        self.view.finish_swing()
         drop, face_on = self._leaving_sketch()
         self.set_mode("model")
         self._after_leaving_sketch(index, drop, face_on)
@@ -1336,6 +1402,15 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
         if f.kind == "loft":
             self._loft_session(f, "Edit loft", new=False)
             return
+
+def bare_dock(dock: QDockWidget):
+    """A dock without a title bar while it is in its place (it gets it back when floating)."""
+    none = QWidget(dock)
+    none.setFixedHeight(0)
+    dock.setTitleBarWidget(none)
+    dock.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable)
+    dock.topLevelChanged.connect(lambda out: dock.setTitleBarWidget(None if out else none))
+
 
 def _forward(holder: str, names: str):
     """The window's one-line calls to an object of its own: window.<name>(...) is

@@ -9,6 +9,8 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLabel
 
+from .style import PILL
+
 # (mode: "model" | "sketch" | "both", key as shown, what it does, action name on the window or None
 # when the key is handled elsewhere and only listed here)
 SHORTCUTS = [
@@ -198,8 +200,7 @@ class CheatSheet(QLabel):
     def __init__(self, parent):
         super().__init__(parent)
         self.setObjectName("cheatSheet")
-        self.setStyleSheet("#cheatSheet { color: #ffffff; background: rgba(32,34,40,235); "
-                           "border-radius: 10px; padding: 12px 16px; }")
+        self.setStyleSheet(f"#cheatSheet {{ {PILL} padding: 14px 18px; }}")
         self.setTextFormat(Qt.RichText)
         self.hide()
 
@@ -246,7 +247,7 @@ class ShortcutsMixin:
             else:
                 self.statusBar().showMessage("Select the sketch items to constrain first.", 5000)
         elif action == "fit":
-            self.view.frame_all()
+            self.view.glide(self.view.frame_all)
         else:
             getattr(self, action)()
         return True

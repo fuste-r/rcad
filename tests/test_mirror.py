@@ -154,7 +154,7 @@ def test_mirror_a_hole_from_its_wall(qapp, monkeypatch):
     bar._changed()
     assert bar.fields["offset"].value() == pytest.approx(15) and hole_centres(w.doc) == [(5, 5), (5, 25)]
     bar.finish()
-    assert w.features.item(3).text() == "3: Mirror #2 across XZ at 15 mm"
+    assert w.features.item(3).text() == "Mirror Hole across XZ at 15 mm"
     w.edit_feature(w.features.item(3))
     assert "plane" in w.tool_bar.choices and "count" not in w.tool_bar.fields  # the mirror's own settings
     w.tool_bar.fields["offset"].setText("10")
@@ -176,7 +176,7 @@ def test_mirror_a_step_across_the_selected_construction_plane(qapp, monkeypatch)
     assert f.pattern["plane"] == "ref" and f.datum_ref == 3 and not w.tool_bar.fields["offset"].isVisibleTo(w.tool_bar)
     w.tool_bar.finish()
     assert w.doc.errors == {} and hole_centres(w.doc) == [(5, 5), (35, 5)]
-    assert w.features.item(4).text() == "4: Mirror #2 across plane #3"
+    assert w.features.item(4).text() == "Mirror Hole across Plane 1"
 
 
 def test_body_mirror_and_move_offer_construction_steps(qapp, monkeypatch):

@@ -94,7 +94,7 @@ def test_import_in_the_app(qapp, monkeypatch, two_bodies, tmp_path):
     w.rebuild()
     w.refresh()
     assert w.import_file(two_bodies)
-    assert w.features.item(2).text() == "2: parts — Import parts.step (2 bodies)"
+    assert w.features.item(2).text() == "parts · Import parts.step (2 bodies)"
     assert w.doc.part.volume == pytest.approx(PLATE + PARTS) and w.dirty
     assert w.statusBar().currentMessage() == "Imported parts.step: 2 bodies."
     w.edit_feature(w.features.item(2))

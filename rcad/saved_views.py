@@ -39,7 +39,7 @@ class SavedViewsMixin:
         state = self.doc.views.get(name)
         if state is None:
             return
-        self.view.camera.set_state(state)
+        self.view.glide(lambda: self.view.camera.set_state(state))
         self.view.update()
         self.statusBar().showMessage(f"View “{name}”.", 3000)
 

@@ -237,7 +237,7 @@ def test_plane_from_a_face_then_sketch_on_it(qapp, monkeypatch):
     bar.fields["dist"].setText("15")
     bar._changed()
     bar.finish()
-    assert w.features.item(2).text() == "2: Plane 1 — Plane 15 mm from a face"
+    assert w.features.item(2).text() == "Plane 1 · Plane 15 mm from a face"
     assert w.view.construction_planes["#2"]["origin"][2] == pytest.approx(25)
     w.view.sel_plane = "#2"
     w._update_regions()
