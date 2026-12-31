@@ -236,8 +236,6 @@ def test_editing_a_move_reopens_its_values(qapp, quiet):
 
 
 def test_move_without_a_body_selected_explains(qapp, monkeypatch):
-    shown = []
-    monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: shown.append(a[2]))
     w = _window()
     w.move_bodies()
-    assert not w.tool_bar.active and shown and "double-click" in shown[0]
+    assert not w.tool_bar.active and w.picks.asking and w.picks.text.text() == "Click the bodies to move"

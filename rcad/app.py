@@ -42,7 +42,7 @@ from .sketch import end_direction, Sketch, SketchPlane, standard_plane
 from .sketch_editor import SketchEditor
 from .theme import apply_choice, CHOICES
 from .tool_bar import ToolSettingsBar
-from . import errors, icons, sketch_face
+from . import errors, icons, sketch_face, picks
 from .ribbon import Ribbon
 from . import step_rows, style
 from .units import MM, UNITS
@@ -299,6 +299,8 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
         self._face_click = None  # (face, world point) of the last click on a model face
         # Settings bar for the active feature tool; the feature previews live while it is open
         self.tool_bar = ToolSettingsBar(self.view, lambda: self.unit, lambda: self.doc.variables)
+        self.picks = picks.PickCard(self)  # what a tool needs picked before it can start (see picks)
+        self.tool_bar.active_changed.connect(lambda on: self.picks.close_card() if on else None)
         self._session = None  # {"feature", "new", "snapshot", "apply", "done"} while the bar edits a feature
         self._last_extrude = 10.0  # extrude starts at the last distance used
         self.view.sketch_mouse.connect(self.sketcher.on_sketch_mouse)
@@ -888,6 +890,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
     # ---- state / refresh
     def set_mode(self, mode):
         self._settle_session()
+        self.picks.close_card()
         if self.spline_tool.drawing and self.mode == "sketch":
             self.finish_spline()
         self.mirror_tool.finish()  # leaving the sketch keeps the mirror images shown
@@ -1149,12 +1152,12 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
         choice, on = self.plane_combo.currentText(), []
         if choice == "Selected face":
             if len(self.view.sel_faces) != 1:
-                QMessageBox.information(self, "Sketch on face", "Select exactly one planar face first.")
+                self.picks.ask("Sketch", "Click the flat face to draw on", picks.FLAT_FACE, self._sketch_on_selected_face)
                 return
             k = next(iter(self.view.sel_faces))
             info = self.doc.mesh.faces[k]
             if info.normal is None:
-                QMessageBox.information(self, "Sketch on face", "The selected face is not planar.")
+                self.picks.ask("Sketch", "A sketch needs a flat face: click one", picks.FLAT_FACE, self._sketch_on_selected_face)
                 return
             n = info.normal
             helper = np.array([0, 0, 1.0]) if abs(n[2]) < 0.9 else np.array([1.0, 0, 0])
@@ -1231,6 +1234,10 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
         if not self.cheat_sheet.isHidden():  # Esc closes the shortcut list first
             self.cheat_sheet.hide()
             return
+        if self.picks.asking:  # then what a tool was waiting for
+            self.picks.close_card()
+            return
+        self.picks.close_card()
         v = self.view
         nothing_picked = not (v.sel_faces or v.sel_edges or v.sel_verts or v.sel_plane)
         if self.isolated is not None and self.mode == "model" and self._session is None and nothing_picked:

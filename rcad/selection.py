@@ -40,6 +40,7 @@ class Selection:
         self._refresh_quick()
         self._refresh_tag()
         self.win.view.update()
+        self.win.picks.selection_changed()
 
     def _quick_spec(self):
         """(key, world anchor, likeliest tools, more tools, delete tool) for the selection, or None."""
@@ -247,7 +248,7 @@ class Selection:
         return None
 
     def _refresh_quick(self):
-        spec = self._quick_spec()
+        spec = None if self.win.picks.asking else self._quick_spec()  # (a tool is waiting: it isn't the time for others)
         if spec is None:
             self.win.quick.clear()
             return
@@ -313,8 +314,12 @@ class Selection:
             self.win.sketcher.click(x, y, mods)
             return
         v = self.win.view
-        multi = bool(mods & Qt.ControlModifier)
-        vertex, edge = v.pick_corner_or_edge(x, y)
+        ask = self.win.picks  # (a tool may be waiting for something: only that is picked)
+        multi = bool(mods & Qt.ControlModifier) or ask.several
+        vertex, edge = self._corner_or_edge(x, y)
+        if ask.takes("body") and ask.asking:
+            self._pick_body(v.pick_face(x, y), multi)
+            return
         if vertex is not None:  # a corner: picked on its own, or added to the selection with Ctrl
             if not multi:
                 self._clear_model_selection()
@@ -322,13 +327,15 @@ class Selection:
             v.sel_verts.symmetric_difference_update({vertex})
             self._update_regions()
             return
-        hit = None if edge is not None else self._pick_region(x, y)
+        hit = None if edge is not None or ask.asking else self._pick_region(x, y)
         face, t = (None, None) if edge is not None or hit is not None else v.pick_face_hit(x, y)
         if face is not None:  # where on the face: a hole goes there
             o, d = v.camera.ray(x, y, v.width(), v.height())
             self.win._face_click = (face, tuple(map(float, np.asarray(o) + t * np.asarray(d))))
+        if not ask.takes("face"):
+            face = None
         adding = hit is not None and self._picking_regions_of(hit[0])  # more regions for the same extrude
-        plane = None if edge is not None or hit is not None or face is not None else v.pick_plane(x, y)
+        plane = None if edge is not None or hit is not None or face is not None or not ask.takes("plane") else v.pick_plane(x, y)
         if plane is not None:  # a plane is picked on its own; clicking it again drops it
             again = plane == v.sel_plane
             self._clear_model_selection()
@@ -353,6 +360,25 @@ class Selection:
             self.win.mark_dirty()
         elif face is not None:
             v.sel_faces.symmetric_difference_update({face})
+        self._update_regions()
+
+    def _corner_or_edge(self, x, y) -> tuple[int | None, int | None]:
+        """The corner or edge under the pointer (a corner wins over its edges, near it), of those a waiting
+        tool can use."""
+        v, ask = self.win.view, self.win.picks
+        vertex, edge = v.pick_corner_or_edge(x, y) if ask.takes("corner") else (None, v.pick_edge(x, y))
+        return vertex, edge if ask.takes("edge") else None
+
+    def _pick_body(self, face: int | None, multi: bool):
+        """A click on a body while a tool asks for bodies: pick it, or drop it again."""
+        v, mesh = self.win.view, self.win.doc.mesh
+        if face is None or mesh is None:
+            return
+        body = self._body_faces(mesh.face_body[face])
+        had = body <= v.sel_faces
+        if not multi:
+            self._clear_model_selection()
+        v.sel_faces.difference_update(body) if had else v.sel_faces.update(body)
         self._update_regions()
 
     # -- selection shortcuts
@@ -402,6 +428,10 @@ class Selection:
             v.sketch_sel |= chain
             self._update_regions()
             return
+        ask = self.win.picks
+        if ask.asking and not (ask.takes("edge") and v.pick_edge(x, y) is not None):
+            return  # (its first click has picked the face or body)
+        add = add or ask.several
         mesh = self.win.doc.mesh
         body = None
         if mesh is not None:
@@ -614,6 +644,9 @@ class Selection:
         if self.win._session is not None:
             self.win._cancel_session()
             return "cancel tool"
+        if self.win.picks.asking:
+            self.win.picks.close_card()
+            return "cancel tool"
         if self.win.mode == "sketch":
             if self.win.pending is not None or self.win.mirror_tool.picking:
                 self.win.cancel()
@@ -705,12 +738,17 @@ class Selection:
                 self.win.hover_region = region
                 self._update_regions()
             return
-        vertex, edge = self.win.view.pick_corner_or_edge(x, y)  # a corner wins over its edges, near it
+        ask = self.win.picks  # (only what a waiting tool can use lights up)
+        vertex, edge = self._corner_or_edge(x, y)
         near = vertex is not None or edge is not None
-        hit = None if near else self._pick_region(x, y)
+        hit = None if near or ask.asking else self._pick_region(x, y)
         region = None if hit is None else hit[:2]
         face = None if near or hit is not None else self.win.view.pick_face(x, y)
         plane = None if near or hit is not None or face is not None else self.win.view.pick_plane(x, y)
+        if not (ask.takes("face") or ask.takes("body")):
+            face = None
+        if not ask.takes("plane"):
+            plane = None
         if plane != self.win.view.hover_plane:
             self.win.view.hover_plane = plane
             self.win.view.update()

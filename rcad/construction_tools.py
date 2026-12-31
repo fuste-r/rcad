@@ -3,9 +3,8 @@ and offered as the axis of patterns and revolves."""
 from __future__ import annotations
 
 import numpy as np
-from PySide6.QtWidgets import QMessageBox
 
-from . import construction, datum, refs
+from . import construction, datum, refs, picks
 from .kernel import Feature
 from .sketch import Sketch, SketchPlane
 from .tool_bar import Choice, Number
@@ -82,8 +81,8 @@ class ConstructionMixin:
         sigs, ref = [], -1
         if points:
             if len(points) != 3 or flat or curved or lines or rounds:
-                QMessageBox.information(self, "Plane", "A plane goes through exactly three points (Ctrl+click "
-                                        "corners to pick them).")
+                self.picks.ask("Plane", "A plane goes through three corners: click them", picks.Want(
+                    ("corner",), lambda win: picks.GO if len(win.view.sel_verts) == 3 else None, several=True), self.construct_plane)
                 return
             d, sigs = construction.new_plane("points"), [refs.vertex_signature(topo, p) for p in points]
         elif self.plane_step(key) is not None:
@@ -102,8 +101,9 @@ class ConstructionMixin:
                 base = next((name for name, (n, _) in construction.WORLD.items()
                              if abs(float(np.dot(n, line))) < 1e-6), None)
                 if base is None:
-                    QMessageBox.information(self, "Plane", "To turn a plane about this edge, also select the face "
-                                            "to turn it from (the edge runs along no world plane).")
+                    self.picks.ask("Plane", "Click the face to turn the plane from (this edge runs along no world plane)",
+                                   picks.Want(("face", "edge"), lambda win: picks.GO if picks.face_kinds(win) == ["PLANE"]
+                                              else None, several=True), self.construct_plane)
                     return
                 d = construction.new_plane("angle", base)
             sigs.append(refs.edge_signature(topo, lines[0]))
@@ -113,8 +113,8 @@ class ConstructionMixin:
         elif not (flat or curved or lines or rounds):
             d = construction.new_plane("offset", "XY")
         else:
-            QMessageBox.information(self, "Plane", "Select a plane or a flat face (an offset plane), two flat "
-                                    "faces (midway), or a straight edge (and the face to turn from), then Plane.")
+            self.picks.ask("Plane", "Click a flat face or plane (to offset), two flat faces (midway), a straight edge (to turn "
+                           "about) or three corners", picks.ANYTHING, self.construct_plane)
             return
         f = Feature("plane", self._count_name("plane"), datum=d, ref_sigs=sigs, datum_ref=ref)
         self._plane_session(f, "Plane", new=True)
@@ -128,7 +128,8 @@ class ConstructionMixin:
         if points and len(points) == 2 and not (flat or curved or lines or rounds):
             d, sigs = construction.new_axis("points"), [refs.vertex_signature(topo, p) for p in points]
         elif points:
-            QMessageBox.information(self, "Axis", "An axis goes through exactly two points (Ctrl+click corners).")
+            self.picks.ask("Axis", "An axis goes through two corners: click them", picks.Want(
+                ("corner",), lambda win: picks.GO if len(win.view.sel_verts) == 2 else None, several=True), self.construct_axis)
             return
         elif len(rounds) == 2 and not (flat or curved or lines):
             d, sigs = construction.new_axis("centres"), [refs.edge_signature(topo, e) for e in rounds]
@@ -141,8 +142,8 @@ class ConstructionMixin:
         elif len(flat) == 2 and not (curved or lines or rounds):
             d, sigs = construction.new_axis("faces"), [refs.face_signature(topo, f) for f in flat]
         else:
-            QMessageBox.information(self, "Axis", "Select a round edge or face, a straight edge, two flat faces "
-                                    "that meet, or two round edges (through their centres), then Axis.")
+            self.picks.ask("Axis", "Click a round face or edge, a straight edge, two flat faces that meet, or two corners",
+                           picks.ANYTHING, self.construct_axis)
             return
         self._axis_session(Feature("axis", self._count_name("axis"), datum=d, ref_sigs=sigs), "Axis", new=True)
 
@@ -183,11 +184,14 @@ class ConstructionMixin:
             i = self._current_step()
         f = self.doc.features[i] if i is not None and 0 <= i < len(self.doc.features) else None
         if f is None or f.kind != "plane":
-            QMessageBox.information(self, "Sketch", "Select a construction plane first.")
+            if self.plane_steps(self.doc.applied):
+                self.picks.ask("Sketch", "Click the construction plane to draw on", picks.CONSTRUCTION_PLANE, self.sketch_on_step)
+            else:
+                self.picks.say("Sketch on plane", "There is no construction plane yet.", "Plane", self.construct_plane)
             return
         at = (f.datum or {}).get("at")
         if i >= self.doc.applied or i in self.doc.errors or at is None:
-            QMessageBox.information(self, "Sketch", "That plane isn't built (it is rolled back or failed).")
+            self.picks.say("Sketch on plane", "That plane isn't built: it is rolled back or failed.")
             return
         plane = SketchPlane(*(tuple(map(float, at[k])) for k in ("origin", "xdir", "normal")))
         self.view.sel_plane = None

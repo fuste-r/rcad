@@ -233,6 +233,9 @@ class ShortcutsMixin:
         key = key_name(event)
         if key is None:
             return False
+        if key == "Enter" and self.picks.asking:
+            self.picks.go()
+            return True
         if key == "?":
             self.cheat_sheet.show_for(self.mode)
             return True

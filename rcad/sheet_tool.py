@@ -20,7 +20,7 @@ import os
 import numpy as np
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 
-from . import sheet_metal
+from . import sheet_metal, picks
 from .kernel import Feature
 from .tool_bar import Choice, Number
 
@@ -40,7 +40,8 @@ class SheetTool:
         win._settle_session()
         i = win.model_tools._sketch_for_extrude()
         if i is None or not win.doc.features[i].sketch.regions():
-            QMessageBox.information(win, "Sheet metal", "Draw the plate's outline in a sketch first (one closed shape).")
+            win.picks.say("Sheet metal", "Draw the plate's outline in a sketch first: one closed shape.", "Sketch",
+                          win.shortcut_sketch)
             return False
         sk = win.doc.features[i].sketch
         chosen = sorted(sk.selected_regions())
@@ -123,11 +124,11 @@ class SheetTool:
         win._settle_session()
         i = self.sheet_step()
         if i is None:
-            win.statusBar().showMessage("Make a sheet metal part first (▭ Sheet metal, from a sketch).", 6000)
+            win.picks.say("Flange", "Flanges go on a sheet metal part: make one from a sketch first.", "Sheet metal", win.sheet_metal)
             return False
         mids = self.picked_edges() if mids is None else [np.asarray(p, float) for p in mids]
         if not mids:
-            win.statusBar().showMessage("Select the straight edges of the sheet metal part to put flanges on.", 6000)
+            win.picks.ask("Flange", "Click the straight edges to bend flanges on", picks.EDGES, self.flange)
             return False
         f = win.doc.features[i]
         try:

@@ -6,7 +6,7 @@ import numpy as np
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QMessageBox
 
-from . import datum, holes, kernel, patterns, refs, ribs, threads
+from . import datum, holes, kernel, patterns, refs, ribs, threads, picks
 from .kernel import MAX_TURNS, Document, Feature
 from .sketch import Sketch
 from .sketch import FONTS
@@ -181,7 +181,7 @@ class ModelTools:
     def extrude(self):
         i = self._sketch_for_extrude()
         if i is None:
-            QMessageBox.information(self.win, "⇈", "Create a sketch with a closed profile first.")
+            self.win.picks.say("Extrude", "Draw a closed shape in a sketch first.", "Sketch", self.win.shortcut_sketch)
             return
         sk = self.win.doc.features[i].sketch
         if len(sk.separate_shapes()) > 1 and not sk.selected_regions():
@@ -199,7 +199,8 @@ class ModelTools:
     def _extrude_sketch(self, i: int):
         sk = self.win.doc.features[i].sketch
         if not sk.regions():
-            QMessageBox.information(self.win, "⇈", "The sketch has no closed profile.")
+            self.win.picks.say("Extrude", "The sketch has no closed shape: join its ends up first.",
+                               "Edit sketch", lambda: self.win.enter_sketch(i))
             return
         chosen = sorted(sk.selected_regions())
         profiles = [list(next(p for p in sk.selection if sk.region_at(*p) == r)) for r in chosen] or None
@@ -276,13 +277,14 @@ class ModelTools:
         face selected too: across that face's plane), or None (with a hint) if none are."""
         bodies, face = self._bodies_and_face()
         if kind == "combine" and bodies and (face is not None or len(bodies) < 2):
-            QMessageBox.information(self.win, "Combine", "Select two or more bodies: double-click one, then "
-                                                     "Ctrl+double-click the others (Ctrl+A selects all).")
+            self.win.picks.ask("Combine", "Click the bodies to combine", picks.TWO_BODIES, self.combine_bodies)
             return None
         if not bodies or (face is not None and kind == "move"):
             extra = "" if kind == "move" else " Select a flat face too to use its plane."
-            QMessageBox.information(self.win, kind.title(), "Select a body first: double-click it (Ctrl adds more), "
-                                                        "or Ctrl+A for all of them." + extra)
+            what = {"move": "move", "mirror": "mirror", "split": "cut in two", "combine": "combine"}[kind]
+            self.win.picks.ask(kind.title(), f"Click the bodies to {what}", picks.TWO_BODIES if kind == "combine" else picks.BODIES,
+                               {"move": self.move_bodies, "mirror": self.mirror_bodies, "split": self.split_bodies,
+                                "combine": self.combine_bodies}[kind])
             return None
         solids = self.win.doc.part.solids()
         sigs = [refs.body_signature(solids[b]) for b in bodies if b < len(solids)]
@@ -485,7 +487,7 @@ class ModelTools:
     def revolve(self):
         i = self._sketch_for_extrude()
         if i is None:
-            QMessageBox.information(self.win, "Revolve", "Create a sketch with a closed profile first.")
+            self.win.picks.say("Revolve", "Draw a closed shape in a sketch first.", "Sketch", self.win.shortcut_sketch)
             return
         sketch = self.win.doc.features[i].sketch
         if len(sketch.profile_faces()) > 1 and not sketch.selected_regions():
@@ -501,17 +503,17 @@ class ModelTools:
     def sweep(self):
         profile_ref = self._sketch_for_extrude()
         if profile_ref is None:
-            QMessageBox.information(self.win, "Sweep", "Create a sketch with one closed profile first.")
+            self.win.picks.say("Sweep", "Draw the shape to sweep in a sketch first.", "Sketch", self.win.shortcut_sketch)
             return
         profile = self.win.doc.features[profile_ref].sketch
         picked = [list(p) for p in profile.selection] or None
         if len(profile.profile_faces(picked)) != 1:
-            QMessageBox.information(self.win, "Sweep", "Sweep currently requires exactly one closed profile region.")
+            self.win.picks.say("Sweep", "The sketch to sweep needs exactly one closed shape (or one of its regions picked).")
             return
         paths = [(i, f"{i}: {f.name}") for i, f in enumerate(self.win.doc.features)
                  if f.kind == "sketch" and i != profile_ref and f.sketch.lines]
         if not paths:
-            QMessageBox.information(self.win, "Sweep", "Create another sketch with connected path lines first.")
+            self.win.picks.say("Sweep", "Draw the path to follow in another sketch: joined lines.", "Sketch", self.win.shortcut_sketch)
             return
         f = Feature("sweep", sketch_ref=profile_ref, path_ref=paths[0][0], profiles=picked)
         self._sweep_session(f, "Sweep", new=True)
@@ -542,7 +544,8 @@ class ModelTools:
     def loft(self):
         sections = self.loft_sections(self.win.doc.applied)
         if len(sections) < 2:
-            QMessageBox.information(self.win, "Loft", "Create at least two sketches with one closed profile each.")
+            self.win.picks.say("Loft", "Loft runs between two or more sketches, on different planes, with one closed shape each.",
+                               "Sketch", self.win.shortcut_sketch)
             return
         first = sections[0][0]
         plane = self.win.doc.features[first].sketch.plane
@@ -581,12 +584,12 @@ class ModelTools:
     def hole(self):
         """A screw hole in the selected planar face, where it was clicked (else its middle)."""
         if len(self.win.view.sel_faces) != 1:
-            QMessageBox.information(self.win, "Hole", "Select one flat face, clicking where the hole goes.")
+            self.win.picks.ask("Hole", "Click the flat face where the hole goes", picks.FLAT_FACE, self.hole)
             return
         face = next(iter(self.win.view.sel_faces))
         info = self.win.doc.mesh.faces[face]
         if info.normal is None:
-            QMessageBox.information(self.win, "Hole", "Holes go in flat faces.")
+            self.win.picks.ask("Hole", "Holes go in flat faces: click one where the hole goes", picks.FLAT_FACE, self.hole)
             return
         click = getattr(self.win, "_face_click", None)
         at = click[1] if click and click[0] == face else tuple(map(float, info.center))
@@ -627,11 +630,12 @@ class ModelTools:
                 step = self.win._current_step()
         if (step is None or not 0 <= step < len(self.win.doc.features)
                 or self.win.doc.features[step].kind in ("sketch", "plane", "axis")):
-            QMessageBox.information(self.win, title, "Select a face of the hole, cut or boss to repeat, or a hole's "
-                                    "rim (or pick its step in the History panel).")
+            self.win.picks.ask(title, "Click a face or rim of the hole, cut or boss to repeat (or pick its step in History)",
+                               picks.FACE_OR_RIM, self.pattern if title == "Pattern" else self.mirror_step)
             return None
         if step >= self.win.doc.applied:
-            QMessageBox.information(self.win, title, "That step is rolled back: roll forward past it first.")
+            self.win.picks.say(title, "That step is rolled back: roll forward past it first.", "Roll to end",
+                               lambda: self.win.roll_to(None))
             return None
         return step
 
@@ -666,7 +670,7 @@ class ModelTools:
         """Hollow out the body the selected faces are on, leaving them open."""
         sigs = self._picked_face_sigs()
         if not sigs:
-            QMessageBox.information(self.win, "Shell", "Select the faces to leave open (Ctrl+click for more).")
+            self.win.picks.ask("Shell", "Click the faces to leave open", picks.FACES, self.shell)
             return
         self.win._shell_session(Feature("shell", value=self.win._last_shell, ref_sigs=sigs), "Shell", new=True)
 
@@ -674,7 +678,7 @@ class ModelTools:
         """Grow the selected faces (flat or curved) by a thickness."""
         sigs = self._picked_face_sigs()
         if not sigs:
-            QMessageBox.information(self.win, "Thicken", "Select the faces to thicken (Ctrl+click for more).")
+            self.win.picks.ask("Thicken", "Click the faces to thicken", picks.FACES, self.thicken)
             return
         self.win._shell_session(Feature("thicken", value=self.win._last_shell, ref_sigs=sigs), "Thicken", new=True)
 
@@ -682,7 +686,7 @@ class ModelTools:
         """Move the selected faces (flat or curved) out or in, the faces around them following."""
         sigs = self._picked_face_sigs()
         if not sigs:
-            QMessageBox.information(self.win, "Offset face", "Select the faces to move (Ctrl+click for more).")
+            self.win.picks.ask("Offset face", "Click the faces to move", picks.FACES, self.offset_faces)
             return
         self.win._value_session(Feature("offset_face", value=1.0, ref_sigs=sigs), "Offset face", "Distance (+ out)",
                             new=True, lo=-1e5, hi=1e5, nonzero=True)
@@ -694,8 +698,7 @@ class ModelTools:
         faces = [k for k in self.win.view.sel_faces if m is not None and 0 <= k < len(m._face_shapes)]
         shape = m._face_shapes[faces[0]] if len(faces) == 1 else None
         if shape is None or shape.geom_type.name != "PLANE":
-            QMessageBox.information(self.win, "Tilt face", "Select one flat face (and, if you like, the edge of it "
-                                                       "to turn about).")
+            self.win.picks.ask("Tilt face", "Click the flat face to tilt", picks.FLAT_FACE, self.tilt_face)
             return
         mid = None
         for e in self.win.view.sel_edges:
@@ -703,7 +706,7 @@ class ModelTools:
                 mid = tuple(map(float, m.edges[e].mid))
         pivot = kernel.pivot_edge(shape, mid)
         if pivot is None:
-            QMessageBox.information(self.win, "Tilt face", "That face has no straight edge to turn about.")
+            self.win.picks.say("Tilt face", "That face has no straight edge to turn about.")
             return
         sigs = self._picked_face_sigs()
         f = Feature("tilt_face", value=5.0, ref_sigs=sigs, edges=[tuple(map(float, tuple(pivot @ 0.5)))])
@@ -777,12 +780,12 @@ class ModelTools:
         if start in rings:
             self.win.gimbal_for(f, "tilt", axis=rings[start][1], centre=rings[start][0])
 
-    def _one_flat_face_sigs(self, title: str, what: str):
+    def _one_flat_face_sigs(self, title: str, what: str, again):
         """Signatures of the one selected flat face, or None (after saying what to select)."""
         m = self.win.doc.mesh
         faces = [k for k in self.win.view.sel_faces if m is not None and 0 <= k < len(m._face_shapes)]
         if len(faces) != 1 or m._face_shapes[faces[0]].geom_type.name != "PLANE":
-            QMessageBox.information(self.win, title, f"Select one flat face ({what}).")
+            self.win.picks.ask(title, f"Click a flat face: {what}", picks.FLAT_FACE, again)
             return None
         return self._picked_face_sigs()
 
@@ -794,7 +797,7 @@ class ModelTools:
     def slide_face(self):
         """Slide the selected flat face across its plane, the boss it tops (or the pocket it floors)
         moving with it."""
-        sigs = self._one_flat_face_sigs("Slide face", "the top of a boss or the floor of a pocket")
+        sigs = self._one_flat_face_sigs("Slide face", "the top of a boss or the floor of a pocket", self.slide_face)
         if sigs:
             step = self.win.unit.snap * self.win.unit.mm * 5
             self._slide_session(Feature("slide_face", ref_sigs=sigs, offset=(step, 0.0, 0.0)), "Slide face", new=True)
@@ -841,7 +844,7 @@ class ModelTools:
 
     def curve_face(self):
         """Replace the selected flat face with a dome or a barrel through its farthest points."""
-        sigs = self._one_flat_face_sigs("Curve face", "the one to make curved")
+        sigs = self._one_flat_face_sigs("Curve face", "the one to make curved", self.curve_face)
         if sigs:
             m = self.win.doc.mesh
             face = m._face_shapes[next(k for k in self.win.view.sel_faces if 0 <= k < len(m._face_shapes))]
@@ -874,9 +877,10 @@ class ModelTools:
         flat = [k for k in faces if m._face_shapes[k].geom_type.name == "PLANE"]
         planes = self.plane_steps(self.win.doc.applied)
         if len(flat) != len(faces) or not 1 <= len(flat) <= 2 or (len(flat) == 1 and not planes):
-            QMessageBox.information(self.win, "Flush", "Select two flat faces: the one to move and the one to line it "
-                                                   "up with (or one face, with a construction plane to line it "
-                                                   "up with).")
+            self.win.picks.ask("Flush face", "Click the flat face to move, then the one to line it up with", picks.Want(
+                ("face",), lambda win: None if set(picks.face_kinds(win)) != {"PLANE"} else picks.GO
+                if len(picks.faces(win)) == 2 else picks.READY if len(picks.faces(win)) == 1 and planes else None,
+                several=True), self.flush_face)
             return
         topo = refs.Topology(self.win.doc.part)
         sigs = [refs.face_signature(topo, m._face_shapes[k]) for k in flat]
@@ -911,8 +915,8 @@ class ModelTools:
         """Remove the selected faces; the faces around them extend to close the gap."""
         sigs = self._picked_face_sigs()
         if not sigs:
-            QMessageBox.information(self.win, "Delete face", "Select the faces to remove, e.g. all of a fillet's or "
-                                                         "a hole's faces (Ctrl+click for more).")
+            self.win.picks.ask("Delete face", "Click the faces to remove: all of a fillet's or a hole's, say", picks.FACES,
+                               self.delete_faces)
             return
         self.win._clear_model_selection()  # they are gone once it's done
         self.win._begin_session("Delete face", [], Feature("delete_face", ref_sigs=sigs), True, lambda f, v: None)
@@ -928,8 +932,7 @@ class ModelTools:
             faces = [k for k in self._faces_by_edges() if m._face_shapes[k].geom_type.name == "CYLINDER"]
         shape = m._face_shapes[faces[0]] if len(faces) == 1 else None
         if shape is None or shape.geom_type.name != "CYLINDER":
-            QMessageBox.information(self.win, "Thread", "Select one round face (the outside of a rod or the "
-                                                    "wall of a hole), or its rim.")
+            self.win.picks.ask("Thread", "Click the outside of a rod or the wall of a hole (or its rim)", picks.ROUND, self.thread)
             return
         size = threads.default_size(shape)
         sig = refs.face_signature(refs.Topology(self.win.doc.part), shape)
@@ -961,8 +964,8 @@ class ModelTools:
         i = row if row is not None and feats[row].kind == "sketch" else next(
             (k for k in range(len(feats) - 1, -1, -1) if feats[k].kind == "sketch"), None)
         if i is None or not feats[i].sketch.lines or self.win.doc.part is None:
-            QMessageBox.information(self.win, "Rib", "Draw the rib as a line in a sketch across the part (from "
-                                    "wall to wall, or across an inside corner), then Rib.")
+            self.win.picks.say("Rib", "Draw the rib as a line in a sketch across the part: wall to wall, or across an inside "
+                               "corner.", "Sketch", self.win.shortcut_sketch)
             return
         self._rib_session(Feature("rib", sketch_ref=i, value=self.win._last_rib), "Rib", new=True)
 
@@ -986,8 +989,8 @@ class ModelTools:
         shape = m._face_shapes[faces[0]] if len(faces) == 1 else None
         kind = shape.geom_type.name if shape is not None else ""
         if kind not in ("PLANE", "CYLINDER") or kind == "CYLINDER" and not threads.Round(shape).external:
-            QMessageBox.information(self.win, "Lettering", "Select one flat face, or the outside of a rod, for the "
-                                    "letters.")
+            self.win.picks.ask("Lettering", "Click a flat face, or the outside of a rod, for the letters", picks.FLAT_OR_ROUND,
+                               self.lettering)
             return
         sig = refs.face_signature(refs.Topology(self.win.doc.part), shape)
         t = {**ribs.new_lettering(), **self.win._last_lettering}
@@ -1029,7 +1032,7 @@ class ModelTools:
         """Push or pull the selected face: a flat one moves along its normal (the sides follow); a
         curved one moves out or in along its normal everywhere (an Offset face step)."""
         if len(self.win.view.sel_faces) != 1:
-            QMessageBox.information(self.win, "↕️", "Select exactly one face.")
+            self.win.picks.ask("Push/Pull", "Click the face to push or pull", picks.ONE_FACE, self.pushpull)
             return
         info = self.win.doc.mesh.faces[next(iter(self.win.view.sel_faces))]
         if info.normal is None:
@@ -1395,7 +1398,8 @@ class ModelTools:
 
     def _edge_feature(self, kind):
         if not self.win.view.sel_edges:
-            QMessageBox.information(self.win, kind.title(), "Select one or more edges first (Ctrl+click for several).")
+            self.win.picks.ask(kind.title(), f"Click the edges to {'round' if kind == 'fillet' else 'bevel'}", picks.EDGES,
+                               self.fillet if kind == "fillet" else self.chamfer)
             return
         mids = [tuple(map(float, self.win.doc.mesh.edges[i].mid)) for i in sorted(self.win.view.sel_edges)]
         dirs = self._fillet_edge_dirs(mids) if kind == "fillet" else []

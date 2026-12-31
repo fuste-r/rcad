@@ -27,7 +27,7 @@ import numpy as np
 from build123d import Face
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 
-from . import drive, imports, library, refs
+from . import drive, imports, library, refs, picks
 from .kernel import COUPLINGS, EXPLODE_ALONG, JOINTS, Document, Feature, build_mesh, exploded_shape, interference
 from .model_tools import ModelTools
 from .tool_bar import Choice, Number, Words
@@ -219,12 +219,12 @@ class Assembly:
         the body it hangs on."""
         bodies = self.win._selected_bodies()
         if not bodies or len(bodies) != 1:
-            QMessageBox.information(self.win, "Joint", "Select the body that moves (double-click it).")
+            self.win.picks.ask("Joint", "Click the body that moves", picks.BODY, self.win.add_joint)
             return
         b = bodies[0]
         solids = self.win.doc.part.solids()
         if len(solids) < 2:
-            QMessageBox.information(self.win, "Joint", "A joint joins two bodies: put in another (⊕ Component…).")
+            self.win.picks.say("Joint", "A joint joins two bodies: put in another first.", "Component…", self.win.insert_component)
             return
         axes = self.win.axis_steps(self.win.doc.applied)
         others = [k for k in range(len(solids)) if k != b]
@@ -368,8 +368,8 @@ class Assembly:
         up a round face or edge of one body with one of another (a pin in a hole)."""
         kind = self.mate_kind()
         if kind is None:
-            QMessageBox.information(self.win, "Mate", "Select two flat faces on two bodies (one goes onto the other), "
-                                                  "or two round faces or edges on two bodies (a pin in a hole).")
+            self.win.picks.ask("Mate", "Click a face or round edge of one body, then the one on another body it goes against",
+                               picks.MATES, self.win.mate_faces)
             return
         (a, ba), (b, bb) = self._mate_picks()
         solids = self.win.doc.part.solids()

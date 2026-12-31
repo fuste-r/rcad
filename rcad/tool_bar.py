@@ -15,7 +15,7 @@ from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QSlider, QToolButton,
                                QWidget)
 
-from . import icons
+from . import icons, motion
 from .style import card
 from .units import Unit
 from .value_box import ANGLE_STEP, SCRUB_START_PX, NumberField
@@ -239,6 +239,7 @@ class ToolSettingsBar(QFrame):
         self.show()
         self.raise_()
         self._place()
+        motion.rise(self)
         if first is not None:
             first.setFocus()
             first.selectAll()
@@ -390,6 +391,7 @@ class ToolSettingsBar(QFrame):
 
     def _place(self):
         p = self.parentWidget()
+        motion.settle(self)
         self.adjustSize()
         self.move(max((p.width() - self.width()) // 2, 0), max(p.height() - self.height() - 14, 0))
 

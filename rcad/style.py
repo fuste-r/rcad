@@ -56,6 +56,9 @@ def card(name: str) -> str:
     border-radius: 6px; padding: 4px 10px; min-height: 0; }}
 {w} QPushButton:hover {{ background: {CARD_HOVER}; }}
 {w} QPushButton:pressed {{ background: {DARK_UI.selected}; }}
+{w} QPushButton#primary:enabled {{ background: {DARK_UI.accent}; border-color: {DARK_UI.accent}; color: #ffffff; }}
+{w} QPushButton#primary:enabled:hover {{ background: #6aa0ff; }}
+{w} QPushButton:disabled {{ color: rgba(255,255,255,90); }}
 {w} QPushButton::menu-indicator {{ image: none; width: 0; }}
 {w} QLineEdit {{ color: {CARD_TEXT}; background: rgba(0,0,0,90); border: 1px solid {CARD_LINE};
     border-radius: 6px; padding: 4px 6px; selection-background-color: {DARK_UI.accent}; }}
