@@ -69,7 +69,7 @@ class Builder:
         self.applied = 0  # how many steps were computed (not taken from the cache) in the last rebuild
 
     def rebuild(self, d: dict) -> dict:
-        from .kernel import Document, mesh_arrays
+        from .kernel import Document, Feature, mesh_arrays
         from . import script_step
         doc = Document.from_dict(d, rebuild=False)
         script_step.TRUSTED.clear()  # (the scripts the window has agreed to run, sent with each rebuild)
@@ -99,6 +99,8 @@ class Builder:
             posts.append(e["post"])
             extras.append(e["extra"])
             keys.append(e["id"])
+            if f.kind == "sketch":  # (from the cache: where its face or plane has taken it)
+                doc.features[i] = Feature.from_dict(e["post"])
             changed.append(e["changed"])
             used.add(e["id"])
         self._recent = (self._recent + [used])[-2:]
@@ -234,7 +236,8 @@ def apply_result(doc, r: dict) -> None:
     from .sketch import SketchPlane
     for f, post, extra in zip(doc.features, r["posts"], r["extras"]):
         if f.kind == "sketch":
-            if f.datum_ref >= 0 and "sketch" in post:  # on a construction plane: where the plane is now
+            if (f.datum_ref >= 0 or f.ref_sigs) and "sketch" in post:  # on a plane or face: where that is now
+                f.ref_sigs = list(post.get("ref_sigs", []))
                 p = post["sketch"]["plane"]
                 f.sketch.plane = SketchPlane(tuple(p["origin"]), tuple(p["xdir"]), tuple(p["normal"]))
             _follow_projection(f.sketch, post.get("sketch") or {})

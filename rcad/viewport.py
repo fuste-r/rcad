@@ -6,7 +6,7 @@ import os
 import numpy as np
 from build123d import Vector
 from OpenGL import GL
-from PySide6.QtCore import QElapsedTimer, QRect, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QElapsedTimer, QRect, QRectF, QSettings, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QPainter
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QRubberBand, QToolButton, QWidget
@@ -126,6 +126,17 @@ class DimLabel(QLabel):
         e.accept()
 
 
+def saved_planes() -> dict[str, set]:
+    """The reference planes shown last time: {"model": names, "sketch": names}, less what was never chosen."""
+    out = {}
+    for where in ("model", "sketch"):
+        said = QSettings("rcad", "rcad").value(f"planes/{where}")
+        if said:
+            names = said if isinstance(said, list) else str(said).split(",")
+            out[where] = {str(n).strip() for n in names} & set(datum.PLANES)
+    return out
+
+
 class Viewport(TouchMixin, QOpenGLWidget):
     clicked = Signal(float, float, object, object)  # x, y, Qt.MouseButton, Qt.KeyboardModifier
     double_clicked = Signal(float, float, object)  # x, y, Qt.KeyboardModifier (left button)
@@ -182,9 +193,10 @@ class Viewport(TouchMixin, QOpenGLWidget):
         self.sketch_sel: set[tuple[str, int]] = set()
         self.tool_sel: set[tuple[str, int]] = set()  # what a sketch tool has picked: drawn as if selected
         self.preview: list[np.ndarray] = []  # world-space polylines for rubber-banding
-        self.planes_on = set(datum.PLANES)  # which of the Top, Front and Right reference planes are shown
+        saved = saved_planes()
+        self.planes_on = saved.get("model", set(datum.PLANES))  # which of the Top, Front and Right reference planes are shown
         self._planes_back = set(datum.PLANES)  # those P brings back
-        self.planes_in_sketch: set[str] = set()  # and which while sketching (none, until asked for)
+        self.planes_in_sketch: set[str] = saved.get("sketch", set())  # and which while sketching (none, until asked for)
         self.hover_plane: str | None = None
         self.sel_plane: str | None = None
         self._datum_half = datum.MIN_HALF
@@ -1228,6 +1240,7 @@ class Viewport(TouchMixin, QOpenGLWidget):
         In a sketch: show them all there, or none."""
         if self.sketch is not None:
             self.planes_in_sketch = set() if self.planes_in_sketch else set(datum.PLANES)
+            self._keep_planes()
             self.planes_toggled.emit(bool(self.planes_in_sketch))
             self.update()
             return
@@ -1242,6 +1255,7 @@ class Viewport(TouchMixin, QOpenGLWidget):
         """Show or hide one reference plane (in a sketch: only while sketching)."""
         if self.sketch is not None:
             self.planes_in_sketch = self.planes_in_sketch | {name} if on else self.planes_in_sketch - {name}
+            self._keep_planes()
             self.update()
             return
         self._set_planes(self.planes_on | {name} if on else self.planes_on - {name})
@@ -1252,7 +1266,13 @@ class Viewport(TouchMixin, QOpenGLWidget):
         for attr in ("hover_plane", "sel_plane"):
             if getattr(self, attr) in datum.PLANES and getattr(self, attr) not in self.planes_on:
                 setattr(self, attr, None)
+        self._keep_planes()
         self.update()
+
+    def _keep_planes(self):
+        """The planes shown are remembered between runs."""
+        for where, names in (("model", self.planes_on), ("sketch", self.planes_in_sketch)):
+            QSettings("rcad", "rcad").setValue(f"planes/{where}", ",".join(k for k in datum.PLANES if k in names) or "none")
 
     def _draw_planes(self):
         """Translucent squares with thin outlines. The model hides what is behind it; the planes

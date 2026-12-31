@@ -49,6 +49,101 @@ def curve_of(sk: Sketch, edge):
     raise ProjectError("only straight and round edges can be projected")
 
 
+def rings(ends: np.ndarray, normal) -> list[tuple]:
+    """The many-sided holes and pins among straight edges `ends` (n × 2 corners × 3): closed loops of six
+    sides or more square to `normal`, their corners on one circle. Each (centre, radius)."""
+    ends = np.asarray(ends, float).reshape(-1, 2, 3)
+    n = np.asarray(normal, float) / np.linalg.norm(normal)
+    ends = ends[np.abs((ends[:, 1] - ends[:, 0]) @ n) < 1e-5]
+    if len(ends) < RING_SIDES:
+        return []
+    _, at = np.unique(np.round(ends.reshape(-1, 3), 4), axis=0, return_inverse=True)
+    at = at.reshape(-1, 2)
+    where = np.empty((at.max() + 1, 3))
+    where[at.ravel()] = ends.reshape(-1, 3)
+    beside: dict = {}
+    for a, b in at.tolist():
+        beside.setdefault(a, []).append(b)
+        beside.setdefault(b, []).append(a)
+    out, seen = [], set()
+    for start in beside:
+        if start in seen:
+            continue
+        loop, todo = {start}, [start]
+        while todo:
+            for q in beside[todo.pop()]:
+                if q not in loop:
+                    loop.add(q)
+                    todo.append(q)
+        seen |= loop
+        if len(loop) < RING_SIDES or any(len(beside[q]) != 2 for q in loop):
+            continue
+        p = where[list(loop)]
+        mid = p.mean(0)
+        x = np.cross(n, np.eye(3)[np.argmin(np.abs(n))])
+        x /= np.linalg.norm(x)
+        q = np.stack([(p - mid) @ x, (p - mid) @ np.cross(n, x)], axis=1)
+        c = np.linalg.lstsq(np.c_[2 * q, np.ones(len(q))], (q ** 2).sum(1), rcond=None)[0][:2]
+        r = np.linalg.norm(q - c, axis=1)
+        turn = np.sort(np.arctan2(*(q - c).T[::-1]))
+        if np.ptp(r) > 5e-4 * r.max() + 1e-4 or np.diff(turn, append=turn[0] + 2 * math.pi).max() > math.radians(61):
+            continue
+        out.append((mid + c[0] * x + c[1] * np.cross(n, x), float(r.max())))
+    return out
+
+
+RING_SIDES = 6
+
+
+def ring_signature(centre, radius: float, normal) -> dict:
+    return {"kind": "ring", "center": [float(v) for v in centre], "axis": [float(v) for v in normal], "radius": float(radius)}
+
+
+def _ring_again(part, sig: dict) -> tuple:
+    """(centre, radius) of the many-sided hole `sig` is of, on `part` now (it may have been made round)."""
+    n, c0, r0 = np.asarray(sig["axis"], float), np.asarray(sig["center"], float), float(sig["radius"])
+    ends, found = [], []
+    for e in part.edges():
+        if e.geom_type == GeomType.LINE:
+            ends.append((tuple(e @ 0), tuple(e @ 1)))
+        elif e.geom_type == GeomType.CIRCLE and abs(float(np.asarray(tuple(e.normal())) @ n)) > 1 - 1e-6:
+            found.append((np.asarray(tuple(e.arc_center), float), float(e.radius)))
+    found += rings(np.array(ends), n) if ends else []
+    size = max(float(part.bounding_box().diagonal), 1e-9)
+    near = []
+    for c, r in found:
+        off = c - c0
+        across = off - n * float(off @ n)
+        if np.linalg.norm(across) <= max(r, r0):  # (not another hole)
+            near.append((float(np.linalg.norm(off)) / size + abs(math.log(r / r0)), c, r))
+    if not near:
+        raise RefError("can't be found after the change")
+    return min(near, key=lambda t: t[0])[1:]
+
+
+def ring_shape(sk: Sketch, centre, radius: float) -> tuple:
+    return "c", _uv(sk.plane, centre), float(radius)
+
+
+def project_ring(sk: Sketch, sig: dict) -> tuple[str, int]:
+    """Add the circle through a many-sided hole's corners as projected reference geometry."""
+    shape = ring_shape(sk, sig["center"], sig["radius"])
+    item = ("c", sk.add_circle(_point(sk, shape[1]), shape[2]))
+    sk.construction.add(item)
+    sk.projected.append({"sig": sig, "item": list(item)})
+    sk.version += 1
+    return item
+
+
+def _again(sk: Sketch, part, topo: Topology, sig: dict, what: str) -> tuple[tuple, dict]:
+    """(where the projected edge `sig` is of falls now, its new signature)"""
+    if sig.get("kind") == "ring":
+        centre, radius = _ring_again(part, sig)
+        return ring_shape(sk, centre, radius), ring_signature(centre, radius, sig["axis"])
+    edge = resolve_edge(topo, sig, what)
+    return curve_of(sk, edge), edge_signature(topo, edge)
+
+
 def _point(sk: Sketch, uv) -> int:
     """A projected point at uv: one already there among the projected points, or a new held one."""
     for p in sk.projected_points():
@@ -110,8 +205,7 @@ def update(sk: Sketch, part) -> bool:
     moved = False
     for n, pr in enumerate(sk.projected, 1):
         try:
-            edge = resolve_edge(topo, pr["sig"], f"projected edge {n}")
-            shape = curve_of(sk, edge)
+            shape, sig = _again(sk, part, topo, pr["sig"], f"projected edge {n}")
         except (RefError, ProjectError) as e:
             raise ValueError(f"projected edge {n}: {e}") from None
         k, i = pr["item"]
@@ -130,7 +224,7 @@ def update(sk: Sketch, part) -> bool:
             if math.dist(sk.points[p], uv) > TOL:
                 sk.points[p] = list(uv)
                 moved = True
-        pr["sig"] = edge_signature(topo, edge)
+        pr["sig"] = sig
     if moved and not sk.solve():
         raise ValueError(f"the sketch can't follow its projected edges ({sk.status})")
     return moved

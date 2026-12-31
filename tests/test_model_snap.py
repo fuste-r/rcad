@@ -7,9 +7,9 @@ from build123d import Box, Cylinder, Pos, export_stl
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from rcad import imports, model_snap
+from rcad import imports, model_snap, projection
 from rcad.kernel import Feature
-from rcad.sketch import Sketch, SketchPlane
+from rcad.sketch import Constraint, Sketch, SketchPlane
 
 from test_holes import drill, plate
 
@@ -249,3 +249,91 @@ def test_hovering_a_big_mesh_keeps_up():
         at(m, (k / 5, 3))
     assert built < 10 and (time.perf_counter() - start) / 50 < 0.02
     print(len(solid.edges()), built)
+
+
+# -- many-sided holes
+def _meshed(tmp_path, part, name="m.stl"):
+    export_stl(part, str(tmp_path / name), tolerance=0.01, angular_tolerance=0.2)
+    return imports.unpack(imports.read(str(tmp_path / name))["brep"])
+
+
+def test_the_centre_of_a_meshs_hole(tmp_path):
+    from build123d import RegularPolygon, extrude
+    part = Pos(20, 15, 5) * Box(40, 30, 10) - Pos(12, 9, 5) * Cylinder(4, 10) - Pos(28, 20, 0) * extrude(RegularPolygon(3, 6), 10)
+    mesh = _meshed(tmp_path, part)
+    for plane in (TOP, SketchPlane((0, 0, 30), (1, 0, 0), (0, 0, 1))):  # on it, and above it
+        m, sk = model(mesh, plane), Sketch(plane)
+        s = at(m, (12.3, 9.2), sk)
+        assert s.model[1] == "centre" and s.uv == pytest.approx((12, 9), abs=1e-3)
+        assert at(m, (28.2, 20.1), sk).uv == pytest.approx((28, 20), abs=1e-3)  # a hexagon's too
+        assert at(m, (20.3, 15.2), sk).model is None  # (not the box's)
+        got, sig = model_snap.bring_in(sk, m, s)
+        assert sig and tuple(sk.points[got.point]) == pytest.approx((12, 9), abs=1e-3) and sk.circles[0][1] == pytest.approx(4, abs=1e-3)
+        assert model_snap.bring_in(sk, m, s)[1] is None  # (there already)
+        moved = Pos(20, 15, 5) * Box(40, 30, 10) - Pos(14, 10, 5) * Cylinder(3.5, 10) - Pos(30, 9, 5) * Cylinder(4, 10)
+        for k, now in enumerate((_meshed(tmp_path, moved, "n.stl"), moved)):  # the hole moved; and made round
+            assert projection.update(sk, now) == (k == 0) or k
+            assert tuple(sk.points[got.point]) == pytest.approx((14, 10), abs=1e-3)
+            assert sk.circles[0][1] == pytest.approx(3.5, abs=1e-3)
+    with pytest.raises(ValueError, match="can't be found"):
+        projection.update(sk, Box(1, 1, 1))
+
+
+# -- dragging
+def drag(w, a, b):
+    w.on_sketch_mouse("press", *xy(w, a))
+    w.on_sketch_mouse("move", *xy(w, ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)))
+    w.on_sketch_mouse("move", *xy(w, b))
+    mark = w.view.snap_mark
+    w.on_sketch_mouse("release", *xy(w, b))
+    return mark
+
+
+def test_a_point_dragged_onto_the_model_is_held_there(win):
+    w, sk = win, win.sketch
+    a, b = sk.add_point(10, 12), sk.add_point(20, 20)
+    sk.add_line(a, b)
+    w.set_tool("select")
+    assert drag(w, (10, 12), (0.3, 0.2))["kind"] == "point"
+    assert sk.points[a] == pytest.approx([0, 0]) and "Held to the model's corner" in w.statusBar().currentMessage()
+    assert w.view.snap_mark is None and len(sk.projected) == 1
+    assert any(c.kind == "coincident" and a in c.refs for c in sk.constraints)
+    drag(w, (20, 20), (39.8, 12))
+    assert sk.points[b][0] == pytest.approx(40) and any(c.kind == "point_on_line" and b in c.refs for c in sk.constraints)
+    w.undo()
+    assert w.sketch.points[b] == pytest.approx([20, 20]) and len(w.sketch.projected) == 1
+
+
+def test_a_circle_dragged_by_its_centre_and_what_cant_be_held(win):
+    w, sk = win, win.sketch
+    c = sk.add_point(10, 12)
+    sk.add_circle(c, 3)
+    w.set_tool("select")
+    drag(w, (13, 12), (23.2, 0.3))  # by its rim: the centre lands on the edge's middle
+    assert sk.points[c] == pytest.approx([20, 0], abs=1e-6)
+    p = sk.add_point(5, 20)
+    o = sk.add_point(5, 25)
+    sk.constraints += [Constraint("fixed", [o]), Constraint("distance", [o, p], 5.0)]
+    n = len(sk.projected)
+    drag(w, (5, 20), (0.2, 0.2))  # its size won't let it
+    assert len(sk.projected) == n and sk.points[p] != pytest.approx([0, 0]) and sk.solve()
+
+
+def test_dragging_freely(win, monkeypatch):
+    w, sk = win, win.sketch
+    a = sk.add_point(10, 12)
+    w.set_tool("select")
+    w.model_snap_action.trigger()
+    drag(w, (10, 12), (0.3, 0.2))
+    assert sk.points[a] == pytest.approx([0.3, 0.2], abs=1e-3) and not sk.projected
+    w.model_snap_action.trigger()
+    monkeypatch.setattr(QApplication, "keyboardModifiers", staticmethod(lambda: Qt.ControlModifier))
+    drag(w, (0.3, 0.2), (0.4, 0.3))
+    assert sk.points[a] == pytest.approx([0.4, 0.3], abs=1e-3) and not sk.projected
+
+
+def test_the_choice_is_kept_between_runs(win):
+    from rcad.app import MainWindow
+    win.model_snap_action.trigger()
+    again = MainWindow()
+    assert not again.sketcher.snap_to_model and not again.model_snap_action.isChecked()

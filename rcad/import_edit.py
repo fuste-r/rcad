@@ -337,108 +337,206 @@ def _defeatured(solid, faces, room: float):
 
 # -- many-sided walls made round
 def round_walls(solid, t=None) -> list[dict]:
-    """The many-sided holes and pins of a flat-faced solid that stand for round ones: closed rings of
-    four-sided walls whose corners all lie on one circle, ending square on flat faces. Each {"at": a point
-    on its axis at the low end, "way": the axis, "r", "h", "hole": hollow, "open": whether the
-    face at its (low end, high end) looks outward along it, "faces": the walls' numbers}."""
-    from build123d import Edge
-    from OCP.BRep import BRep_Tool
-    from OCP.BRepTools import BRepTools, BRepTools_WireExplorer
+    """The many-sided holes and pins of a flat-faced solid that stand for round ones. Each starts at a rim
+    on a flat face, its corners on a circle, and goes on through rings of facets whose corners lie on one
+    cylinder or cone round that axis (a wall, a chamfer, a countersink, a drill's point), to a flat face, square
+    or sloping, or a point. Each {"at": the middle of its first rim, "way": from there along the axis,
+    "r": its largest radius, "h", "hole": hollow, "open": whether the face at its (first, last) end looks out
+    of it, "line": its outline [(distance along the axis, radius)], "slope": the (point, normal) of the
+    last end's face if that slopes, else None, "faces": the numbers of the faces that make it}."""
     t = t or _Faces(solid)
-    normal = np.zeros((len(t.faces), 3))
-    flat = np.zeros(len(t.faces), bool)
-    walls: dict = {}  # face -> its four (edge, first corner, second corner), in order
-    for i, f in enumerate(t.faces):
-        if f.geom_type.name != "PLANE":
-            continue
-        flat[i], normal[i] = True, tuple(f.normal_at())
-        if len(f.edges()) != 4 or f.inner_wires():
-            continue
-        w, sides = BRepTools_WireExplorer(BRepTools.OuterWire_s(f.wrapped)), []
-        corners = []
-        while w.More():
-            sides.append(Edge(w.Current()))
-            corners.append(np.asarray(BRep_Tool.Pnt_s(w.CurrentVertex()).Coord()))
-            w.Next()
-        if len(sides) == 4:
-            walls[i] = [(sides[k], corners[k], corners[(k + 1) % 4]) for k in range(4)]
-
-    def beyond(i, edge):
-        others = t.across.get(edge, set()) - {i}
-        return next(iter(others)) if len(others) == 1 else None
-
+    m = _Facets(t)
     out, seen = [], set()
-    for start in walls:
-        for first in (0, 1):
-            if (start, first) in seen:
+    for i, f in enumerate(t.faces):
+        if not m.flat[i] or len(m.edges[i]) < MIN_SIDES:
+            continue
+        for wire in f.wires():
+            rim = wire.edges()
+            if len(rim) < MIN_SIDES or any(e not in m.ends for e in rim):
                 continue
-            _, a, b = walls[start][first]
-            way = (b - a) / max(np.linalg.norm(b - a), 1e-12)
-            ring, i, k = [], start, first
-            while True:  # in over side k, out over the one opposite
-                ring.append((i, k))
-                edge = walls[i][(k + 2) % 4][0]
-                j = beyond(i, edge)
-                if j is None or j not in walls or float(normal[i] @ normal[j]) < math.cos(2 * math.pi / MIN_SIDES) - 1e-3:
-                    ring = []
-                    break
-                k = next(m for m in range(4) if walls[j][m][0] == edge)
-                _, a, b = walls[j][k]
-                if abs(float((b - a) @ way)) < (1 - 1e-6) * np.linalg.norm(b - a):
-                    ring = []
-                    break
-                i = j
-                if i == start:
-                    break
-                if len(ring) > len(walls):
-                    ring = []
-                    break
-            if not ring or k != first:
-                continue
-            seen |= {(i, k) for i, k in ring} | {(i, (k + 2) % 4) for i, k in ring}
-            rod = _rod(t, walls, normal, flat, ring, way, beyond)
-            if rod is not None:
+            rod = _rod(m, i, rim)
+            if rod is not None and rod["faces"] not in seen:  # (it is found from its other end too)
+                seen.add(rod["faces"])
                 out.append(rod)
     return out
 
 
-def _rod(t, walls, normal, flat, ring, way, beyond) -> dict | None:
-    if len(ring) < MIN_SIDES:
-        return None
-    pts = np.array([walls[i][k][m] for i, k in ring for m in (1, 2)])
-    along = pts @ way
-    lo, hi = along.min(), along.max()
-    middle = (lo + hi) / 2
-    x = np.cross(way, np.eye(3)[np.argmin(np.abs(way))])
+class _Facets:
+    """The flat faces of a solid: their normals, straight edges and corners."""
+
+    def __init__(self, t: _Faces):
+        from OCP.BRep import BRep_Tool
+        from OCP.TopExp import TopExp
+        self.across = t.across
+        self._corners: dict = {}
+        self.ends = {}  # straight edge -> its two corners
+        for e in t.across:
+            if e.geom_type.name == "LINE":
+                self.ends[e] = tuple(np.asarray(BRep_Tool.Pnt_s(v).Coord()) for v in
+                                     (TopExp.FirstVertex_s(e.wrapped), TopExp.LastVertex_s(e.wrapped)))
+        self.normal = np.zeros((len(t.faces), 3))
+        self.flat = np.zeros(len(t.faces), bool)
+        self.edges = [list(f.edges()) for f in t.faces]
+        for i, f in enumerate(t.faces):
+            if f.geom_type.name == "PLANE":
+                self.flat[i], self.normal[i] = True, tuple(f.normal_at())
+
+    def beyond(self, i: int, edge) -> int | None:
+        others = self.across.get(edge, set()) - {i}
+        return next(iter(others)) if len(others) == 1 else None
+
+    def corners(self, i: int):
+        """A face's corners (None if one of its edges is curved)."""
+        if i not in self._corners:  # (kept: a big face with many holes is asked for at each of them)
+            curved = any(e not in self.ends for e in self.edges[i])
+            self._corners[i] = None if curved else np.array([p for e in self.edges[i] for p in self.ends[e]])
+        return self._corners[i]
+
+
+def _rod(m: _Facets, base: int, rim) -> dict | None:
+    """The rod that starts at a rim of flat face `base`."""
+    n = m.normal[base]
+    pts = np.array([p for e in rim for p in m.ends[e]])
+    x = np.cross(n, np.eye(3)[np.argmin(np.abs(n))])
     x /= np.linalg.norm(x)
-    y = np.cross(way, x)
+    y = np.cross(n, x)
     p = np.stack([pts @ x, pts @ y], axis=1)
     near = p.mean(0)
     q = p - near
     sol = np.linalg.lstsq(np.concatenate([2 * q, np.ones((len(q), 1))], axis=1), (q ** 2).sum(1), rcond=None)[0]
     c = sol[:2] + near
-    r = np.linalg.norm(p - c, axis=1)
-    slack = 5e-4 * r.max() + 1e-4  # (files keep about six figures)
-    if np.ptp(r) > slack or np.minimum(along - lo, hi - along).max() > slack:
+    dist = np.linalg.norm(p - c, axis=1)
+    r = float(dist.max())
+    slack = 5e-4 * r + 1e-4  # (files keep about six figures)
+    if np.ptp(dist) > slack:
         return None
-    centre = c[0] * x + c[1] * y
-    ring_faces = {i for i, _ in ring}
-    ends = {False: set(), True: set()}
-    inward = 0
-    for i, k in ring:
-        mid = np.mean([walls[i][m][1] for m in range(4)], axis=0)
-        inward += float(normal[i] @ (mid - centre - way * float(mid @ way))) < 0
-        for m in (k + 1, k + 3):
-            edge, a, _ = walls[i][m % 4]
-            j = beyond(i, edge)
-            if j is None or j in ring_faces or not flat[j] or abs(float(normal[j] @ way)) < 1 - 1e-6:
+    turn = np.sort(np.arctan2(p[:, 1] - c[1], p[:, 0] - c[0]))
+    if np.diff(turn, append=turn[0] + 2 * math.pi).max() > 2 * math.pi / MIN_SIDES + 1e-2:
+        return None
+    centre = c[0] * x + c[1] * y + n * float((pts @ n).mean())
+    rows = [(e, m.beyond(base, e)) for e in rim]
+    if any(j is None or not m.flat[j] for _, j in rows):
+        return None
+    beside = m.corners(rows[0][1])
+    if beside is None:
+        return None
+    z = (beside - centre) @ n
+    way = n * (1.0 if z[np.argmax(np.abs(z))] > 0 else -1.0)
+    line, faces, leans, hole = [(0.0, r)], set(), [], None
+    while True:
+        band = _band(m, rows, centre, way, line[-1], slack, hole)
+        if band is None or band["faces"] & faces:
+            return None
+        faces |= band["faces"]
+        hole = band["hole"]
+        lean = math.atan(band["lean"])
+        if leans and abs(lean - leans[-1]) < math.radians(20):
+            return None  # (bending little by little: a rounded edge, a ball)
+        leans.append(lean)
+        end = slope = None
+        if not band["rim"]:  # it comes to a point
+            if band["last"][1] > slack:
                 return None
-            high = bool(a @ way > middle)
-            ends[high].add(float(normal[j] @ way) * (1 if high else -1) > 0)
-    if inward not in (0, len(ring)) or any(len(s) != 1 for s in ends.values()):
+            line.append((band["last"][0], 0.0))
+            end = False
+        else:
+            corners = np.array([p for e, _ in band["rim"] for p in m.ends[e]])
+            along = (corners - centre) @ way
+            on = {j for _, j in band["rim"]}
+            if None in on or not all(m.flat[j] for j in on):
+                return None
+            facing = [float(m.normal[j] @ way) for j in on]
+            if np.ptp(along) <= 2 * slack:
+                if along.mean() <= line[-1][0] + slack:
+                    return None
+                z = float(along.mean())
+                line.append((z, float(max(line[-1][1] + band["lean"] * (z - line[-1][0]), 0.0))))
+                if all(abs(f) > 1 - 1e-6 for f in facing):
+                    if len({f > 0 for f in facing}) != 1:
+                        return None
+                    end = facing[0] > 0
+            elif len(on) == 1 and abs(facing[0]) > 0.3 and band["lean"] == 0:
+                line.append((float(along.max()), line[-1][1]))
+                end, slope = facing[0] > 0, (corners[0], m.normal[next(iter(on))])
+            else:
+                return None
+        if end is not None:
+            return {"at": centre, "way": way, "r": max(w for _, w in line), "h": line[-1][0], "hole": hole,
+                    "open": (float(n @ way) < 0, end), "line": line, "slope": slope, "faces": frozenset(faces)}
+        rows = band["rim"]
+
+
+def _band(m: _Facets, rows, centre, way, start, slack: float, hole) -> dict | None:
+    """The ring of facets next to a rim (rows: its edges, each with the facet there): those whose corners
+    lie on one cylinder or cone round the axis. {"faces", "lean": how much the radius grows along the
+    axis, "hole", "rim": its other rim, as rows with the faces beyond, "last": its furthest corner}."""
+    z0, r0 = start
+
+    def places(j):
+        pts = m.corners(j)
+        if pts is None or not m.flat[j]:
+            return None
+        d = pts - centre
+        z = d @ way
+        return z, np.linalg.norm(d - np.outer(z, way), axis=1), d.mean(0)
+
+    lean = None
+    for _, j in rows:
+        at = places(j)
+        if at is None:
+            return None
+        k = int(np.argmax(np.abs(at[0] - z0)))
+        if at[0][k] - z0 > slack:
+            each = (at[1][k] - r0) / (at[0][k] - z0)
+            lean = each if lean is None or abs(each) < abs(lean) else lean
+    if lean is None:
         return None
-    return {"at": centre + way * lo, "way": way, "r": float(r.max()), "h": float(hi - lo), "hole": inward > 0,
-            "open": (ends[False].pop(), ends[True].pop()), "faces": ring_faces}
+    if abs(lean) * max(float(places(j)[0].max()) - z0 for _, j in rows) <= 2 * slack:
+        lean = 0.0
+    steep = 1 / math.hypot(1, lean)
+
+    def fits(j) -> bool:
+        nonlocal hole
+        if abs(abs(float(m.normal[j] @ way)) - abs(lean) * steep) > 0.55:
+            return False  # (leans quite another way: the flat face it ends on, most likely)
+        at = places(j)
+        if at is None:
+            return False
+        z, r, mid = at
+        if z.min() < z0 - 2 * slack or np.abs(r - r0 - lean * (z - z0)).max() * steep > 2 * slack:
+            return False
+        out = mid - way * float(mid @ way)
+        size = np.linalg.norm(out)
+        if size < 1e-9:
+            return False
+        looks = float(m.normal[j] @ (out / size - way * lean)) * steep
+        if hole is None:
+            hole = looks < 0
+        return (-looks if hole else looks) > 0.85
+
+    todo = {j for _, j in rows}
+    if not all(fits(j) for j in todo):
+        return None
+    first = {e for e, _ in rows}
+    faces, todo, rim, last = set(todo), list(todo), {}, (z0, r0)
+    while todo:
+        i = todo.pop()
+        z, r, _ = places(i)
+        k = int(np.argmax(z))
+        last = max(last, (float(z[k]), float(r[k])))
+        for e in m.edges[i]:
+            if e in first:
+                continue
+            j = m.beyond(i, e)
+            if j in faces:
+                continue
+            if j is not None and fits(j):
+                faces.add(j)
+                todo.append(j)
+            else:
+                rim[e] = j
+    return {"faces": faces, "lean": lean, "hole": hole, "rim": [(e, j) for e, j in rim.items() if j not in faces],
+            "last": last}
 
 
 def _made_round(solid, tol: float) -> list:
@@ -463,6 +561,34 @@ def _rod_groups(t: _Faces, rods: list[dict]) -> list[tuple]:
     return [([r for r in rods if r["faces"] <= g], g) for g in _touching(t, faces)]
 
 
+def _volume(line) -> float:
+    return sum(math.pi / 3 * (b[0] - a[0]) * (a[1] ** 2 + a[1] * b[1] + b[1] ** 2) for a, b in zip(line, line[1:]))
+
+
+def _turned(rod: dict, lo: float, hi: float):
+    """The rod as a solid: its outline turned round its axis, its ends going on by lo and hi, and cut off
+    along the face it ends on where that slopes."""
+    from build123d import Axis, Face, Keep, Plane, Solid, Vector, Wire
+    way, at, slope = rod["way"], rod["at"], rod["slope"]
+
+    def on(end, inner, by):
+        """An end point of the outline, moved by `by` along the axis the way the piece there runs."""
+        return end[0] + by, max(end[1] + (end[1] - inner[1]) / (end[0] - inner[0]) * by, 0.0)
+
+    line = rod["line"]
+    past = hi + (0.1 * rod["r"] if slope is not None else 0.0)  # (more than wanted, to be cut off again)
+    line = [on(line[0], line[1], -lo), *line[1:-1], on(line[-1], line[-2], past)]
+    x = np.cross(way, np.eye(3)[np.argmin(np.abs(way))])
+    x /= np.linalg.norm(x)
+    corners = ([(line[0][0], 0.0)] if line[0][1] > 0 else []) + line + ([(line[-1][0], 0.0)] if line[-1][1] > 0 else [])
+    face = Face(Wire.make_polygon([Vector(*(at + way * z + x * w)) for z, w in corners], close=True))
+    out = Solid.revolve(face, 360, Axis(tuple(at), tuple(way)))
+    if slope is not None:
+        p, n = slope
+        out = out.split(Plane(Vector(*(p + way * hi)), z_dir=Vector(*(n if float(n @ way) > 0 else -n))), keep=Keep.BOTTOM)
+    return out.solids()[0]
+
+
 def _rounded(solid, t: _Faces, groups: list[tuple], tol: float):
     """The solid with those groups of rods made round and the rest simplified, or None if that doesn't come
     out right."""
@@ -472,8 +598,10 @@ def _rounded(solid, t: _Faces, groups: list[tuple], tol: float):
     def cylinder(rod, over: float):
         """...reaching `over` past the ends where it runs into the open (a pin: into the body)"""
         lo, hi = (over if end == rod["hole"] else 0.0 for end in rod["open"])
-        return Solid.make_cylinder(rod["r"], rod["h"] + lo + hi,
-                                   Plane(Vector(*(rod["at"] - rod["way"] * lo)), z_dir=Vector(*rod["way"])))
+        if len(rod["line"]) == 2 and rod["slope"] is None and rod["line"][0][1] == rod["line"][1][1]:
+            return Solid.make_cylinder(rod["r"], rod["h"] + lo + hi,
+                                       Plane(Vector(*(rod["at"] - rod["way"] * lo)), z_dir=Vector(*rod["way"])))
+        return _turned(rod, lo, hi)
 
     def built(out, over):
         try:
@@ -487,7 +615,7 @@ def _rounded(solid, t: _Faces, groups: list[tuple], tol: float):
         except Exception:
             return None
         # no more than the slivers between the sides and the circle may come or go
-        most = sum(math.pi * r["r"] ** 2 * r["h"] for r in rods) * 0.05 + solid.area * tol
+        most = sum(_volume(r["line"]) for r in rods) * 0.05 + solid.area * tol
         if len(got) != 1 or not _good(got[0]) or abs(got[0].volume - solid.volume) > most + 1e-9:
             return None
         flat = sum(f.geom_type.name == "PLANE" for f in got[0].faces())

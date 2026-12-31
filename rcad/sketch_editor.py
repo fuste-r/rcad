@@ -10,11 +10,11 @@ from __future__ import annotations
 import math
 
 import numpy as np
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSettings, Qt
 from PySide6.QtWidgets import QApplication
 
 from . import freehand, model_snap, projection, sketch_shapes
-from .sketch import Constraint, end_direction, tangent_arc
+from .sketch import Constraint, end_direction, Sketch, tangent_arc
 from .offset import chains, offset, OffsetError
 from .tool_bar import Choice, Number
 from .trim import piece_at, trim
@@ -64,10 +64,11 @@ class SketchEditor:
         self._arc_angle = 0.0  # arc tool: the pointer's last angle around the centre (degrees)
         self._drawn = None  # shape just drawn whose size boxes stay on it (see _show_drawn)
         self._last_segment = None  # (start, end) points of the last line drawn in the current chain
-        self.snap_to_model = True  # drawing snaps to the model's edges too (see model_snap)
+        self.snap_to_model = str(QSettings("rcad", "rcad").value("snap_to_model", "true")).lower() != "false"  # drawing snaps to the model's edges too (see model_snap)
         self._model_edges = None  # (what they are of, ModelEdges or None, that mesh)
         self._brought = []  # (sketch, signature) of the edges that snaps brought in while this shape is drawn
         self._moved = ""  # said once a click that moved the sketch in the history is done
+        self._drag_snap = None  # the snap to the model that the point being dragged is at
         self._placing = False  # a click is being drawn: what it brought in stays till the next
 
     def _reach(self) -> tuple:
@@ -103,7 +104,7 @@ class SketchEditor:
                 edges = [(e, info.polyline) for k, (e, info) in enumerate(zip(m._edge_shapes, m.edges))
                          if not (m.edge_body and m.edge_body[k] in key[-1])]
             elif last is not None:
-                part = next((s for s in (doc.step_shapes(k)[1] for k in range(last, -1, -1)) if s is not None), None)
+                part = doc.part_before(last + 1)
             self._model_edges = key, (None if part is None else model_snap.ModelEdges(part, pl, edges)), doc.mesh
         return self._model_edges[1]
 
@@ -135,6 +136,7 @@ class SketchEditor:
 
     def toggle_model_snap(self, on: bool):
         self.snap_to_model = bool(on)
+        QSettings("rcad", "rcad").setValue("snap_to_model", self.snap_to_model)
 
     def _bring_in(self, snap: Snap) -> Snap:
         """A click on the model: its edge comes into the sketch, and the snap is to that."""
@@ -203,6 +205,11 @@ class SketchEditor:
             du, dv = self._clamp_drag_delta(self._sketch_drag_kind, self._sketch_drag_idx, du, dv)
             sk = self.win.sketch
             orig = self._sketch_drag_orig
+            self._drag_snap = self._snap_dragged(x, y, du, dv)
+            self._show_snap(self._drag_snap)
+            if self._drag_snap is not None:
+                (u, v), = orig.values()
+                du, dv = self._drag_snap.uv[0] - u, self._drag_snap.uv[1] - v
             if orig is not None:
                 for pi, (u, v) in orig.items():
                     sk.points[pi] = [u + du, v + dv]
@@ -224,7 +231,39 @@ class SketchEditor:
             self._sketch_drag_orig = None
             self._sketch_drag_kind = None
             self._sketch_drag_idx = None
+            self._drag_snap = None
+            self.win.view.snap_mark = None
             self.win.view.preview = []
+
+    def _snap_dragged(self, x, y, du, dv) -> Snap | None:
+        """Where on the model the point (or circle, by its centre) being dragged lands, if near enough. Ctrl
+        drags freely."""
+        orig = self._sketch_drag_orig
+        if self._sketch_drag_kind not in ("p", "c") or not orig or QApplication.keyboardModifiers() & Qt.ControlModifier:
+            return None
+        sk = self.win.sketch
+        (p, (u, v)), = orig.items()
+        model = self.model_edges()
+        nxt, here = self.win.view.sketch_uv(x + 1, y), self.win.view.sketch_uv(x, y)
+        if model is None or nxt is None or any(c.kind == "fixed" and c.refs == [p] for c in sk.constraints):
+            return None
+        # (on the model only: the sketch's own points and curves don't pull at it)
+        snap = model_snap.snap(Sketch(sk.plane), model, (u + du, v + dv), self.SNAP_PX * math.dist(here, nxt))
+        return snap if snap.model is not None else None
+
+    def _hold_dragged(self, p: int, snap: Snap) -> str:
+        """The point dragged onto the model is held there. Returns what to say of it."""
+        said = snap.describe(self.win.sketch)
+        snap = self._bring_in(snap)
+        sk = self.win.sketch
+        cons = [Constraint("coincident", [snap.point, p])] if snap.point is not None else snap.constraints(p)
+        n = len(sk.constraints)
+        self.auto_constrain([c for c in cons if not any(o.kind == c.kind and sorted(o.refs) == sorted(c.refs)
+                                                        for o in sk.constraints)])
+        held = len(sk.constraints) > n
+        self.drop_pending()  # (an edge that nothing came to be held to goes again)
+        moved, self._moved = self._moved, ""
+        return (f"Held to {said}." if held else "") + (f" {moved}" if moved else "")
 
     def _line_angle_fixed(self, idx):
         """Does the dragged line have a constraint fixing its angle?
@@ -328,7 +367,8 @@ class SketchEditor:
                 kind, idx = hit
                 label = {"p": f"point {idx}", "l": f"line {idx}", "c": f"circle {idx}", "a": f"arc {idx}",
                          "t": f"text {idx}", "i": "the image"}.get(kind, "it")
-                self.win.statusBar().showMessage(f"Dragged {label}.", 2000)
+                held = self._hold_dragged(next(iter(orig)), self._drag_snap) if self._drag_snap is not None else ""
+                self.win.statusBar().showMessage(f"Dragged {label}. {held}".strip(), 6000 if held else 2000)
         self.win.refresh_constraints()
         self.win._update_regions()
         self.win.mark_dirty()

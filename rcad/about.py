@@ -25,6 +25,26 @@ def version() -> str:
     return VERSION
 
 
+def commit() -> str:
+    """The commit this rCad was made from (short; + when there were changes on top), or "" if unknown."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    try:
+        with open(os.path.join(here, "commit.txt"), encoding="utf-8") as fh:  # (an installed build: see rcad.spec)
+            return fh.read().strip()
+    except OSError:
+        pass
+    git = os.path.join(os.path.dirname(here), ".git")
+    try:
+        with open(os.path.join(git, "HEAD"), encoding="utf-8") as fh:
+            head = fh.read().strip()
+        if head.startswith("ref: "):
+            with open(os.path.join(git, *head[5:].split("/")), encoding="utf-8") as fh:
+                head = fh.read().strip()
+        return head[:9]
+    except OSError:
+        return ""
+
+
 def licence_place() -> str | None:
     """The folder of licence texts in an installed build, or LICENSES.md beside the source."""
     if getattr(sys, "frozen", False):
@@ -37,7 +57,7 @@ def licence_place() -> str | None:
 def text() -> str:
     rows = "".join(f"<tr><td>{what}</td><td>{use}</td><td>{lic}</td><td><a href='{src}'>source</a></td></tr>"
                    for what, use, lic, src in PARTS)
-    return (f"<h3>rCad {version()}</h3>"
+    return (f"<h3>rCad {version()}{f' ({commit()})' if commit() else ''}</h3>"
             "<p>A small parametric 3D CAD program.</p>"
             "<p>rCad is free software: you can share it and change it under the terms of the GNU General Public "
             "License, version 3 or (at your option) any later version. It comes with <b>no warranty</b>. "

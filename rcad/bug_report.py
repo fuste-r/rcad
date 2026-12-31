@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, 
                                QVBoxLayout)
 
 from . import errors
-from .about import SOURCE, version
+from .about import SOURCE, commit, version
 from .recovery_notice import card_style
 
 NEW_ISSUE = SOURCE + "/issues/new"
@@ -29,20 +29,6 @@ MAX_URL = 7000  # characters: GitHub refuses a link of much more than 8000
 RECENT_DAYS = 7
 SHOWN = 3  # errors in a report
 KINDS = {"error": "Error", "crash": "Crash", "rebuild": "Rebuild process failed"}
-
-
-def _commit() -> str:
-    """The commit a source copy is at, or ""."""
-    git = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".git")
-    try:
-        with open(os.path.join(git, "HEAD"), encoding="utf-8") as fh:
-            head = fh.read().strip()
-        if head.startswith("ref: "):
-            with open(os.path.join(git, *head[5:].split("/")), encoding="utf-8") as fh:
-                head = fh.read().strip()
-        return head[:9]
-    except OSError:
-        return ""
 
 
 def _library(name: str) -> str:
@@ -95,8 +81,7 @@ def _model(win) -> str:
 
 def details(win=None, first: dict | None = None) -> str:
     """The technical part of the report. first: the error it is about."""
-    commit = "" if getattr(sys, "frozen", False) else _commit()
-    how = "installed build" if getattr(sys, "frozen", False) else f"from source{' at ' + commit if commit else ''}"
+    how = ("installed build" if getattr(sys, "frozen", False) else "from source") + (f" at {commit()}" if commit() else "")
     rows = [("rCad", lambda: f"{version()}, {how}"),
             ("System", _system),
             ("Display", lambda: f"{QGuiApplication.platformName()}, scale {QGuiApplication.primaryScreen().devicePixelRatio():g}"),

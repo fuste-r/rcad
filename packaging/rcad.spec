@@ -1,6 +1,7 @@
 # PyInstaller spec for a one-folder rCad build (Linux or Windows; built on each, for each).
 # Run through packaging/build.py, which also puts the licence texts in and checks the build.
 import os
+import subprocess
 
 from PyInstaller.utils.hooks import collect_all, collect_data_files, collect_dynamic_libs
 
@@ -16,6 +17,19 @@ for package in ("OCP", "build123d", "bd_materials", "threejs_materials", "ocpsvg
 binaries += collect_dynamic_libs("OCP")
 hidden += ["rcad.worker", "scipy.sparse.csgraph", "OpenGL.platform.glx", "OpenGL.platform.egl", "OpenGL.platform.win32",
            "OpenGL.arrays.numpymodule", "OpenGL.arrays.ctypesarrays"]
+
+# which commit it is made from, for the About window and bug reports (see rcad/about.py)
+try:
+    git = lambda *a: subprocess.run(["git", *a], cwd=ROOT, check=True, capture_output=True, text=True).stdout.strip()
+    commit = git("rev-parse", "--short=9", "HEAD") + ("+" if git("status", "--porcelain", "--untracked-files=no") else "")
+except (OSError, subprocess.CalledProcessError):  # (not from a git copy)
+    commit = os.environ.get("GITHUB_SHA", "")[:9]
+if commit:
+    noted = os.path.join(workpath, "commit.txt")
+    os.makedirs(workpath, exist_ok=True)
+    with open(noted, "w", encoding="utf-8") as fh:
+        fh.write(commit)
+    datas.append((noted, "rcad"))
 
 a = Analysis(
     [os.path.join(SPECPATH, "launch.py")],

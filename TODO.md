@@ -100,7 +100,8 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 - [x] Import 3MF: every body where its plate puts it, in mm, with its name and colour.
 - [x] Edit an imported part in its step: scale, simplify a mesh, make its many-sided holes and pins round, fill small holes, remove small rounds.
 - [x] Drawing in a sketch snaps to the model (corners, middles, centres, edges) and is held to it.
-- [ ] Make a mesh's many-sided holes round when they end in a chamfer or countersink, or on a slope (only those that end square on flat faces are now).
+- [x] Make a mesh's many-sided holes round when they end in a chamfer, countersink or drill point, or on a slope.
+- [ ] ...and when their rim is rounded.
 - [x] Add atomic project saves, autosave, and crash recovery.
 - [x] Offer unsaved work in a notice in the view's corner and File → Recover unsaved work, not a pop-up at the start.
 - [x] File → Open recent: the last ten projects opened or saved.
@@ -175,3 +176,8 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 - [ ] Run the Windows build on a desktop with a screen (the workflow only runs its self-test, offscreen).
 - [x] Bug reporting: a log of unexpected errors and crashes (the rebuild process's too), a notice, File → Report a bug…, and a GitHub issue form.
 - [x] Show or hide the Top, Front and Right planes one by one (the Items panel, or right-click → Hide).
+- [x] A sketch on a face moves with it (`sketch_face`; right-click its step to let go of the face, or take one up).
+- [x] Snap to the model when a point is dragged too, and to the centres of a mesh's many-sided holes.
+- [x] Keep which reference planes are shown, and Snap to model, between runs.
+- [x] Bug reports and About name the commit an installed build was made from.
+- [ ] Check on Windows whether another rCad is still running (recovery.py's `_alive` uses `os.kill(pid, 0)`, which means something else there), so its unsaved work isn't offered.

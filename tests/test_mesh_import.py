@@ -6,7 +6,7 @@ import zipfile
 
 import numpy as np
 import pytest
-from build123d import (Axis, Box, Compound, Cone, Cylinder, Pos, Rot, Sphere, export_step, export_stl, extrude, fillet,
+from build123d import (Align, Axis, Box, Compound, Cone, Cylinder, Pos, Rot, Sphere, export_step, export_stl, extrude, fillet,
                        make_face, Polyline)
 
 from rcad import import_edit, imports, mesh
@@ -313,3 +313,58 @@ def test_cancelling_puts_the_part_back(win, tmp_path):
     assert win.doc.part.volume == pytest.approx(2000)
     win._cancel_session()
     assert win.doc.part.volume == pytest.approx(volume) and "edit" not in f.imported
+
+
+# -- holes that don't end square
+UP = (Align.CENTER, Align.CENTER, Align.MIN)
+
+
+def _tube(r, h, z):
+    return Pos(0, 0, z) * Cylinder(r, h, align=UP)
+
+
+def _cone(low, high, h, z):
+    return Pos(0, 0, z) * Cone(low, high, h, align=UP)
+
+
+BLOCK = Pos(0, 0, 5) * Box(40, 40, 10)
+WEDGE = Pos(0, 0, 10) * Box(40, 40, 20) - Rot(0, 20, 0) * Pos(0, 0, 20) * Box(80, 80, 20)
+
+
+@pytest.mark.parametrize("name, part", [
+    ("chamfered", BLOCK - _tube(4, 10, 0) - _cone(5, 4, 1, 0) - _cone(4, 5, 1, 9)),
+    ("countersunk", BLOCK - _tube(3, 10, 0) - _cone(3, 7, 4, 6)),
+    ("drilled", BLOCK - _tube(3, 5, 5) - _cone(0, 3, 1.8, 3.2)),
+    ("counterbored", BLOCK - _tube(3, 10, 0) - _tube(6, 4, 6) - _cone(6, 7, 1, 9)),
+    ("on a slope", WEDGE - _tube(4, 40, 0)),
+    ("countersunk below a slope", WEDGE - _tube(3, 40, 0) - _cone(5, 3, 2, 0)),
+    ("pin", BLOCK + _tube(5, 7, 10) + _cone(5, 4, 1, 17)),
+    ("pin cut on a slope", BLOCK + _tube(5, 30, 10) - Pos(0, 0, 20) * Rot(0, 20, 0) * Pos(0, 0, 20) * Box(80, 80, 40)),
+])
+def test_ends_that_arent_square(tmp_path, name, part):
+    whole = Rot(15, 25, 40) * part
+    for simplify in (0, 0.05):
+        got = body(edited(stl(tmp_path, whole), round=True, simplify=simplify))
+        assert got.is_valid and got.volume == pytest.approx(part.volume, rel=1e-5)
+        for kind in ("CYLINDER", "CONE", "PLANE"):
+            assert count(got, kind) == count(part, kind), kind
+
+
+def test_what_only_bends_little_by_little_stays(tmp_path):
+    for part in (BLOCK - Pos(0, 0, 10) * Sphere(6), fillet((BLOCK - _tube(4, 10, 0)).edges().filter_by(lambda e: e.geom_type.name == "CIRCLE"), 1)):
+        d = stl(tmp_path, part)
+        assert count(body(edited(d, round=True)), "PLANE") == len(body(d).faces())
+
+
+def test_a_plate_full_of_holes_is_quick(tmp_path):
+    import time
+    from rcad import model_snap
+    from rcad.sketch import SketchPlane
+    plate = Pos(0, 0, 5) * Box(100, 100, 10) - [Pos(x * 18, y * 18, 5) * Cylinder(4, 10) for x in range(-2, 3) for y in range(-2, 3)]
+    d = stl(tmp_path, plate)
+    as_it_is = body(d)
+    start = time.perf_counter()
+    assert count(body(edited(d, round=True)), "CYLINDER") == 25
+    rounded = time.perf_counter()
+    m = model_snap.ModelEdges(as_it_is, SketchPlane((0, 0, 10), (1, 0, 0), (0, 0, 1)))
+    assert len(m.rings) == 25 and rounded - start < 5 and time.perf_counter() - rounded < 3

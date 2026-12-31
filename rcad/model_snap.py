@@ -25,6 +25,7 @@ class ModelEdges:
         """edges: [(edge, points along it)] to use, or None for all of the part's."""
         self.part, self.plane = part, plane
         self._topo = None
+        self._normals: dict = {}
         if edges is None:
             edges = [(e, [tuple(e @ 0), tuple(e @ 1)] if e.geom_type.name == "LINE" else
                      [tuple(e @ t) for t in (0, 0.25, 0.5, 0.75)]) for e in part.edges()]
@@ -37,7 +38,7 @@ class ModelEdges:
             if off and (not few or self._smooth(e)):
                 continue
             try:
-                found.append((off, e, projection.curve_of(_Plane(plane), e)))
+                found.append((off, e, projection.curve_of(_Plane(plane), e), (pts[0], pts[-1])))
             except projection.ProjectError:
                 continue
         found.sort(key=lambda f: f[0])
@@ -55,6 +56,15 @@ class ModelEdges:
         spots = [(q, "point", i) for i, s in enumerate(self.shapes) if s[0] != "c" for q in s[-2:]]
         spots += [(tuple((np.add(s[1], s[2]) / 2).tolist()), "midpoint", i) for i, s in enumerate(self.shapes) if s[0] == "l"]
         spots += [(s[1], "centre", i) for i, s in enumerate(self.shapes) if s[0] != "l"]
+        self.rings = {}  # the many-sided holes and pins, numbered on from the edges: their signatures
+        lines = [f[3] for f in found if f[2][0] == "l"]
+        for centre, r in projection.rings(np.array(lines), n) if lines else ():
+            shape = projection.ring_shape(_Plane(plane), centre, r)
+            if any(s[0] == "c" and math.dist(s[1], shape[1]) < ON_PLANE for s in self.shapes):
+                continue  # (its other end, or a round one there)
+            self.rings[len(self.shapes)] = projection.ring_signature(centre, r, n)
+            spots.append((shape[1], "centre", len(self.shapes)))
+            self.shapes.append(shape)
         self.spots = spots
         self.at = np.array([s[0] for s in spots], float).reshape(-1, 2)
 
@@ -71,10 +81,14 @@ class ModelEdges:
         faces = self.topo.faces_of(edge)
         if len(faces) < 2:
             return True
-        if any(f.geom_type.name != "PLANE" for f in faces):
-            return False
-        a, b = (np.asarray(tuple(f.normal_at()), float) for f in faces[:2])
-        return float(a @ b) > SMOOTH
+        a, b = (self._normal(f) for f in faces[:2])
+        return a is not None and b is not None and float(a @ b) > SMOOTH
+
+    def _normal(self, face):
+        """A flat face's normal, None for a round one (kept: a big face with many holes is slow to ask)."""
+        if face not in self._normals:
+            self._normals[face] = np.asarray(tuple(face.normal_at()), float) if face.geom_type.name == "PLANE" else None
+        return self._normals[face]
 
     def spot(self, uv, tol: float, middles: bool = True):
         """The corner, or else the middle or centre, nearest uv: (where, what it is, edge number) or None."""
@@ -149,7 +163,8 @@ def bring_in(sk: Sketch, model: ModelEdges, s: Snap) -> tuple[Snap, tuple | None
     shape = model.shapes[i]
     item, new = projection.item_at(sk, shape), None
     if item is None:
-        item = new = projection.project(sk, model.part, model.edges[i], model.topo)
+        item = new = (projection.project_ring(sk, model.rings[i]) if i in model.rings else
+                      projection.project(sk, model.part, model.edges[i], model.topo))
     k, j = item
     out = copy.copy(s)
     out.model = out.line = out.circle = out.arc = None

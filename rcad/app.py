@@ -39,7 +39,7 @@ from .sketch import end_direction, Sketch, SketchPlane, standard_plane
 from .sketch_editor import SketchEditor
 from .theme import apply_choice, CHOICES
 from .tool_bar import ToolSettingsBar
-from . import errors, icons
+from . import errors, icons, sketch_face
 from .ribbon import Ribbon, panel_style, style_sheet
 from .units import MM, UNITS
 from .rebuilding import RebuildMixin
@@ -72,7 +72,7 @@ from .sketch_text import SketchTextMixin
 from .reference_images import ReferenceImagesMixin
 from .drawing_dialog import DrawingMixin
 from .assembly import Assembly
-from .history_panel import HistoryPanelMixin
+from .history_panel import HistoryPanelMixin, FOLLOW_FACE, LEAVE_FACE
 from .section_view import SectionMixin
 from .sketch_transform_tools import SketchTransformMixin
 from .value_box import FieldSet, NumberField
@@ -321,6 +321,8 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
                                 ("Pattern this step…", "", lambda: self.pattern(self._current_step())),
                                 ("Mirror this step…", "", lambda: self.mirror_step(self._current_step())),
                                 ("Sketch on this plane", "", lambda: self.sketch_on_step(self._current_step())),
+                                (FOLLOW_FACE, "", lambda: self.follow_face(self._current_step())),
+                                (LEAVE_FACE, "", lambda: self.leave_face(self._current_step())),
                                 ("Export as DXF…", "", lambda: self.export_sketch_dxf(self._current_step())),
                                 ("Roll back to here", "", self.roll_to_current),
                                 ("Roll to end", "", lambda: self.roll_to(None)),
@@ -684,7 +686,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
         self.model_snap_action = act("⌗ Snap to model", self.sketcher.toggle_model_snap,
                                      "Drawing snaps to the model's corners, middles, centres and edges, and is held to them",
                                      checkable=True)
-        self.model_snap_action.setChecked(True)
+        self.model_snap_action.setChecked(self.sketcher.snap_to_model)
         line.add_group("sketch", "Modify", [
             act("┄ Construction (Q)", self.toggle_construction,
                 "Make the selected lines, circles and arcs reference geometry (or normal again): dashed, "
@@ -1080,12 +1082,13 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
 
     # ---- sketch mode
     def new_sketch(self):
-        choice = self.plane_combo.currentText()
+        choice, on = self.plane_combo.currentText(), []
         if choice == "Selected face":
             if len(self.view.sel_faces) != 1:
                 QMessageBox.information(self, "Sketch on face", "Select exactly one planar face first.")
                 return
-            info = self.doc.mesh.faces[next(iter(self.view.sel_faces))]
+            k = next(iter(self.view.sel_faces))
+            info = self.doc.mesh.faces[k]
             if info.normal is None:
                 QMessageBox.information(self, "Sketch on face", "The selected face is not planar.")
                 return
@@ -1094,11 +1097,13 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
             x = np.cross(helper, n)
             x /= np.linalg.norm(x)
             plane = SketchPlane(tuple(map(float, info.center)), tuple(map(float, x)), tuple(map(float, n)))
+            if k < len(self.doc.mesh._face_shapes):  # (it goes where the face goes)
+                on = [sketch_face.signature(self.doc.part, self.doc.mesh._face_shapes[k])]
         else:
             plane = standard_plane(choice)
         self._push_undo()
         n_sketch = sum(1 for f in self.doc.features if f.kind == "sketch") + 1
-        self.enter_sketch(self.doc.add(Feature("sketch", f"Sketch {n_sketch}", sketch=Sketch(plane))))
+        self.enter_sketch(self.doc.add(Feature("sketch", f"Sketch {n_sketch}", sketch=Sketch(plane), ref_sigs=on)))
 
     def enter_sketch(self, index):
         self._push_undo()

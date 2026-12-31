@@ -176,3 +176,18 @@ def test_a_sketch_has_its_own_choice_of_planes(w):
     assert [r.checkState(0) == Qt.Checked for r in kids(groups(w)["datums"])[:3]] == [True] * 3
     w.finish_sketch()
     assert w.view.plane_keys() == ["Top", "Right", "#4"]
+
+
+def test_the_planes_shown_are_kept_between_runs(w):
+    from rcad.app import MainWindow
+    w.show_items([("ref", "Front"), ("ref", "Top")], False)
+    w.enter_sketch(0)
+    w.show_items([("ref", "Right")], True)
+    again = MainWindow().view
+    assert again.planes_on == {"Right"} and again.planes_in_sketch == {"Right"}
+    w.finish_sketch()
+    w.view.toggle_planes()
+    again = MainWindow().view
+    assert again.planes_on == set()
+    again.toggle_planes()
+    assert again.planes_on == {"Top", "Front", "Right"}

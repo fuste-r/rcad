@@ -22,7 +22,7 @@ from OCP.GeomAbs import GeomAbs_Intersection
 from OCP.BRepOffsetAPI import BRepOffsetAPI_DraftAngle
 from OCP.gp import gp_Dir, gp_Pln, gp_Pnt
 
-from . import construction, holes, imports, patterns, projection, refs, ribs, script_step, threads
+from . import construction, holes, imports, patterns, projection, refs, ribs, script_step, sketch_face, threads
 from .sketch import Sketch, SketchPlane
 from .units import MM, UNITS, Unit
 
@@ -58,7 +58,8 @@ class Feature:
     path_ref: int = -1  # sweep: sketch feature containing the path
     section_refs: list = field(default_factory=list)  # loft: ordered sketch section feature indices
     ref_sigs: list = field(default_factory=list, repr=False)  # pushpull: [face signature]; fillet/chamfer: one per edge
-    # move/mirror: ref_sigs holds one body signature per body moved
+    # move/mirror: ref_sigs holds one body signature per body moved; sketch: the face it is on, if it
+    # moves with one (see sketch_face)
     offset: tuple = (0.0, 0.0, 0.0)  # move: translation in mm
     angle: float = 0.0  # move: rotation in degrees about rot_axis through the body's centre
     rot_axis: str = "z"  # move: "x" | "y" | "z"
@@ -1185,6 +1186,10 @@ class Document:
             v = f.sketch.version
         return v
 
+    def part_before(self, i: int):
+        """The part as it is before step i (None: there is none yet)."""
+        return next((s for s in (self.step_shapes(k)[1] for k in range(i - 1, -1, -1)) if s is not None), None)
+
     def drag_operation(self, sketch_ref: int, dist: float, profiles) -> str:
         """What dragging sketch regions `dist` along the sketch's normal should do to the model as it
         is: "add", "cut" or "new" (a body of its own). Regions on a flat face of the model add when
@@ -1415,6 +1420,9 @@ class Document:
         if f.kind == "sketch" and f.datum_ref >= 0:  # on a construction plane: it goes where the plane is
             o, x, n = construction.plane_frame(self._datum_at(f.datum_ref, "plane", "the plane it is on"))
             f.sketch.plane = SketchPlane(*(tuple(map(float, v)) for v in (o, x, n)))
+        elif f.kind == "sketch" and f.ref_sigs:  # on a face: the same
+            f.sketch.plane, sig = sketch_face.follow(f.sketch.plane, f.ref_sigs[0], part)
+            f.ref_sigs = [sig]
         if f.kind == "sketch" and f.sketch.projected:  # model edges in it: where they are now
             f.sketch.variables = self.variables
             projection.update(f.sketch, part)

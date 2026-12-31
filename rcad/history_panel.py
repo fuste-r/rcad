@@ -11,11 +11,12 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QListWidgetItem, QMenu
 
-from . import icons
+from . import icons, sketch_face
 
 FOLDER = Qt.UserRole + 1
 ICON = Qt.UserRole + 2  # the row's icon (redrawn when the theme changes)
 INDENT = "    "
+FOLLOW_FACE, LEAVE_FACE = "Move with the face it is on", "Stay where it is"  # of a sketch, see sketch_face
 
 
 def _kept(seq: list[int]) -> set[int]:
@@ -231,11 +232,45 @@ class HistoryPanelMixin:
                 continue
             if t == "Export as DXF…" and not (f and f.kind == "sketch"):
                 continue
+            if t == FOLLOW_FACE and not (f and f.kind == "sketch" and f.datum_ref < 0 and not f.ref_sigs):
+                continue
+            if t == LEAVE_FACE and not (f and f.kind == "sketch" and f.ref_sigs):
+                continue
             if t == "Ungroup" and not (f and f.folder):
                 continue
             if not marker or t == "Roll to end":
                 menu.addAction(a)
         menu.exec(self.features.viewport().mapToGlobal(pos))
+
+    def follow_face(self, i: int | None):
+        """Sketch step i goes, from now on, where the face it lies on goes."""
+        if i is None or self.mode != "model" or self.doc.features[i].kind != "sketch":
+            return
+        f = self.doc.features[i]
+        sig = sketch_face.face_under(self.doc.part_before(i), f.sketch) if f.datum_ref < 0 else None
+        if sig is None:
+            self.statusBar().showMessage(f"{f.name or 'The sketch'} doesn't lie on a flat face of the part before it.", 6000)
+            return
+        self._settle_session()
+        self._push_undo()
+        f.ref_sigs = [sig]
+        f.version += 1
+        if self.rebuild():
+            self.statusBar().showMessage(f"{f.name or 'The sketch'} now moves with the face it is on.", 5000)
+
+    def leave_face(self, i: int | None):
+        """Sketch step i stays where it is, whatever its face does."""
+        if i is None or self.mode != "model" or self.doc.features[i].kind != "sketch":
+            return
+        f = self.doc.features[i]
+        if not f.ref_sigs:
+            return
+        self._settle_session()
+        self._push_undo()
+        f.ref_sigs = []
+        f.version += 1
+        if self.rebuild() and i not in self.doc.errors:
+            self.statusBar().showMessage(f"{f.name or 'The sketch'} stays where it is now.", 5000)
 
     # ---- dragging rows
     def _rows_moved(self, *_):
