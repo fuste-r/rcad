@@ -34,6 +34,7 @@ class QuickButtons(QFrame):
         self.buttons: list[QToolButton] = []
         self.more_menu: QMenu | None = None
         self._hovering = ""
+        self.tip_for: Callable[[str, str], str] = lambda label, tip: tip  # (set by the app: with the tool's key)
         self.hide()
 
     def set_tools(self, key, anchor, primary: list[Tool], more: list[Tool], delete: Tool | None):
@@ -88,7 +89,7 @@ class QuickButtons(QFrame):
                                  else Qt.ToolButtonTextBesideIcon)
         else:
             b.setText(label)
-        b.setToolTip(tip)
+        b.setToolTip(self.tip_for(label, tip))
         b.clicked.connect(lambda _=False, s=slot: s())
         b.installEventFilter(self)
         self._layout.addWidget(b)

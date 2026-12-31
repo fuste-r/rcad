@@ -42,7 +42,8 @@ from .sketch import end_direction, Sketch, SketchPlane, standard_plane
 from .sketch_editor import SketchEditor
 from .theme import apply_choice, CHOICES
 from .tool_bar import ToolSettingsBar
-from . import errors, icons, sketch_face, picks
+from . import errors, icons, shortcuts, sketch_face, picks
+from .tool_search import ToolSearch
 from .ribbon import Ribbon
 from . import step_rows, style
 from .units import MM, UNITS
@@ -491,6 +492,18 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
         rb.add_quick(file_actions["save"], "save")
         rb.add_quick(undo_a, "undo")
         rb.add_quick(redo_a, "redo")
+        find = self._act("🔍 Find a tool", lambda: self.find_tool(), "Type a tool's name, or what it does, and press Enter "
+                         "(Ctrl+F, or / in the view)", shortcut="Ctrl+F")
+        self.addAction(find)
+        self.key_actions["Find a tool"] = (find, find.shortcut().toString())
+        fb = QToolButton()
+        fb.setDefaultAction(find)
+        fb.setProperty("icon_key", "search")
+        fb.setIcon(icons.icon("search"))
+        fb.setToolButtonStyle(Qt.ToolButtonIconOnly)
+        fb.setAutoRaise(True)
+        rb.addWidget(fb)
+        rb._buttons.append(fb)
         v_btn = self._act("Variables", self._edit_variables, "Edit parametric variables and expressions (Ctrl+Shift+V)",
                           shortcut="Ctrl+Shift+V")
         self.addAction(v_btn)
@@ -537,6 +550,18 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
         rb._buttons.append(self.theme_button)
         self._build_nav_button(rb)
 
+    def find_tool(self):
+        """Ctrl+F or /: the tools by name (see tool_search)."""
+        self.tool_search.open()
+
+    def refresh_tips(self):
+        """Every tool's tooltip: its name, the key it has now, and what it does."""
+        for page, _where, a in self.ribbon.tools():
+            if a.property("tip") is None:
+                a.setProperty("tip", a.toolTip())
+            name = icons.label(a.text())
+            a.setToolTip(shortcuts.tip(name, a.shortcut().toString() or shortcuts.key_of(page, name), a.property("tip")))
+
     def _build_tool_line(self):
         """Every modelling tool in one grouped line along the bottom of the view."""
         line = self.tool_line
@@ -565,7 +590,9 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
         self.sketch_action.setProperty("split", True)
         # Home: what most parts are made with, in the order it is used; each is also on its own tab, with the
         # rest of its kind
-        extrude = act("⇈ Extrude", self.extrude, "Extrude the selected (or last) sketch")
+        extrude = act("⇈ Extrude", lambda: self.extrude(), "Extrude the selected (or last) sketch")
+        cut = act("⇊ Cut", lambda: self.extrude_cut(), "Extrude the selected (or last) sketch and take it away from the bodies: "
+                  "all it meets, or only the ones you pick")
         revolve = act("⟳ Revolve", self.revolve, "Revolve the selected (or last) sketch")
         pushpull = act("↕️ Push/Pull", self.pushpull, "Move the selected face along its normal (a curved one out or in "
                        "everywhere)")
@@ -581,13 +608,13 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
                     "face, midway between two flat faces, or turned about a straight edge")
         line.add_group("model", "Home", [
             "Draw", self.sketch_action,
-            "Make", extrude, revolve,
+            "Make", extrude, cut, revolve,
             "Shape", pushpull, fillet, chamfer, hole,
             "Repeat", pattern, mirror,
             "Guides", plane])
         line.add_group("model", "Create", [
             "Solid",
-            extrude, revolve,
+            extrude, cut, revolve,
             act("↝ Sweep", self.sweep, "Sweep a sketch profile along a sketch path"),
             act("⌁ Loft", self.loft, "Loft between sketch sections"),
             "Detail",
@@ -761,8 +788,10 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
         line.add_widget("sketch", snap_label)
         line.add_widget("sketch", self.snap)
         line.add_separator("sketch")
-        line.add_action("sketch", act("⇈ Extrude", self.extrude_from_sketch,
+        line.add_action("sketch", act("⇈ Extrude", lambda: self.extrude_from_sketch(),
                                       "Extrude the highlighted regions (Select tool: click a region to highlight it)"))
+        line.add_action("sketch", act("⇊ Cut", lambda: self.cut_from_sketch(), "Extrude the highlighted regions and take them "
+                                      "away from the bodies"))
         line.add_action("sketch", act("✓ Exit sketch", self.finish_sketch, "Finish the sketch"))
         line.add_group("sketch", "Tools", [
             "Help",
@@ -776,6 +805,11 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
 
         # quick buttons beside the selection
         self.quick = QuickButtons(self.view)
+        self.quick.tip_for = lambda label, tip: shortcuts.tip(
+            icons.label(label) if any(c.isalnum() for c in label) else "Delete",
+            shortcuts.key_of(self.mode, icons.label(label)) if any(c.isalnum() for c in label) else "Delete", tip)
+        self.tool_search = ToolSearch(self)
+        self.refresh_tips()
         self._init_hover_preview()
         self._init_variable_tags()
         self._init_tutorial()
@@ -1429,13 +1463,13 @@ def _forward(holder: str, names: str):
         setattr(MainWindow, name, call)
 
 
-_forward("sessions", """_value_session _shell_session _pattern_session _hole_session _import_session _begin_session _open_session
+_forward("sessions", """_value_session _shell_session _pattern_session _hole_session _import_session _begin_session _open_session _session_changed
 _cancel_session _settle_session""")
 _forward("selector", """_update_regions _quick_spec _refresh_quick _place_quick _picking_regions_of _pick_region on_click
 _clear_model_selection _body_faces _selected_bodies on_double_click select_tangent_chain select_loop
 select_all on_box_select _selection_text _refresh_tag _place_tag _feature_for_edge on_hover""")
 _forward("model_tools", """_sketch_on_plane _on_planes_toggled _sketch_on_selected_face _region_drag_target on_region_extrude
-on_region_arrow_click set_extrude_operation on_wheel_adjust extrude extrude_from_sketch
+on_region_arrow_click set_extrude_operation on_wheel_adjust extrude extrude_cut extrude_from_sketch cut_from_sketch
 _extrude_sketch _extrude_session _revolve_session _bodies_and_face move_bodies mirror_bodies
 split_bodies combine_bodies _combine_session _split_session _move_session _mirror_session
 mirror_step _mirror_step_session revolve sweep _sweep_session loft _loft_session hole pattern

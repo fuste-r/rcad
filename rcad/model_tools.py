@@ -6,11 +6,11 @@ import numpy as np
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QMessageBox
 
-from . import datum, holes, kernel, patterns, refs, ribs, threads, picks
+from . import datum, holes, kernel, merge_scope, patterns, refs, ribs, threads, picks
 from .kernel import MAX_TURNS, Document, Feature
 from .sketch import Sketch
 from .sketch import FONTS
-from .tool_bar import Choice, Number, Words
+from .tool_bar import Button, Choice, Number, Words
 
 
 class ModelTools:
@@ -178,36 +178,72 @@ class ModelTools:
         idx = [i for i, f in enumerate(feats) if f.kind == "sketch"]
         return idx[-1] if idx else None
 
-    def extrude(self):
-        i = self._sketch_for_extrude()
+    def extrude(self, cut: bool = False):
+        """Extrude the picked regions, or the selected (or last) sketch; `cut`: taken away from the model."""
+        name = "Cut" if cut else "Extrude"
+        if cut and (self.win.doc.part is None or not self.win.doc.part.solids()):
+            self.win.picks.say(name, "There is nothing to cut yet: extrude a shape first.", "Extrude", self.extrude)
+            return
+        i = self._sketch_to_cut() if cut else self._sketch_for_extrude()
         if i is None:
-            self.win.picks.say("Extrude", "Draw a closed shape in a sketch first.", "Sketch", self.win.shortcut_sketch)
+            if cut:
+                self.win.picks.say(name, "Draw the shape to cut away first (select a face to draw on it).",
+                                   "Sketch", self.win.shortcut_sketch)
+            else:
+                self.win.picks.say(name, "Draw a closed shape in a sketch first.", "Sketch", self.win.shortcut_sketch)
             return
         sk = self.win.doc.features[i].sketch
         if len(sk.separate_shapes()) > 1 and not sk.selected_regions():
             self.win.enter_sketch(i)
-            self.win.statusBar().showMessage("Click the regions to extrude (Ctrl+click for several), then press Extrude. "
-                                         "With nothing highlighted, every region is extruded.", 15000)
+            self.win.statusBar().showMessage(f"Click the regions to {name.lower()} (Ctrl+click for several), then press "
+                                         f"{name}. With nothing highlighted, every region is used.", 15000)
             return
-        self._extrude_sketch(i)
+        self._extrude_sketch(i, cut)
 
-    def extrude_from_sketch(self):
+    def extrude_cut(self):
+        """Cut: an extrude that takes its shape away from the bodies."""
+        self.extrude(cut=True)
+
+    def _sketch_to_cut(self) -> int | None:
+        """The sketch Cut uses: the picked regions' or the selected one; else the last that nothing is made
+        from yet (not the outline of the part itself)."""
+        i, feats = self._sketch_for_extrude(), self.win.doc.features
+        row = self.win._current_step()
+        if i is None or i == row or (i == self.win.region_sketch and feats[i].sketch.selected_regions()):
+            return i
+        used = {r for k in range(len(feats)) for r in self.win.doc.uses(k)}
+        free = [k for k, f in enumerate(feats) if f.kind == "sketch" and k not in used]
+        return free[-1] if free else None
+
+    def extrude_from_sketch(self, cut: bool = False):
         i = self.win.sketch_index
         self.win.finish_sketch()
-        self._extrude_sketch(i)
+        if cut and (self.win.doc.part is None or not self.win.doc.part.solids()):
+            self.win.picks.say("Cut", "There is nothing to cut yet: extrude a shape first.", "Extrude",
+                               lambda: self._extrude_sketch(i))
+            return
+        self._extrude_sketch(i, cut)
 
-    def _extrude_sketch(self, i: int):
-        sk = self.win.doc.features[i].sketch
+    def cut_from_sketch(self):
+        self.extrude_from_sketch(cut=True)
+
+    def _extrude_sketch(self, i: int, cut: bool = False):
+        sk, name = self.win.doc.features[i].sketch, "Cut" if cut else "Extrude"
         if not sk.regions():
-            self.win.picks.say("Extrude", "The sketch has no closed shape: join its ends up first.",
+            self.win.picks.say(name, "The sketch has no closed shape: join its ends up first.",
                                "Edit sketch", lambda: self.win.enter_sketch(i))
             return
         chosen = sorted(sk.selected_regions())
         profiles = [list(next(p for p in sk.selection if sk.region_at(*p) == r)) for r in chosen] or None
-        title = f"Extrude {len(profiles)} region(s)" if profiles else "Extrude"
-        show_mode = self.win.doc.part is not None
-        self._extrude_session(Feature("extrude", sketch_ref=i, value=self.win._last_extrude, auto=True,
-                                      profiles=profiles), title, new=True, show_mode=show_mode)
+        title = f"{name} {len(profiles)} region(s)" if profiles else name
+        part, dist = self.win.doc.part, self.win._last_extrude
+        f = Feature("extrude", sketch_ref=i, value=abs(dist) if cut else dist, cut=cut, auto=not cut, profiles=profiles)
+        if cut:
+            f.flip = self.win.doc.cut_flips(i, dist, profiles)
+        solids, bodies = part.solids() if part is not None else [], self.win._selected_bodies() or []
+        if 0 < len(bodies) < len(solids):  # bodies selected first: only those
+            f.ref_sigs = [refs.body_signature(solids[b]) for b in bodies]
+        self._extrude_session(f, title, new=True, show_mode=part is not None)
 
     # ---- tool settings bar sessions
     EXTRUDE_MODES = [("auto", "Auto"), ("add", "Add"), ("cut", "Cut"), ("new", "New body")]
@@ -215,22 +251,53 @@ class ModelTools:
     ADD_CUT = [("add", "Add"), ("cut", "Cut")]
     REVOLVE_MODES = ADD_CUT + [("new", "New body")]
 
+    SCOPES = [("all", "All it meets"), ("picked", "Only picked")]
+
     def _extrude_session(self, f: Feature, title: str, new: bool, show_mode: bool = True):
+        win = self.win
+        before = win.doc.part_before(win._step_position(f, new))
+        scope = merge_scope.MergeScope(win, f, before)
+
+        def flip():
+            f.flip = not f.flip
+            win._session_changed(win.tool_bar.values())
+
         items = [Number("distance", "Distance", f.value, lo=-1e5, hi=1e5),
+                 Button("flip", "⇅ Flip", flip, "The other way from the sketch"),
                  Number("taper", "Taper", f.taper, "angle", lo=-Sketch.MAX_TAPER, hi=Sketch.MAX_TAPER)]
         if show_mode:
             items.append(Choice("mode", "Operation", self.EXTRUDE_MODES,
                                 "new" if f.new_body else "auto" if f.auto else "cut" if f.cut else "add"))
+        if scope.offered:
+            items.append(Choice("scope", "Bodies", self.SCOPES, "picked" if f.ref_sigs else "all"))
 
         def apply(f, v):
             f.value, f.taper = v["distance"], v["taper"]
             mode = v.get("mode", "auto")
             f.auto, f.cut, f.new_body = mode == "auto", mode == "cut", mode == "new"
+            f.ref_sigs = scope.signatures()
+
+        def validate(v):
+            mode = v.get("mode", "auto")
+            if scope.offered:
+                win.tool_bar.show_item("scope", mode != "new")
+            return scope.use(v.get("scope") == "picked" and mode != "new", v["distance"], mode)
+
+        def review():
+            scope.show()
+            if f.cut and not f.new_body and before is not None:
+                after = win.doc.step_shapes(win._step_position(f, False))[1]
+                if after is None or abs(kernel._volume(before) - kernel._volume(after)) < 1e-6:
+                    return "Nothing to cut there: go further, or Flip it"
+            return None
 
         def done(f):
-            self.win._last_extrude = f.value
+            win._last_extrude = f.value
+            scope.end()
 
-        self.win._begin_session(title, items, f, new, apply, done)
+        win._begin_session(title, items, f, new, apply, done, validate, review)
+        if win._session is not None and scope.offered:
+            win._session["pick"] = scope.click
 
     def _revolve_session(self, f: Feature, title: str, new: bool):
         steps = [(f"ref:{i}", name) for i, name in self.win.axis_steps(self.win._step_position(f, new))]

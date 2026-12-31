@@ -90,7 +90,7 @@ class HoverPreviewMixin:
             return Feature("offset_face", value=1.0, ref_sigs=self._picked_face_sigs())
         if name in ("thicken", "shell") and faces:
             return Feature(name, value=self._last_shell, ref_sigs=self._picked_face_sigs())
-        if name in ("extrude", "revolve") and not faces and not v.sel_edges:
+        if name in ("extrude", "cut", "revolve") and not faces and not v.sel_edges:
             i = self.region_sketch
             feats = self.doc.features
             if not 0 <= i < len(feats) or feats[i].kind != "sketch" or not feats[i].sketch.selected_regions():
@@ -100,6 +100,9 @@ class HoverPreviewMixin:
             profiles = [list(next(p for p in sk.selection if sk.region_at(*p) == r)) for r in chosen]
             if name == "extrude":
                 return Feature("extrude", sketch_ref=i, value=self._last_extrude, auto=True, profiles=profiles)
+            if name == "cut":
+                return Feature("extrude", sketch_ref=i, value=abs(self._last_extrude), cut=True, profiles=profiles,
+                               flip=self.doc.cut_flips(i, self._last_extrude, profiles))
             return Feature("revolve", sketch_ref=i, value=360.0, axis="v", profiles=profiles)
         return None
 

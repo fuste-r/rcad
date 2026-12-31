@@ -192,15 +192,16 @@ class ToolSessions:
 
         self._begin_session("Edit import", items, f, False, apply, done)
 
-    def _begin_session(self, title, items, f: Feature, new: bool, apply, done=None, validate=None):
+    def _begin_session(self, title, items, f: Feature, new: bool, apply, done=None, validate=None, review=None):
         """Open the settings bar on a feature: new ones are added to the history right away and
-        every change rebuilds the model; ✓ keeps it, ✕ puts the history back. One undo step."""
+        every change rebuilds the model; ✓ keeps it, ✕ puts the history back. One undo step.
+        `review()` looks at the rebuilt model: what is wrong with it, or None."""
         self._settle_session()
         self.win._push_undo()
         snapshot = {k: copy.deepcopy(getattr(f, k)) for k in ("value", "cut", "auto", "axis", "offset", "angle",
                                                               "rot_axis", "plane", "copy", "hole", "face", "pattern",
                                                               "datum", "datum_ref", "taper", "keep",
-                                                              "new_body", "op", "ref_sigs", "thread", "exprs",
+                                                              "new_body", "flip", "op", "ref_sigs", "thread", "exprs",
                                                               "path_ref", "section_refs", "joint", "imported", "sheet")}
         for item in items:  # a size typed with variables shows its formula again
             attr = self._expr_attr(f, item)
@@ -221,12 +222,13 @@ class ToolSessions:
             self._keep_exprs(f, items)
             f.version += 1
             self.win.rebuild()
-            i = index()
-            return "The feature is gone" if i is None else self.win.doc.errors.get(i)
+            return check()
 
         def check():
             i = index()
-            return "The feature is gone" if i is None else self.win.doc.errors.get(i)
+            if i is None:
+                return "The feature is gone"
+            return self.win.doc.errors.get(i) or (review() if review is not None else None)
 
         def restore():
             if new:

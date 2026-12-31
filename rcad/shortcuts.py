@@ -6,6 +6,9 @@ A key only reaches here from the model view, never while a field or a value box 
 Keys with Ctrl, Alt or Meta are left to the menus (Ctrl+Z, Ctrl+S…)."""
 from __future__ import annotations
 
+import html
+import re
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLabel
 
@@ -16,6 +19,7 @@ from .style import PILL
 SHORTCUTS = [
     ("model", "S", "Sketch on the selected face or plane (else on XY)", "shortcut_sketch"),
     ("model", "E", "Extrude the selected (or last) sketch", "extrude"),
+    ("model", "Shift+E", "Cut: extrude the selected (or last) sketch, taken away from the bodies", "extrude_cut"),
     ("model", "R", "Revolve the selected (or last) sketch", "revolve"),
     ("model", "U", "Push/pull the selected face", "pushpull"),
     ("model", "H", "Hole where you clicked on the selected face", "hole"),
@@ -60,14 +64,16 @@ SHORTCUTS = [
     ("sketch", "V", "Make the selected line(s) or points vertical", "constraint:vertical"),
     ("sketch", "Q", "Construction geometry on or off", None),
     ("sketch", "E", "Finish the sketch and extrude it", "extrude_from_sketch"),
+    ("sketch", "Shift+E", "Finish the sketch and cut with it", "cut_from_sketch"),
     ("sketch", "Delete", "Delete the selected sketch items", None),
+    ("both", "/", "Find a tool by its name (or Ctrl+F)", "find_tool"),
     ("both", "Home", "Fit the model in view (and orbit about its middle)", "fit"),
     ("both", "Esc", "Step back: the half-drawn item, the tool, then out of the sketch", None),
     ("both", "? or F1", "This list", None),
 ]
 
 DIMENSIONS = ("distance", "diameter", "radius", "angle", "spacing")
-FIXED = ("Enter", "Home", "Esc", "? or F1")  # (keys that stay as they are)
+FIXED = ("Enter", "/", "Home", "Esc", "? or F1")  # (keys that stay as they are)
 _overrides: dict[str, str] = {}  # "mode|action" -> key, the user's changes (see load / set_key)
 
 
@@ -167,6 +173,8 @@ def key_name(event) -> str | None:
     if mods & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier):
         return None
     k = event.key()
+    if event.text() == "/":
+        return "/"
     if event.text() == "?" or k == Qt.Key_F1:
         return "?"
     named = {Qt.Key_Home: "Home", Qt.Key_Delete: "Delete", Qt.Key_Return: "Enter", Qt.Key_Enter: "Enter"}
@@ -184,6 +192,46 @@ def lookup(mode: str, key: str) -> str | None:
         if k == key and m in (mode, "both") and action is not None:
             return action
     return None
+
+
+# the ribbon's tools (by name, as icons.label gives it) → the action whose key starts them
+TOOLS = {
+    "model": {"Sketch": "shortcut_sketch", "Extrude": "extrude", "Cut": "extrude_cut", "Revolve": "revolve",
+              "Push/Pull": "pushpull", "Hole": "hole", "Fillet": "fillet", "Chamfer": "chamfer", "Move body": "move_bodies",
+              "Move": "move_bodies", "Mirror body": "shortcut_mirror", "Mirror step": "shortcut_mirror", "Mirror": "shortcut_mirror",
+              "Pattern": "pattern", "Plane": "construct_plane", "Axis": "construct_axis",
+              "Delete feature": "delete_feature", "Fit": "fit"},
+    "sketch": {"Select": "tool:select", "Line": "tool:line", "Rectangle": "tool:rect", "Circle": "tool:circle",
+               "Arc": "tool:arc", "Tangent arc": "tool:tarc", "Ellipse": "tool:ellipse", "Spline": "tool:spline",
+               "Freehand": "tool:freehand", "Text": "tool:text", "Polygon": "tool:polygon", "Trim": "tool:trim",
+               "Project": "tool:project", "Mirror": "tool:mirror", "Fillet": "sketch_fillet", "Chamfer": "sketch_chamfer",
+               "Split": "sketch_split", "Reference image…": "add_reference_image", "Offset": "offset_selection",
+               "Move": "move_sketch_selection", "Pattern": "pattern_sketch_selection", "Horizontal": "constraint:horizontal",
+               "Vertical": "constraint:vertical", "Extrude": "extrude_from_sketch", "Cut": "cut_from_sketch"}}
+_IN_BRACKETS = re.compile(r"\s*\((?:(?:Ctrl|Alt|Shift)\+[^)]*|\? or F1|Home|[A-Z])\)$")
+
+
+def key_of(mode: str, name: str) -> str:
+    """The key that starts a tool, by the tool's name; "" when it has none."""
+    if name in ("Construction", "Normal geometry"):
+        return "Q"
+    if name == "Keys":
+        return "?"
+    does = TOOLS.get(mode, {}).get(name)
+    return next((k for m, k, _w, a in current() if a == does and m in (mode, "both")), "") if does else ""
+
+
+def plain_tip(text: str) -> str:
+    """What a tool does, without the key some tips end with."""
+    return _IN_BRACKETS.sub("", text)
+
+
+def tip(name: str, key: str, text: str) -> str:
+    """A tool's tooltip: its name and key, then what it does."""
+    text = plain_tip(text)
+    keyed = f"&nbsp;&nbsp;&nbsp;<span style='color:#8a93a3'>{html.escape(key)}</span>" if key else ""
+    said = f"<br>{html.escape(text)}" if text and text.lower() != name.lower() else ""
+    return f"<div><b>{html.escape(name.rstrip('…'))}</b>{keyed}{said}</div>"
 
 
 def sheet_html(mode: str) -> str:
@@ -235,6 +283,9 @@ class ShortcutsMixin:
             return False
         if key == "Enter" and self.picks.asking:
             self.picks.go()
+            return True
+        if key == "Enter" and self.tool_bar.active:  # (after a click in the view while its settings are open)
+            self.tool_bar.finish()
             return True
         if key == "?":
             self.cheat_sheet.show_for(self.mode)

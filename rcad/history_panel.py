@@ -144,7 +144,7 @@ class HistoryPanelMixin:
             text = f"{text}  (off)"
         item = QListWidgetItem(INDENT + text if f.folder else text)
         item.setData(Qt.UserRole, i)
-        key = "warning" if failed else icons.BY_KIND.get(f.kind, "step_other")
+        key = "warning" if failed else icons.for_step(f)
         item.setData(ICON, key)
         item.setIcon(icons.icon(key))
         item.setFlags(item.flags() | Qt.ItemIsUserCheckable)

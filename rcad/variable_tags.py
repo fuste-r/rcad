@@ -36,7 +36,7 @@ def step_spot(doc, i: int) -> np.ndarray | None:
             u, v = np.mean(np.asarray(sk.points, float), axis=0)
             p = np.asarray(sk.plane.to3d(u, v), float)
             if f.kind == "extrude":  # halfway along the extrusion
-                p = p + np.asarray(sk.plane.normal, float) * f.value / 2
+                p = p + np.asarray(sk.plane.normal, float) * (-f.value if f.flip else f.value) / 2
             return p
     if f.face is not None:
         return np.asarray(f.face[0], float)

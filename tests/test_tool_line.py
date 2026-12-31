@@ -222,7 +222,7 @@ def test_the_sketch_tabs_fit_without_a_scrollbar(qapp, monkeypatch):
 def test_home_has_the_everyday_tools_and_sketch_picks_its_plane(qapp, monkeypatch):
     w = _window(monkeypatch)
     names = [a.iconText() for a in w.ribbon.groups[("model", "Home")].menu().actions() if a.text() and not a.isSeparator()]
-    assert names == ["Sketch", "Extrude", "Revolve", "Push/Pull", "Fillet", "Chamfer", "Hole", "Pattern", "Mirror step", "Plane"]
+    assert names == ["Sketch", "Extrude", "Cut", "Revolve", "Push/Pull", "Fillet", "Chamfer", "Hole", "Pattern", "Mirror step", "Plane"]
     assert w.ribbon.current_tab() == "Home"
     b = _button(w, "model", "Home", "Sketch")
     assert b.popupMode() == QToolButton.MenuButtonPopup  # (the button sketches, its arrow picks the plane)

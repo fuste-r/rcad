@@ -240,7 +240,9 @@ class Selection:
                 and feats[self.win.region_sketch].kind == "sketch"
                 and feats[self.win.region_sketch].sketch.selected_regions() and self.win._region_anchor is not None):
             chosen = tuple(sorted(feats[self.win.region_sketch].sketch.selected_regions()))
+            cut = [("⇊ Cut", self.win.extrude_cut, "Take the highlighted regions' shape away from the bodies")]
             tools = [("⇈ Extrude", self.win.extrude, "Extrude the highlighted regions"),
+                     *(cut if self.win.doc.part is not None else []),
                      ("⟳ Revolve", self.win.revolve, "Revolve the highlighted regions")]
             more = [("↝ Sweep", self.win.sweep, "Sweep this profile along another sketch"),
                     ("⌁ Loft", self.win.loft, "Loft between sketch sections")]
@@ -312,6 +314,9 @@ class Selection:
             return
         if self.win.mode == "sketch":
             self.win.sketcher.click(x, y, mods)
+            return
+        pick = (self.win._session or {}).get("pick")  # (the open tool's own picking, if it has any)
+        if pick is not None and pick(x, y):
             return
         v = self.win.view
         ask = self.win.picks  # (a tool may be waiting for something: only that is picked)
@@ -428,6 +433,9 @@ class Selection:
             v.sketch_sel |= chain
             self._update_regions()
             return
+        if (self.win._session or {}).get("pick") is not None and self.win.tool_bar.values() \
+                and self.win.tool_bar.values().get("scope") == "picked":
+            return  # (its first click has picked the body)
         ask = self.win.picks
         if ask.asking and not (ask.takes("edge") and v.pick_edge(x, y) is not None):
             return  # (its first click has picked the face or body)

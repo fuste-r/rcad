@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QMenu, 
 
 from . import icons
 
-PANEL_BIG = 4  # a panel with more tools than this shows them small, three to a column
+PANEL_BIG = 5  # a panel with more tools than this shows them small, three to a column
 BIG, SMALL = 28, 18  # icon sizes
 
 
@@ -275,6 +275,28 @@ class Ribbon(QWidget):
 
     def add_separator(self, page: str):
         self.pages[page].layout().addWidget(self._rule())
+
+    def tools(self) -> list[tuple[str, str, QAction]]:
+        """Every tool once, as (page, the tab it is on, its action), a tool's own list of choices with it. (One on
+        Home too is given its other tab.)"""
+        out, seen = [], set()
+
+        def take(page, where, a):
+            if a.text() and not a.isSeparator() and id(a) not in seen:
+                seen.add(id(a))
+                out.append((page, where, a))
+                for b in a.menu().actions() if a.menu() is not None else ():
+                    take(page, where, b)
+        for home in (False, True):
+            for (page, name), g in self.groups.items():
+                if (name == "Home") == home:
+                    for a in g.menu().actions():
+                        take(page, name, a)
+        for page, area in self.pages.items():
+            for b in area.findChildren(QToolButton):
+                if b.defaultAction() is not None:
+                    take(page, "", b.defaultAction())
+        return out
 
     # -- showing
     def set_page(self, name: str):

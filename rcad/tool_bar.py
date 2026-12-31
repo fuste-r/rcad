@@ -13,7 +13,7 @@ from typing import Callable
 from PySide6.QtCore import QEvent, QObject, QSize, Qt, Signal
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QSlider, QToolButton,
-                               QWidget)
+                               QVBoxLayout, QWidget)
 
 from . import icons, motion
 from .style import card
@@ -135,8 +135,20 @@ class ToolSettingsBar(QFrame):
         self._variables_fn = variables_fn
         self.setObjectName("toolSettingsBar")
         self.setStyleSheet(card("toolSettingsBar"))
-        self._layout = QHBoxLayout(self)
-        self._layout.setContentsMargins(14, 8, 8, 8)
+        column = QVBoxLayout(self)
+        column.setContentsMargins(14, 8, 8, 8)
+        column.setSpacing(4)
+        self._layout = QHBoxLayout()
+        self._layout.setContentsMargins(0, 0, 0, 0)
+        column.addLayout(self._layout)
+        self.error_label = QLabel(self)  # (on a line of its own, or it would push ✓ out of a narrow window)
+        self.error_label.setObjectName("error")
+        self.hint_label = QLabel(self)
+        self.hint_label.setObjectName("more")
+        for note in (self.error_label, self.hint_label):
+            note.hide()
+            column.addWidget(note)
+        self._hint = ""
         self._layout.setSpacing(8)
         self.fields: dict[str, ScrubField] = {}
         self.choices: dict[str, tuple[QPushButton, Choice]] = {}
@@ -213,10 +225,6 @@ class ToolSettingsBar(QFrame):
                 self.choices[item.key] = (b, item)
                 self._set_choice(item.key, item.current)
                 self._layout.addWidget(b)
-        self.error_label = QLabel(self)
-        self.error_label.setObjectName("error")
-        self.error_label.hide()
-        self._layout.addWidget(self.error_label)
         self.tick = QToolButton(self)
         self.tick.setObjectName("primary")
         self.tick.setText("✓")
@@ -345,7 +353,15 @@ class ToolSettingsBar(QFrame):
             return
         self.error_label.setText(message or "")
         self.error_label.setVisible(bool(message))
+        self.hint_label.setVisible(bool(self._hint) and not message)
         self._update_tick()
+        self._place()
+
+    def set_hint(self, text: str):
+        """Say what else can be done while these settings are open ("": nothing)."""
+        self._hint = text
+        self.hint_label.setText(text)
+        self.hint_label.setVisible(bool(text) and not self._error)
         self._place()
 
     def finish(self):
@@ -388,10 +404,21 @@ class ToolSettingsBar(QFrame):
                 w.deleteLater()
         self.fields, self.choices, self.words, self._labels = {}, {}, {}, {}
         self.buttons, self.sliders, self._ranges = {}, {}, {}
+        self._hint = ""
+        for note in (self.error_label, self.hint_label):
+            note.setText("")
+            note.hide()
 
     def _place(self):
         p = self.parentWidget()
         motion.settle(self)
+        for note in (self.error_label, self.hint_label):  # (a long one on more lines, no wider than the view)
+            note.setWordWrap(False)
+            note.setMinimumHeight(0)
+            if note.sizeHint().width() > p.width() - 46:
+                note.setWordWrap(True)
+                note.setMinimumHeight(note.heightForWidth(p.width() - 46))
+        self.setMaximumWidth(max(p.width() - 4, self._layout.sizeHint().width() + 22))
         self.adjustSize()
         self.move(max((p.width() - self.width()) // 2, 0), max(p.height() - self.height() - 14, 0))
 

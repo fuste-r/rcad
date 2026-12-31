@@ -189,7 +189,10 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 - [x] A calmer 3D view, and a camera that glides.
 - [x] Tools that say what to pick, instead of a message box when nothing fits is selected (`picks.py`).
 - [ ] The remaining boxes ("Operation failed", Interference) as cards too.
-- [ ] Shortcut keys in the tooltips, and a search for tools by name.
+- [x] Shortcut keys in the tooltips, and a search for tools by name (`tool_search.py`).
+- [x] A Cut tool (an extrude taken away), and which bodies an extrude joins or cuts (`merge_scope.py`).
+- [ ] Unchecked boxes in the History and Items lists are nearly invisible in the light theme.
+- [ ] The same choice of bodies for Revolve, Sweep, Loft and Hole; a cut "through all".
 - [ ] A status bar that says what the mouse does now.
 - [ ] Settings, Variables, 2D drawing and the other windows in the same style.
 - [ ] Drawn icons under the view cube; dimension and constraint marks in the shared colours.

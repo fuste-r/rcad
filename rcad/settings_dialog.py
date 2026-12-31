@@ -160,7 +160,9 @@ class SettingsDialog(QDialog):
     def set_key(self, ident: tuple, text: str) -> str | None:
         """Change one key (ident: ("single", mode, action) or ("menu", name)); None if done, else why not."""
         if ident[0] == "single":
-            return shortcuts.set_key(ident[1], ident[2], text)
+            why = shortcuts.set_key(ident[1], ident[2], text)
+            self.win.refresh_tips()
+            return why
         name = ident[1]
         seq = QKeySequence(text.strip())
         words = seq.toString()
@@ -185,6 +187,7 @@ class SettingsDialog(QDialog):
 
     def reset_keys(self):
         shortcuts.reset()
+        self.win.refresh_tips()
         settings().setValue("menu_keys", "{}")
         apply_menu_keys(self.win)
         self.note.setText("All keys are back to their defaults.")

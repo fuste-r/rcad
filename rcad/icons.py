@@ -59,6 +59,7 @@ ICONS: dict[str, str] = {
     "sketch_plane": _p("M3 15l9-5 9 5-9 5z", 'fill="none" stroke="F" stroke-width="1.6" stroke-dasharray="2.5 2"')
                     + _p("M10 14l6-9 2 1-6 9-2.5 1z", _A),
     # making solids
+    "extrude_cut": _p("M3 11v7l9 4 9-4v-7l-5-2.2M8 8.8 3 11l9 4 9-4", _AF) + _p("M12 2v9M8.5 8 12 11.5 15.5 8", _A),
     "extrude": _p("M4 17l8 4 8-4-8-4z") + _p("M4 17v-6l8-4 8 4v6M12 7v6", _AF) + _p("M12 2v5", _A),
     "revolve": _p("M12 3v18", 'fill="none" stroke="F" stroke-width="1.4" stroke-dasharray="2 2"')
                + _p("M12 6h4v12h-4", _AF) + _p("M5 9a7 3 0 1 0 2-1.8M7 5.6 7 8 4.6 8.4", _S),
@@ -126,6 +127,7 @@ ICONS: dict[str, str] = {
     "mass": _p("M6 9h12l2 11H4z") + _c(12, 6, 2.5) + _p("M9 15h6", _A),
     "explode": _p("M9 9h6v6H9z", _AF) + _p("M7 7 3 3M17 7l4-4M7 17l-4 4M17 17l4 4", _A),
     # looking and checking
+    "search": _c(10.5, 10.5, 6, _A) + _p("M15 15l5.5 5.5"),
     "fit": _p("M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5") + _p("M8 9h8v6H8z", _AF),
     "section": _p(BOX) + _p("M2 12h20", 'fill="none" stroke="A" stroke-width="1.8" stroke-dasharray="3 2"'),
     "console": _p("M3 5h18v14H3z") + _p("M7 10l3 2-3 2M12 15h5", _A),
@@ -205,7 +207,7 @@ BY_TEXT = {
     "🔩 Standard part…": "library", "⚙ Settings…": "settings", "⏸ Stop": "pause",
     "✏️ On XY (floor)": "sketch_xy", "✏️ On XZ (front)": "sketch_xz", "✏️ On YZ (side)": "sketch_yz",
     "✏️ Sketch": "sketch_face", "✏️ On selected face": "sketch_face", "✏️ Sketch on plane": "sketch_plane",
-    "⇈ Extrude": "extrude", "⟳ Revolve": "revolve", "↝ Sweep": "sweep", "⌁ Loft": "loft",
+    "⇈ Extrude": "extrude", "⇊ Cut": "extrude_cut", "⇅ Flip": "flip", "⟳ Revolve": "revolve", "↝ Sweep": "sweep", "⌁ Loft": "loft",
     "▭ Sheet metal": "sheet", "⊓ Flange": "flange", "📄 Flat pattern…": "flat",
     "↕️ Push/Pull": "pushpull", "⊚ Hole": "hole", "◫ Shell": "shell", "▦ Pattern": "pattern",
     "⇋ Mirror step": "mirror_step", "⇡ Thicken": "thicken", "🔩 Thread": "thread", "⌫ Delete face": "delete_face",
@@ -215,7 +217,7 @@ BY_TEXT = {
     "🗑 Delete feature": "delete", "▱ Plane": "plane", "⟋ Axis": "axis", "⊕ Component…": "component",
     "⚙ Joint": "joint", "⧉ Mate": "mate", "▶ Drive": "drive", "⟳ Update components": "update",
     "⚠ Interference": "interference", "⚖ Mass": "mass", "💥 Explode": "explode", "⛶ Fit": "fit",
-    "◧ Section": "section", "🐍 Console": "console", "⌨ Keys": "keys", "🎓 Tutorial": "tutorial", "🎓 Tutorials…": "tutorial",
+    "◧ Section": "section", "🐍 Console": "console", "⌨ Keys": "keys", "🔍 Find a tool": "search", "🎓 Tutorial": "tutorial", "🎓 Tutorials…": "tutorial",
     "Shaded with edges": "shaded_edges", "Shaded": "shaded", "Hidden lines (edges behind dashed)": "hidden_lines",
     "Wireframe": "wireframe", "Rendered (materials, lights and a shadow)": "rendered", "Smooth shading": "smooth",
     "Variable tags": "var_tags", "📷 Save image…": "save_image", "📐 Draft analysis…": "draft",
@@ -249,6 +251,13 @@ BY_KIND = {
 SHORT = {"Hidden lines (edges behind dashed)": "Hidden lines", "Rendered (materials, lights and a shadow)": "Rendered",
          "Move / rotate / scale (M)": "Move", "Show constraint marks": "Marks", "Update components": "Update",
          "Sketch on plane": "Sketch on it", "On selected face": "On a face"}
+
+
+def for_step(f) -> str:
+    """The icon of a step of the history (an extrude that cuts has Cut's)."""
+    if f.kind == "extrude" and not f.new_body and (f.resolved_cut if f.auto else f.cut):
+        return "extrude_cut"
+    return BY_KIND.get(f.kind, "step_other")
 
 
 def label(text: str) -> str:

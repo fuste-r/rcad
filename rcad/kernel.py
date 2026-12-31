@@ -58,7 +58,8 @@ class Feature:
     path_ref: int = -1  # sweep: sketch feature containing the path
     section_refs: list = field(default_factory=list)  # loft: ordered sketch section feature indices
     ref_sigs: list = field(default_factory=list, repr=False)  # pushpull: [face signature]; fillet/chamfer: one per edge
-    # move/mirror: ref_sigs holds one body signature per body moved; sketch: the face it is on, if it
+    # move/mirror: ref_sigs holds one body signature per body moved; extrude: the only bodies it joins or
+    # cuts (none: whichever it meets); sketch: the face it is on, if it
     # moves with one (see sketch_face)
     offset: tuple = (0.0, 0.0, 0.0)  # move: translation in mm
     angle: float = 0.0  # move: rotation in degrees about rot_axis through the body's centre
@@ -72,6 +73,7 @@ class Feature:
     imported: dict | None = None  # import: the file's name and bodies (see imports.read)
     datum_ref: int = -1  # the plane step a sketch (or plane) is on; the axis step a pattern or revolve uses
     taper: float = 0.0  # extrude: degrees the sides lean in toward the far end (< 0: out)
+    flip: bool = False  # extrude: the other way from the sketch's plane (`value` keeps its sign, and its formula)
     pitch: float = 0.0  # revolve: travel along the axis per turn (mm; < 0: back along it); then angles past 360°
     keep: str = "both"  # split: "both" pieces, or only the one "above" or "below" the plane (along its normal)
     new_body: bool = False  # extrude/revolve: a body of its own, kept apart even where it overlaps others
@@ -103,7 +105,9 @@ class Feature:
             if self.new_body:
                 cut, mode = False, " new body"
             taper = f", taper {self.taper:g}°" if self.taper else ""
-            return f"{'Cut' if cut else 'Extrude'}{mode} ({unit.fmt(self.value)}{taper}{part}) of #{self.sketch_ref}"
+            n = len(self.ref_sigs)
+            only = f", {n} {'body' if n == 1 else 'bodies'} only" if n and not self.new_body else ""
+            return f"{'Cut' if cut else 'Extrude'}{mode} ({unit.fmt(self.value)}{taper}{part}{only}) of #{self.sketch_ref}"
         if self.kind == "revolve":
             mode = "Cut" if self.cut else "Revolve new body" if self.new_body else "Revolve"
             part = f", {len(self.profiles)} region(s)" if self.profiles is not None else ""
@@ -254,6 +258,8 @@ class Feature:
             d["datum_ref"] = self.datum_ref
         if self.taper:
             d["taper"] = self.taper
+        if self.flip:
+            d["flip"] = True
         if self.pitch:
             d["pitch"] = self.pitch
         if self.keep != "both":
@@ -294,7 +300,7 @@ class Feature:
                        rot_axis=d.get("rot_axis", "z"), plane=d.get("plane", "YZ"), copy=d.get("copy", False),
                        hole=d.get("hole"), pattern=d.get("pattern"), datum=d.get("datum"),
                        datum_ref=d.get("datum_ref", -1), imported=d.get("imported"), taper=float(d.get("taper", 0.0)),
-                       pitch=float(d.get("pitch", 0.0)),
+                       flip=bool(d.get("flip", False)), pitch=float(d.get("pitch", 0.0)),
                        keep=d.get("keep", "both"), op=d.get("op", "union"), thread=d.get("thread"),
                        new_body=bool(d.get("new_body", False)), folder=str(d.get("folder") or ""),
                        exprs={k: list(v) for k, v in (d.get("exprs") or {}).items()},
@@ -1261,6 +1267,25 @@ class Document:
         except Exception:
             return "new"
 
+    def cut_flips(self, sketch_ref: int, dist: float, profiles) -> bool:
+        """Whether cutting with sketch regions `dist` deep should go the other way from the sketch's plane:
+        when there is more of the model on that side (a sketch on a face is drawn from outside)."""
+        sk = self.features[sketch_ref].sketch
+        if self.part is None:
+            return False
+
+        def meets(d: float) -> float:
+            try:
+                solid = sk.solid(d, profiles)
+                return 0.0 if solid is None else _volume(self.part.intersect(solid))
+            except Exception:  # (a boolean that fails says nothing about the side)
+                return 0.0
+        for d in (abs(dist), float(self.part.bounding_box().diagonal) * 2):  # (as deep as asked; else at all)
+            out, back = meets(d), meets(-d)
+            if max(out, back) > 1e-6:
+                return back > out * (1 + 1e-6)
+        return False
+
     def rebuild(self, dirty_from: int | None = None) -> None:
         """Replay the history. A feature that fails is reported in `errors` and skipped: the model
         carries on from the last good shape, so later features that don't need it still apply.
@@ -1479,15 +1504,17 @@ class Document:
             sketch = self.features[f.sketch_ref].sketch
             sketch.variables = self.variables
             if f.kind == "extrude":
-                solid = sketch.solid(f.value, f.profiles, f.taper)
+                solid = sketch.solid(-f.value if f.flip else f.value, f.profiles, f.taper)
                 if solid is None:
                     raise ValueError("sketch has no matching closed region or distance is zero")
                 if f.new_body:
                     return self._apart(part, solid)
+                only = self._picked_bodies(part, f) if f.ref_sigs and part is not None else None
                 cut = f.cut
                 if f.auto:
-                    cut = f.resolved_cut = part is not None and _mostly_inside(part, solid)
-                return self._combine(part, solid, cut)
+                    near = part if only is None else self._bodies([part.solids()[k] for k in only])
+                    cut = f.resolved_cut = part is not None and _mostly_inside(near, solid)
+                return self._combine(part, solid, cut, only)
             if f.axis not in ("u", "v"):
                 raise ValueError("revolve axis must be sketch U or V")
             most = 360 * (MAX_TURNS if f.pitch else 1)
@@ -1843,7 +1870,7 @@ class Document:
         if not f.section_refs:
             raise ValueError("the step it repeats is gone")
         me = next(k for k, g in enumerate(self.features) if g is f)
-        added, removed = [], []
+        added, removed = [], []  # (what it did, the bodies it was limited to: their signatures, or none)
         for s in f.section_refs:
             if not 0 <= s < me or s >= len(self._shapes):
                 raise ValueError(f"step {s} must come before the pattern")
@@ -1852,12 +1879,14 @@ class Document:
             before, after = (self._shapes[s - 1] if s > 0 else None), self._shapes[s]
             if after is before or after is None:
                 raise ValueError(f"step {s} changed nothing to repeat")
+            source = self.features[s]
+            only = source.ref_sigs if source.kind == "extrude" and not source.new_body else []
             plus = after if before is None else after.cut(before)
             minus = None if before is None else before.cut(after)
             if plus is not None and plus.volume > 1e-9:
-                added.append(plus)
+                added.append((plus, only))
             if minus is not None and minus.volume > 1e-9:
-                removed.append(minus)
+                removed.append((minus, only))
         if not added and not removed:
             raise ValueError("the steps it repeats changed nothing to repeat")
         p = f.pattern
@@ -1871,8 +1900,8 @@ class Document:
         places = patterns.places(p)
         if not places:
             raise ValueError("the pattern has only the original")
-        grow = [patterns.place(x, p) for p in places for x in added]
-        cut = [patterns.place(x, p) for p in places for x in removed]
+        grow = [patterns.place(x, p) for p in places for x, only in added if not only]
+        cut = [patterns.place(x, p) for p in places for x, only in removed if not only]
         if grow:
             part = _join(part.solids(), grow)
         if cut:
@@ -1881,6 +1910,15 @@ class Document:
                     raise ValueError("the mirrored copy lands off the part" if p["type"] == "mirror"
                                      else f"copy {k // len(removed) + 2} lands off the part")
             part = part.cut(*cut)
+        for steps, taken in ((added, False), (removed, True)):  # a step kept to some bodies: so are its copies
+            for x, only in steps:
+                for q in places if only else ():
+                    solids, scale = part.solids(), max(float(part.bounding_box().diagonal), 1e-6)
+                    mine = [refs.resolve_body(solids, g, scale, "the body it is kept to") for g in only]
+                    copy = patterns.place(x, q)
+                    if taken and not any(_volume(solids[k].intersect(copy)) > 1e-9 for k in mine):
+                        raise ValueError("a copy lands off the body the cut is kept to")
+                    part = self._combine(part, copy, taken, mine)
         return part.clean()
 
     @staticmethod
@@ -2672,12 +2710,24 @@ class Document:
 
 
     @staticmethod
-    def _combine(part, solid, cut):
-        if cut:
-            if part is None:
+    def _combine(part, solid, cut, only=None):
+        """`solid` joined to the part or cut from it; `only`: the bodies it may change (their numbers), the
+        others staying as they are even where it goes through them."""
+        if part is None:
+            if cut:
                 raise ValueError("cut needs an existing body")
-            return part.cut(solid).clean()
-        return solid if part is None else _join(part.solids(), [solid])
+            return solid
+        if only is None:
+            return part.cut(solid).clean() if cut else _join(part.solids(), [solid])
+        solids = part.solids()
+        if cut:
+            out = [x for k, s in enumerate(solids) for x in ([s] if k not in only else s.cut(solid).clean().solids())]
+        else:
+            joined = _join([solids[k] for k in only], [solid])
+            out = [s for k, s in enumerate(solids) if k not in only] + list(joined.solids())
+        if not out:
+            raise ValueError("nothing is left")
+        return Document._bodies(out)
 
     # -- files
     def to_dict(self) -> dict:
