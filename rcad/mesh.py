@@ -78,7 +78,7 @@ def pieces(pts, tris) -> list[list]:
 def flattened(pts, tris):
     """The points with a file's rounding taken out: a flat area's corners, written to six figures or so,
     are put back onto one plane (or it couldn't be made one face). None moves further than that rounding."""
-    eps = max(1e-6 * float(np.abs(pts).max()), 3e-6)
+    eps = _rounding(pts)
     area = np.linalg.norm(np.cross(pts[tris[:, 1]] - pts[tris[:, 0]], pts[tris[:, 2]] - pts[tris[:, 0]]), axis=1)
     normal = np.cross(pts[tris[:, 1]] - pts[tris[:, 0]], pts[tris[:, 2]] - pts[tris[:, 0]])
     normal /= np.maximum(area, 1e-30)[:, None]
@@ -176,8 +176,116 @@ def _plane(p, like):
     return c, n if n @ like > 0 else -n
 
 
+def _rounding(pts) -> float:
+    """How far off a file's numbers may put a corner."""
+    return max(1e-6 * float(np.abs(pts).max()), 3e-6)
+
+
+def _heights(pts, tris):
+    """(how far each triangle's nearest corner is from its longest side, which side that is: k from corner k
+    to the next, its length, its shortest side's length)"""
+    p = pts[tris]
+    side = np.linalg.norm(p[:, [1, 2, 0]] - p, axis=2)
+    long = side.argmax(axis=1)
+    most = side.max(axis=1)
+    area = np.linalg.norm(np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), axis=1)
+    return area / np.maximum(most, 1e-30), long, most, side.min(axis=1)
+
+
+def without_slivers(pts, tris):
+    """The same closed mesh without triangles that are only a line (three corners in a row, as programs leave
+    where a side has a corner of another part of the mesh along it): no face can be made of one. The triangle
+    across a sliver's long side takes in its middle corner; a side of no length is made one corner. Nothing
+    moves further than the file's rounding. As it was if that can't be done cleanly."""
+    eps = _rounding(pts)
+    if not (_heights(pts, tris)[0] < eps).any():
+        return pts, tris
+    live = {k: tuple(t) for k, t in enumerate(tris.tolist())}
+    by_side: dict = {}  # (from, to) → the triangle with that side
+    at: dict = {}  # corner → its triangles
+    for k, t in live.items():
+        for j in range(3):
+            by_side[t[j], t[(j + 1) % 3]] = k
+            at.setdefault(t[j], set()).add(k)
+    if len(by_side) != 3 * len(live):
+        return pts, tris
+    fresh = len(live)
+
+    def drop(k):
+        t = live.pop(k)
+        for j in range(3):
+            by_side.pop((t[j], t[(j + 1) % 3]), None)
+            at[t[j]].discard(k)
+        slim.pop(k, None)
+
+    def add(t):
+        nonlocal fresh
+        k, fresh = fresh, fresh + 1
+        live[k] = t
+        for j in range(3):
+            by_side[t[j], t[(j + 1) % 3]] = k
+            at[t[j]].add(k)
+        h, long, _, short = _heights(pts, np.array([t]))
+        if h[0] < eps:
+            slim[k] = (int(long[0]), float(short[0]))
+
+    def around(v):
+        return {c for k in at[v] for c in live[k]} - {v}
+
+    slim: dict = {}  # sliver → (its longest side, its shortest side's length)
+    h, long, _, short = _heights(pts, tris)
+    for k in np.flatnonzero(h < eps).tolist():
+        slim[k] = (int(long[k]), float(short[k]))
+    for _ in range(20 * len(slim) + 100):
+        if not slim:
+            break
+        done = False
+        for beside_sliver in (False, True):  # (a run of slivers is taken in from its end)
+            for k, (j, short_side) in list(slim.items()):
+                t = live[k]
+                if short_side < eps:  # two corners in one place: one corner
+                    a, b = min(((t[i], t[(i + 1) % 3]) for i in range(3)),
+                               key=lambda s: float(np.linalg.norm(pts[s[0]] - pts[s[1]])))
+                    if len(around(a) & around(b)) != 2:
+                        continue  # (it would pinch the mesh)
+                    moved = [live[q] for q in at[b]]
+                    for q in list(at[b]):
+                        drop(q)
+                    for q in moved:
+                        if a not in q:
+                            add(tuple(a if c == b else c for c in q))
+                    done = True
+                    break
+                a, c, b = t[j], t[(j + 1) % 3], t[(j + 2) % 3]  # b lies on the side from a to c
+                other = by_side.get((c, a))
+                if other is None or (other in slim) != beside_sliver:
+                    continue
+                d = next(v for v in live[other] if v not in (a, c))
+                if d == b:  # the two lie on each other: nothing between them
+                    drop(k)
+                    drop(other)
+                elif b in around(d):
+                    continue
+                else:
+                    drop(k)
+                    drop(other)
+                    add((c, b, d))
+                    add((b, a, d))
+                done = True
+                break
+            if done:
+                break
+        if not done:
+            break
+    if slim or not live:
+        return pts, tris
+    p, t = compact(pts, np.array(list(live.values()), np.int64))
+    return (p, t) if problem(t) is None else (pts, tris)
+
+
 def solids(pts, tris) -> list:
     """The mesh's bodies as solids, flat areas merged into single faces. (It must be closed: see problem.)"""
+    pts, tris = without_slivers(np.asarray(pts, float), np.asarray(tris, np.int64))
     flat = _solids(flattened(pts, tris), tris)
     return flat if all(s.is_valid for s in flat) else _solids(pts, tris)
 

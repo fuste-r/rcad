@@ -368,3 +368,85 @@ def test_a_plate_full_of_holes_is_quick(tmp_path):
     rounded = time.perf_counter()
     m = model_snap.ModelEdges(as_it_is, SketchPlane((0, 0, 10), (1, 0, 0), (0, 0, 1)))
     assert len(m.rings) == 25 and rounded - start < 5 and time.perf_counter() - rounded < 3
+
+
+# -- triangles that are only a line
+def sliver_box(run: int = 1, off: float = 0.0):
+    """A 10 mm box whose top front edge has `run` corners along it on the top's side only, closed up with
+    triangles of no width (as programs write where one part of a mesh meets another's corner)."""
+    pts = [(0, 0, 0), (10, 0, 0), (10, 10, 0), (0, 10, 0), (0, 0, 10), (10, 0, 10), (10, 10, 10), (0, 10, 10)]
+    tris = [(0, 2, 1), (0, 3, 2), (0, 1, 5), (0, 5, 4), (1, 2, 6), (1, 6, 5), (2, 3, 7), (2, 7, 6), (3, 0, 4), (3, 4, 7), (5, 6, 7)]
+    along = [8 + k for k in range(run)]
+    pts += [(10 * (k + 1) / (run + 1), off, 10) for k in range(run)]
+    line = [4, *along, 5]
+    tris += [(a, b, 7) for a, b in zip(line, line[1:])]  # the top, to each of them
+    tris += [(4, b, a) for a, b in zip(line[1:], line[2:])]  # the slivers, a fan from the corner
+    return np.array(pts, float), np.array(tris)
+
+
+@pytest.mark.parametrize("run, off", [(1, 0.0), (1, 2e-6), (4, 0.0), (9, 0.0)])
+def test_triangles_of_no_width_are_taken_out(run, off):
+    pts, tris = sliver_box(run, off)
+    assert mesh.problem(tris) is None and (mesh._heights(pts, tris)[0] < 1e-5).sum() == run
+    p, t = mesh.without_slivers(pts, tris)
+    assert mesh.problem(t) is None and mesh._heights(p, t)[0].min() > 0.1
+    assert mesh.volume(p, t) == pytest.approx(1000, abs=1e-3)
+    s, = mesh.solids(pts, tris)
+    assert s.is_valid and s.volume == pytest.approx(1000, abs=1e-3) and len(s.faces()) == 6
+
+
+def test_a_side_of_no_length_is_made_one_corner():
+    pts, tris = sliver_box()
+    pts[8] = (1e-7, 0, 10)  # all but on the corner beside it
+    p, t = mesh.without_slivers(pts, tris)
+    assert len(p) == 8 and len(t) == 12 and mesh.problem(t) is None
+
+
+def test_a_mesh_without_slivers_is_left_alone():
+    v, t = Box(10, 20, 30).tessellate(0.1)
+    pts, tris = mesh.weld([tuple(p) for p in v], t)
+    p, q = mesh.without_slivers(pts, tris)
+    assert p is pts and q is tris
+
+
+def test_a_file_with_slivers_imports_and_shows(tmp_path):
+    pts, tris = sliver_box(3)
+    path = write_3mf(tmp_path / "s.3mf", f'<object id="1" type="model">{mesh_xml(pts, tris)}</object>', '<item objectid="1"/>')
+    d = imports.read(path)
+    imports.take_notes(d)
+    doc = Document([Feature("import", "S", imported=d), Feature("import", "S again", imported=d)])
+    doc.rebuild()
+    assert not doc.errors and doc.part.volume == pytest.approx(1000, abs=1e-3) and len(doc.mesh.faces) == 6
+
+
+# -- faces and joins that don't work
+def test_a_face_that_cannot_be_drawn_is_left_out(monkeypatch):
+    from OCP.BRep import BRep_Tool
+    from rcad import kernel
+    real, box = BRep_Tool.Triangulation_s, Box(1, 2, 3)
+    bad = box.faces()[2]
+    monkeypatch.setattr(BRep_Tool, "Triangulation_s",
+                        staticmethod(lambda f, *a: None if f.IsSame(bad.wrapped) else real(f, *a)))
+    m = kernel.build_mesh(box)
+    assert len(m.faces) == 5 and len(m.tris) == 10
+
+
+def test_a_join_that_comes_out_as_scraps_is_not_taken(monkeypatch):
+    from rcad import kernel
+    a, b = Box(10, 10, 10).solid(), (Pos(5, 0, 0) * Box(10, 10, 10)).solid()
+    assert kernel._fused([a, b])[0].volume == pytest.approx(1500)
+    real, tries = type(a).fuse, []
+
+    def scraps(self, *others, tol=None, **k):
+        tries.append(tol)
+        return Box(0.1, 0.1, 0.1) if tol is None else real(self, *others, tol=tol, **k)
+    monkeypatch.setattr(type(a), "fuse", scraps)
+    assert kernel._fused([a, b])[0].volume == pytest.approx(1500) and tries[0] is None and tries[-1]
+    monkeypatch.setattr(type(a), "fuse", lambda self, *o, **k: Box(0.1, 0.1, 0.1))
+    with pytest.raises(kernel.JoinError, match="couldn't be joined"):
+        kernel._fused([a, b])
+    # an import is kept beside what is there instead
+    d = {"name": "b", "brep": imports.pack(b), "bodies": 1}
+    doc = Document([Feature("import", "a", imported={"name": "a", "brep": imports.pack(a), "bodies": 1}), Feature("import", "b", imported=d)])
+    doc.rebuild()
+    assert not doc.errors and [round(s.volume) for s in doc.part.solids()] == [1000, 1000]

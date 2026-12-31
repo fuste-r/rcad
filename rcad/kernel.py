@@ -562,6 +562,35 @@ def _touch(a, b) -> bool:
     return a.distance_to(b) <= TOUCH
 
 
+class JoinError(ValueError):
+    """Bodies that overlap but can't be made one."""
+
+
+def _fused(solids: list) -> list:
+    """Solids that touch or overlap made one. The result is checked, as skins that nearly lie on each other
+    (the same mesh from two files, a little rounded in each) can come out as scraps or not at all: it is then
+    tried again with such skins taken as one."""
+    volumes = [abs(s.volume) for s in solids]
+    least, most = max(volumes), sum(volumes)
+    spare = None
+    for tol in (None, 1e-4, 1e-3):
+        for clean in (True, False):
+            try:
+                whole = solids[0].fuse(*solids[1:], tol=tol)
+                got = list((whole.clean() if clean else whole).solids())
+                v = sum(s.volume for s in got)
+                if not got or len(got) > len(solids) or not least * (1 - 1e-4) <= v <= most * (1 + 1e-4):
+                    continue
+                if all(s.is_valid for s in got):
+                    return got
+                spare = spare or got
+            except Exception:  # (a boolean that gives nothing raises all sorts)
+                continue
+    if spare is None:
+        raise JoinError("the bodies overlap but couldn't be joined: move one, or make it a body of its own")
+    return spare
+
+
 def _join(base: list, new: list):
     """The bodies `base` (kept apart from each other, as they are: say the two halves of a split)
     with the `new` solids added: each new one fuses with what it touches or overlaps, base bodies
@@ -585,7 +614,7 @@ def _join(base: list, new: list):
         groups.setdefault(find(i), []).append(items[i])
     out = []
     for g in groups.values():
-        out += g if len(g) == 1 else g[0].fuse(*g[1:]).clean().solids()
+        out += g if len(g) == 1 else _fused(g)
     if not out:
         return None
     return out[0] if len(out) == 1 else Compound(out)
@@ -651,6 +680,16 @@ def _body_index(shape: Shape, kind: str):
     return body
 
 
+def _triangles(face, tol: float) -> tuple[list, list]:
+    """A face's corners and triangles; none when it can't be drawn (tessellate itself would raise)."""
+    from OCP.BRep import BRep_Tool
+    from OCP.TopLoc import TopLoc_Location
+    face.mesh(tol, 0.1)
+    if BRep_Tool.Triangulation_s(face.wrapped, TopLoc_Location()) is None:
+        return [], []
+    return face.tessellate(tol)
+
+
 def mesh_arrays(shape: Shape, tol: float = 0.05) -> dict:
     """The display mesh of a shape as plain data (numbers and lists only, so it can be sent between
     processes): mesh_from_arrays turns it back into MeshData for the same shape."""
@@ -658,9 +697,9 @@ def mesh_arrays(shape: Shape, tol: float = 0.05) -> dict:
     base = 0
     face_of = _body_index(shape, "faces")
     for k, face in enumerate(shape.faces()):
-        v, t = face.tessellate(tol)
+        v, t = _triangles(face, tol)
         if not t:
-            continue
+            continue  # (nothing to show: a face with no area, or a broken one from a file)
         verts += [[p.X, p.Y, p.Z] for p in v]
         tris += [[a + base, b + base, c + base] for a, b, c in t]
         owner += [len(faces)] * len(t)
@@ -1556,7 +1595,11 @@ class Document:
         if f.kind == "import":
             if not f.imported or not f.imported.get("brep"):
                 raise ValueError("the imported part is missing from the project")
-            return self._combine(part, imports.shape_of(f.imported), False)
+            shape = imports.shape_of(f.imported)
+            try:
+                return self._combine(part, shape, False)
+            except JoinError:  # (better beside the others than not there)
+                return self._bodies(list(part.solids()) + list(shape.solids()))
         if f.kind in ("fillet", "chamfer"):
             if part is None:
                 raise ValueError("nothing to modify")
