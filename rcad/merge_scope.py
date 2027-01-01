@@ -1,57 +1,69 @@
-"""Which bodies an extrude joins or cuts: all it meets, or only the ones picked by clicking them in the view
+"""Which bodies a step (extrude, revolve, sweep, loft, hole) joins or cuts: all it meets, or only the ones picked by clicking them in the view
 while its settings are open (they show selected). The clicks land on the model as the step leaves it, so
 they are traced back to the bodies before it."""
 from __future__ import annotations
+
+import copy
 
 import numpy as np
 
 from . import refs
 from .kernel import _distance, _touch, _volume
+from .tool_bar import Choice
 
 NEAR = 0.1  # mm: a click on a round face's facets is a little off the body itself
+SCOPES = [("all", "All it meets"), ("picked", "Only picked")]
 SAMPLES = 8  # points along a body's edges that tell whether it lies in another
 
 
 class MergeScope:
     def __init__(self, win, f, before):
         self.win, self.f = win, f
+        self.before = before
         self.solids = list(before.solids()) if before is not None else []
-        self.offered = len(self.solids) > 1 or bool(f.ref_sigs)
-        self.on = bool(f.ref_sigs)
+        self.offered = len(self.solids) > 1 or bool(f.body_sigs())
+        self.on = bool(f.body_sigs())
         self.picked: set[int] | None = None  # (None: not chosen yet)
-        if f.ref_sigs and before is not None:
+        if self.on and before is not None:
             scale = max(float(before.bounding_box().diagonal), 1e-6)
             self.picked = set()
-            for sig in f.ref_sigs:
+            for sig in f.body_sigs():
                 try:
                     self.picked.add(refs.resolve_body(self.solids, sig, scale))
                 except refs.RefError:  # (it is gone: the others are kept)
                     continue
 
-    def use(self, on: bool, distance: float, mode: str) -> str | None:
-        """Take the settings as they are now: what is missing, or None. Picking starts with the bodies the
-        step meets."""
-        self.on = on
-        if on and self.picked is None:
-            self.picked = self._met(distance, mode)
-        if on and not self.picked:
+    def item(self) -> Choice:
+        """The setting itself, for the settings bar."""
+        return Choice("scope", "Bodies", SCOPES, "picked" if self.on else "all")
+
+    def use(self, values: dict) -> str | None:
+        """Take the settings as they are now, on the step they were just put in: what is missing, or None.
+        Picking starts with the bodies the step meets."""
+        f = self.f
+        if self.offered:
+            self.win.tool_bar.show_item("scope", not f.new_body)
+        self.on = values.get("scope") == "picked" and not f.new_body
+        if self.on and self.picked is None:
+            self.picked = self._met()
+        if self.on and not self.picked:
             self.show()
             return "Click the bodies to use"
+        f.ref_sigs = [g for g in f.ref_sigs if g not in f.body_sigs()] + self.signatures()
         return None
 
-    def _met(self, distance: float, mode: str) -> set[int]:
+    def _met(self) -> set[int]:
         f = self.f
         try:
-            tool = self.win.doc.features[f.sketch_ref].sketch.solid(-distance if f.flip else distance, f.profiles, f.taper)
-        except ValueError:
-            return set()
-        if tool is None:
+            tool = self.win.doc.tool_shape(self.before, copy.deepcopy(f))  # (a copy: a hole follows its face)
+        except Exception:  # (it can't be made with these settings, which the rebuild then says)
             return set()
         near = {k for k, s in enumerate(self.solids) if _touch(s, tool)}
-        if mode == "add":
+        cut = f.cut or f.kind == "hole"
+        if not cut and not f.auto:
             return near
         inside = {k for k in near if _volume(self.solids[k].intersect(tool)) > 1e-6}
-        return inside or (set() if mode == "cut" else near)
+        return inside or (set() if cut else near)
 
     def signatures(self) -> list[dict]:
         return [refs.body_signature(self.solids[k]) for k in sorted(self.picked)] if self.on and self.picked else []

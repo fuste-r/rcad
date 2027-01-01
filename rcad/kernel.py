@@ -27,6 +27,7 @@ from .sketch import Sketch, SketchPlane
 from .units import MM, UNITS, Unit
 
 FORMAT_VERSION = 1
+KEPT_TO = ("extrude", "revolve", "sweep", "loft", "hole")  # steps that can be kept to some bodies
 KINDS = ("sketch", "extrude", "revolve", "sweep", "loft", "pushpull", "fillet", "chamfer", "move", "mirror", "split", "combine",
          "hole", "shell", "thicken", "offset_face", "thread", "delete_face", "pattern", "plane", "axis", "import",
          "tilt_face", "flush_face", "slide_face", "curve_face", "component", "joint", "sheet",
@@ -58,8 +59,8 @@ class Feature:
     path_ref: int = -1  # sweep: sketch feature containing the path
     section_refs: list = field(default_factory=list)  # loft: ordered sketch section feature indices
     ref_sigs: list = field(default_factory=list, repr=False)  # pushpull: [face signature]; fillet/chamfer: one per edge
-    # move/mirror: ref_sigs holds one body signature per body moved; extrude: the only bodies it joins or
-    # cuts (none: whichever it meets); sketch: the face it is on, if it
+    # move/mirror: ref_sigs holds one body signature per body moved; extrude, revolve, sweep, loft, hole (after
+    # its face): the only bodies it joins or cuts (none: whichever it meets); sketch: the face it is on, if it
     # moves with one (see sketch_face)
     offset: tuple = (0.0, 0.0, 0.0)  # move: translation in mm
     angle: float = 0.0  # move: rotation in degrees about rot_axis through the body's centre
@@ -74,6 +75,7 @@ class Feature:
     datum_ref: int = -1  # the plane step a sketch (or plane) is on; the axis step a pattern or revolve uses
     taper: float = 0.0  # extrude: degrees the sides lean in toward the far end (< 0: out)
     flip: bool = False  # extrude: the other way from the sketch's plane (`value` keeps its sign, and its formula)
+    through: bool = False  # extrude that cuts: past everything on that side, however thick (`value` waits)
     pitch: float = 0.0  # revolve: travel along the axis per turn (mm; < 0: back along it); then angles past 360°
     keep: str = "both"  # split: "both" pieces, or only the one "above" or "below" the plane (along its normal)
     new_body: bool = False  # extrude/revolve: a body of its own, kept apart even where it overlaps others
@@ -95,6 +97,14 @@ class Feature:
     script: dict | None = None  # script: its Python "code" and "op" ("new", "add" or "cut"; see script_step)
     lettering: dict | None = None  # lettering: its text, size, depth, raised or cut (see ribs); ref_sigs: its face
 
+    def body_sigs(self) -> list[dict]:
+        """The signatures of the bodies it is about (or is kept to)."""
+        return [g for g in self.ref_sigs if g.get("kind", "body") == "body"]
+
+    def _only(self) -> str:
+        n = len(self.body_sigs())
+        return f", {n} {'body' if n == 1 else 'bodies'} only" if n and not self.new_body else ""
+
     def label(self, unit: Unit = MM) -> str:
         if self.kind == "sketch":
             return f"{self.name} [{self.sketch.status}]"
@@ -105,19 +115,18 @@ class Feature:
             if self.new_body:
                 cut, mode = False, " new body"
             taper = f", taper {self.taper:g}°" if self.taper else ""
-            n = len(self.ref_sigs)
-            only = f", {n} {'body' if n == 1 else 'bodies'} only" if n and not self.new_body else ""
-            return f"{'Cut' if cut else 'Extrude'}{mode} ({unit.fmt(self.value)}{taper}{part}{only}) of #{self.sketch_ref}"
+            size = "through all" if self.through and cut else unit.fmt(self.value)
+            return f"{'Cut' if cut else 'Extrude'}{mode} ({size}{taper}{part}{self._only()}) of #{self.sketch_ref}"
         if self.kind == "revolve":
             mode = "Cut" if self.cut else "Revolve new body" if self.new_body else "Revolve"
             part = f", {len(self.profiles)} region(s)" if self.profiles is not None else ""
             axis = f"axis #{self.datum_ref}" if self.datum_ref >= 0 else f"{self.axis.upper()} axis"
             pitch = f", pitch {unit.fmt(self.pitch)}" if self.pitch else ""
-            return f"{mode} ({self.value:g} deg, {axis}{pitch}{part}) of #{self.sketch_ref}"
+            return f"{mode} ({self.value:g} deg, {axis}{pitch}{part}{self._only()}) of #{self.sketch_ref}"
         if self.kind == "sweep":
-            return f"{'Cut' if self.cut else 'Sweep'} #{self.sketch_ref} along #{self.path_ref}"
+            return f"{'Cut' if self.cut else 'Sweep'} #{self.sketch_ref} along #{self.path_ref}{self._only()}"
         if self.kind == "loft":
-            return f"{'Cut' if self.cut else 'Loft'} x{len(self.section_refs)} sections"
+            return f"{'Cut' if self.cut else 'Loft'} x{len(self.section_refs)} sections{self._only()}"
         if self.kind == "pushpull":
             return f"Push/Pull {'+' if self.value >= 0 else '-'}{unit.fmt(abs(self.value))}"
         if self.kind == "move":
@@ -129,7 +138,7 @@ class Feature:
         if self.kind == "thread" and self.thread:
             return threads.describe(self.thread, self.value, unit)
         if self.kind == "hole" and self.hole:
-            return holes.describe(self.hole)
+            return holes.describe(self.hole) + self._only()
         if self.kind == "component" and self.imported and self.imported.get("format") == "library":
             from .library import KINDS as PARTS
             spec = self.imported.get("library") or {}
@@ -260,6 +269,8 @@ class Feature:
             d["taper"] = self.taper
         if self.flip:
             d["flip"] = True
+        if self.through:
+            d["through"] = True
         if self.pitch:
             d["pitch"] = self.pitch
         if self.keep != "both":
@@ -300,7 +311,7 @@ class Feature:
                        rot_axis=d.get("rot_axis", "z"), plane=d.get("plane", "YZ"), copy=d.get("copy", False),
                        hole=d.get("hole"), pattern=d.get("pattern"), datum=d.get("datum"),
                        datum_ref=d.get("datum_ref", -1), imported=d.get("imported"), taper=float(d.get("taper", 0.0)),
-                       flip=bool(d.get("flip", False)), pitch=float(d.get("pitch", 0.0)),
+                       flip=bool(d.get("flip", False)), through=bool(d.get("through", False)), pitch=float(d.get("pitch", 0.0)),
                        keep=d.get("keep", "both"), op=d.get("op", "union"), thread=d.get("thread"),
                        new_body=bool(d.get("new_body", False)), folder=str(d.get("folder") or ""),
                        exprs={k: list(v) for k, v in (d.get("exprs") or {}).items()},
@@ -1529,43 +1540,21 @@ class Document:
             if g.kind == "sketch" and r in self.errors:  # its curves aren't where they should be
                 raise ValueError(f"its sketch, step {r} ({g.name}), failed")
 
-    def _apply(self, part: Shape | None, f: Feature) -> Shape | None:
-        if f.visible:
-            self._switched_off_input(f)
-        if f.kind == "sketch" and f.datum_ref >= 0:  # on a construction plane: it goes where the plane is
-            o, x, n = construction.plane_frame(self._datum_at(f.datum_ref, "plane", "the plane it is on"))
-            f.sketch.plane = SketchPlane(*(tuple(map(float, v)) for v in (o, x, n)))
-        elif f.kind == "sketch" and f.ref_sigs:  # on a face: the same
-            f.sketch.plane, sig = sketch_face.follow(f.sketch.plane, f.ref_sigs[0], part)
-            f.ref_sigs = [sig]
-        if f.kind == "sketch" and f.sketch.projected:  # model edges in it: where they are now
-            f.sketch.variables = self.variables
-            projection.update(f.sketch, part)
-        if f.kind == "sketch" or not f.visible:
-            return part
-        if f.kind in ("plane", "axis"):
-            base = None
-            if f.kind == "plane" and f.datum["base"] == "step":
-                base = self._datum_at(f.datum_ref, "plane", "the plane it is placed from")
-            f.ref_sigs = construction.build(part, f.datum, f.ref_sigs, base) or f.ref_sigs
-            return part
+    def tool_shape(self, part: Shape | None, f: Feature) -> Shape:
+        """The shape an extrude, revolve, sweep, loft or hole adds to the part or takes from it."""
         if f.kind in ("extrude", "revolve"):
             if not 0 <= f.sketch_ref < len(self.features) or self.features[f.sketch_ref].kind != "sketch":
                 raise ValueError(f"{f.kind} has no valid sketch")
             sketch = self.features[f.sketch_ref].sketch
             sketch.variables = self.variables
             if f.kind == "extrude":
-                solid = sketch.solid(-f.value if f.flip else f.value, f.profiles, f.taper)
+                dist = -f.value if f.flip else f.value
+                if f.through and f.cut and not f.auto and not f.new_body:
+                    dist = self._reach(part, sketch.plane, -1 if (f.value < 0) != f.flip else 1)
+                solid = sketch.solid(dist, f.profiles, f.taper)
                 if solid is None:
                     raise ValueError("sketch has no matching closed region or distance is zero")
-                if f.new_body:
-                    return self._apart(part, solid)
-                only = self._picked_bodies(part, f) if f.ref_sigs and part is not None else None
-                cut = f.cut
-                if f.auto:
-                    near = part if only is None else self._bodies([part.solids()[k] for k in only])
-                    cut = f.resolved_cut = part is not None and _mostly_inside(near, solid)
-                return self._combine(part, solid, cut, only)
+                return solid
             if f.axis not in ("u", "v"):
                 raise ValueError("revolve axis must be sketch U or V")
             most = 360 * (MAX_TURNS if f.pitch else 1)
@@ -1588,9 +1577,7 @@ class Document:
                 face = sketch.plane.b123d().from_local_coords(face)
                 revolved = _helical(face, axis, f.value, f.pitch) if f.pitch else Solid.revolve(face, f.value, axis)
                 solid = revolved if solid is None else solid.fuse(revolved).clean()
-            if f.new_body:
-                return self._apart(part, solid)
-            return self._combine(part, solid, f.cut)
+            return solid
         if f.kind == "sweep":
             profile_sketch = self._sketch_for_feature(f.sketch_ref, "sweep profile")
             path_sketch = self._sketch_for_feature(f.path_ref, "sweep path")
@@ -1604,8 +1591,7 @@ class Document:
             if len(wires) != 1 or not wires[0].is_valid:
                 raise ValueError("sweep path must be one connected set of sketch lines")
             face = profile_sketch.plane.b123d().from_local_coords(profile_faces[0])
-            solid = Solid.sweep(face, wires[0])
-            return self._combine(part, solid, f.cut)
+            return Solid.sweep(face, wires[0])
         if f.kind == "loft":
             if len(f.section_refs) < 2:
                 raise ValueError("loft requires at least two section sketches")
@@ -1623,7 +1609,38 @@ class Document:
                 ok = False
             if not ok:
                 raise ValueError("can't loft through those sections (are two of them on the same plane?)")
-            return self._combine(part, solid, f.cut)
+            return solid
+        return self._hole_cutter(part, f)
+
+    def _apply(self, part: Shape | None, f: Feature) -> Shape | None:
+        if f.visible:
+            self._switched_off_input(f)
+        if f.kind == "sketch" and f.datum_ref >= 0:  # on a construction plane: it goes where the plane is
+            o, x, n = construction.plane_frame(self._datum_at(f.datum_ref, "plane", "the plane it is on"))
+            f.sketch.plane = SketchPlane(*(tuple(map(float, v)) for v in (o, x, n)))
+        elif f.kind == "sketch" and f.ref_sigs:  # on a face: the same
+            f.sketch.plane, sig = sketch_face.follow(f.sketch.plane, f.ref_sigs[0], part)
+            f.ref_sigs = [sig]
+        if f.kind == "sketch" and f.sketch.projected:  # model edges in it: where they are now
+            f.sketch.variables = self.variables
+            projection.update(f.sketch, part)
+        if f.kind == "sketch" or not f.visible:
+            return part
+        if f.kind in ("plane", "axis"):
+            base = None
+            if f.kind == "plane" and f.datum["base"] == "step":
+                base = self._datum_at(f.datum_ref, "plane", "the plane it is placed from")
+            f.ref_sigs = construction.build(part, f.datum, f.ref_sigs, base) or f.ref_sigs
+            return part
+        if f.kind in ("extrude", "revolve", "sweep", "loft"):
+            solid = self.tool_shape(part, f)
+            if f.new_body:
+                return self._apart(part, solid)
+            only, cut = self._kept_to(part, f), f.cut
+            if f.kind == "extrude" and f.auto:
+                near = part if only is None else self._bodies([part.solids()[k] for k in only])
+                cut = f.resolved_cut = part is not None and _mostly_inside(near, solid)
+            return self._combine(part, solid, cut, only)
         if f.kind == "pushpull":
             if part is None:
                 raise ValueError("nothing to push/pull")
@@ -1763,6 +1780,23 @@ class Document:
                 out.append(s)
             out.append(t)
         return _join(rest, out)
+
+    def _kept_to(self, part, f: Feature) -> list[int] | None:
+        """The only bodies f joins or cuts, or None: whichever it meets."""
+        return self._picked_bodies(part, f) if part is not None and f.body_sigs() else None
+
+    @staticmethod
+    def _reach(part, plane: SketchPlane, way: int) -> float:
+        """How far a cut from the plane goes (along its normal, or back for way < 0) to come out of the part."""
+        if part is None:
+            raise ValueError("cut needs an existing body")
+        bb = part.bounding_box()
+        n, o = np.asarray(plane.normal, float) * way, np.asarray(plane.origin, float)
+        far = max(float(n @ (np.array([x, y, z]) - o)) for x in (bb.min.X, bb.max.X) for y in (bb.min.Y, bb.max.Y)
+                  for z in (bb.min.Z, bb.max.Z))
+        if far < 1e-6:
+            raise ValueError("nothing to cut on that side: Flip it")
+        return way * (far + 1.0)  # (clear of the last face)
 
     def _picked_bodies(self, part, f: Feature) -> list[int]:
         """The solids of `part` that f's body signatures refer to; the signatures follow them."""
@@ -1930,7 +1964,7 @@ class Document:
             if after is before or after is None:
                 raise ValueError(f"step {s} changed nothing to repeat")
             source = self.features[s]
-            only = source.ref_sigs if source.kind == "extrude" and not source.new_body else []
+            only = source.body_sigs() if source.kind in KEPT_TO and not source.new_body else []
             plus = after if before is None else after.cut(before)
             minus = None if before is None else before.cut(after)
             if plus is not None and plus.volume > 1e-9:
@@ -2391,15 +2425,16 @@ class Document:
         return shelled if not rest else Compound([shelled, *rest])  # bodies stay apart
 
     @staticmethod
-    def _hole(part, f: Feature):
-        """Cut a hole into its face, placed by its distances from the face's edges (which are
+    def _hole_cutter(part, f: Feature):
+        """What a hole takes away: it goes into its face, placed by its distances from the face's edges (which are
         measured the first time: from the nearest edge and the nearest one across it)."""
         if part is None:
             raise ValueError("a hole needs a body to go into")
         h = f.hole
         topo = refs.topology(part)
         centre0, n0 = np.asarray(f.face[0], float), np.asarray(f.face[1], float)
-        sig = f.ref_sigs[0] if f.ref_sigs else {"kind": "face", "center": centre0.tolist(), "normal": n0.tolist()}
+        sig = next((g for g in f.ref_sigs if g.get("kind") == "face"),
+                   {"kind": "face", "center": centre0.tolist(), "normal": n0.tolist()})
         face = refs.resolve_face(topo, sig, "its face")
         n = _vec(face.normal_at())
         if h.get("from") is None:
@@ -2409,13 +2444,17 @@ class Document:
         if not refs._on_plane_face(face, centre, topo.tol):
             raise ValueError("the hole is off its face")
         # follow the face and edges: store where they are now
-        f.ref_sigs = [refs.face_signature(topo, face)]
+        f.ref_sigs = [refs.face_signature(topo, face)] + f.body_sigs()
         f.face = (tuple(map(float, centre)), tuple(map(float, n)))
         for r, e in zip(h["from"], edges):
             r["edge"] = refs.edge_signature(topo, e)
         bb = part.bounding_box()
         through = 2 * float(np.linalg.norm(_vec(bb.max) - _vec(bb.min))) + 1.0
-        result = part.cut(holes.cutter(h, centre, n, through)).clean()
+        return holes.cutter(h, centre, n, through)
+
+    def _hole(self, part, f: Feature):
+        cutter = self._hole_cutter(part, f)
+        result = self._combine(part, cutter, True, self._kept_to(part, f))
         if abs(result.volume - part.volume) < 1e-9:
             raise ValueError("the hole doesn't cut into anything")
         return result

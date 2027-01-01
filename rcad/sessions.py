@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import copy
 
-from . import holes, import_edit, patterns
+from . import holes, import_edit, merge_scope, patterns
 from .kernel import Feature
 from .tool_bar import Choice, Number
 from .typed_values import evaluate_kept, keepable, names_variable
@@ -152,7 +152,7 @@ class ToolSessions:
         def done(f):
             self.win._last_hole = (f.hole["size"], f.hole["type"])
 
-        self._begin_session(title, items, f, new, apply, done)
+        self._begin_session(title, items, f, new, apply, done, scoped=True)
 
     def _import_session(self, f: Feature):
         """An imported part: its scale, small holes and rounds taken away, and for a mesh how simple it
@@ -192,16 +192,23 @@ class ToolSessions:
 
         self._begin_session("Edit import", items, f, False, apply, done)
 
-    def _begin_session(self, title, items, f: Feature, new: bool, apply, done=None, validate=None, review=None):
+    def _begin_session(self, title, items, f: Feature, new: bool, apply, done=None, validate=None, review=None,
+                       scoped=False):
         """Open the settings bar on a feature: new ones are added to the history right away and
         every change rebuilds the model; ✓ keeps it, ✕ puts the history back. One undo step.
-        `review()` looks at the rebuilt model: what is wrong with it, or None."""
+        `review()` looks at the rebuilt model: what is wrong with it, or None. `scoped`: with several bodies,
+        which of them it joins or cuts can be chosen too."""
         self._settle_session()
+        scope = None
+        if scoped:
+            scope = merge_scope.MergeScope(self.win, f, self.win.doc.part_before(self.win._step_position(f, new)))
+            if scope.offered:
+                items = [*items, scope.item()]
         self.win._push_undo()
         snapshot = {k: copy.deepcopy(getattr(f, k)) for k in ("value", "cut", "auto", "axis", "offset", "angle",
                                                               "rot_axis", "plane", "copy", "hole", "face", "pattern",
                                                               "datum", "datum_ref", "taper", "keep",
-                                                              "new_body", "flip", "op", "ref_sigs", "thread", "exprs",
+                                                              "new_body", "flip", "through", "op", "ref_sigs", "thread", "exprs",
                                                               "path_ref", "section_refs", "joint", "imported", "sheet")}
         for item in items:  # a size typed with variables shows its formula again
             attr = self._expr_attr(f, item)
@@ -220,8 +227,14 @@ class ToolSessions:
                     return err
             apply(f, values)
             self._keep_exprs(f, items)
+            if scope is not None:
+                err = scope.use(values)
+                if err:
+                    return err
             f.version += 1
             self.win.rebuild()
+            if scope is not None:
+                scope.show()
             return check()
 
         def check():
@@ -243,7 +256,15 @@ class ToolSessions:
                 self.win._undo.pop()  # the snapshot taken when the tool opened
             self.win.rebuild()
 
-        self._open_session(title, items, preview, check, restore, (lambda: done(f)) if done else None)
+        def finished():
+            if scope is not None:
+                scope.end()
+            if done:
+                done(f)
+
+        self._open_session(title, items, preview, check, restore, finished)
+        if scope is not None and scope.offered and self.win._session is not None:
+            self.win._session["pick"] = scope.click
 
     @staticmethod
     def _expr_attr(f: Feature, item) -> str | None:

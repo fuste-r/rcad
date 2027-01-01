@@ -192,7 +192,7 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
 - [x] Shortcut keys in the tooltips, and a search for tools by name (`tool_search.py`).
 - [x] A Cut tool (an extrude taken away), and which bodies an extrude joins or cuts (`merge_scope.py`).
 - [x] Unchecked boxes in the History and Items lists that can be seen in the light theme.
-- [ ] The same choice of bodies for Revolve, Sweep, Loft and Hole; a cut "through all".
+- [x] The same choice of bodies for Revolve, Sweep, Loft and Hole; a cut "through all".
 - [x] A status bar that says what the mouse does now (`mouse_hints.py`).
 - [x] Faster changes to parts of thousands of faces (`shape_cache.py`); a heavy mesh is offered simplified; slivers a
   cut leaves are pointed out.

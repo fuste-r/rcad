@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 from PySide6.QtCore import Qt
 
-from . import datum, holes, kernel, merge_scope, patterns, refs, ribs, threads, picks
+from . import datum, holes, kernel, patterns, refs, ribs, threads, picks
 from .kernel import MAX_TURNS, Document, Feature
 from .sketch import Sketch
 from .sketch import FONTS
@@ -258,9 +258,7 @@ class ModelTools:
         f = Feature("extrude", sketch_ref=i, value=abs(dist) if cut else dist, cut=cut, auto=not cut, profiles=profiles)
         if cut:
             f.flip = self.win.doc.cut_flips(i, dist, profiles)
-        solids, bodies = part.solids() if part is not None else [], self.win._selected_bodies() or []
-        if 0 < len(bodies) < len(solids):  # bodies selected first: only those
-            f.ref_sigs = [refs.body_signature(solids[b]) for b in bodies]
+        self._keep_to_selected(f)
         self._extrude_session(f, title, new=True, show_mode=part is not None)
 
     # ---- tool settings bar sessions
@@ -269,12 +267,11 @@ class ModelTools:
     ADD_CUT = [("add", "Add"), ("cut", "Cut")]
     REVOLVE_MODES = ADD_CUT + [("new", "New body")]
 
-    SCOPES = [("all", "All it meets"), ("picked", "Only picked")]
+    CUT_ENDS = [("depth", "Distance"), ("through", "Through all")]
 
     def _extrude_session(self, f: Feature, title: str, new: bool, show_mode: bool = True):
         win = self.win
         before = win.doc.part_before(win._step_position(f, new))
-        scope = merge_scope.MergeScope(win, f, before)
 
         def flip():
             f.flip = not f.flip
@@ -284,39 +281,51 @@ class ModelTools:
                  Button("flip", "⇅ Flip", flip, "The other way from the sketch"),
                  Number("taper", "Taper", f.taper, "angle", lo=-Sketch.MAX_TAPER, hi=Sketch.MAX_TAPER)]
         if show_mode:
+            items.insert(0, Choice("end", "Goes", self.CUT_ENDS, "through" if f.through else "depth"))
             items.append(Choice("mode", "Operation", self.EXTRUDE_MODES,
                                 "new" if f.new_body else "auto" if f.auto else "cut" if f.cut else "add"))
-        if scope.offered:
-            items.append(Choice("scope", "Bodies", self.SCOPES, "picked" if f.ref_sigs else "all"))
 
         def apply(f, v):
             f.value, f.taper = v["distance"], v["taper"]
             mode = v.get("mode", "auto")
             f.auto, f.cut, f.new_body = mode == "auto", mode == "cut", mode == "new"
-            f.ref_sigs = scope.signatures()
-
-        def validate(v):
-            mode = v.get("mode", "auto")
-            if scope.offered:
-                win.tool_bar.show_item("scope", mode != "new")
-            return scope.use(v.get("scope") == "picked" and mode != "new", v["distance"], mode)
-
-        def review():
-            scope.show()
-            if f.cut and not f.new_body and before is not None:
-                after = win.doc.step_shapes(win._step_position(f, False))[1]
-                if after is None or abs(kernel._volume(before) - kernel._volume(after)) < 1e-6:
-                    return "Nothing to cut there: go further, or Flip it"
-            return None
+            f.through = f.cut and v.get("end") == "through"
+            if show_mode:
+                win.tool_bar.show_item("end", f.cut)
+                win.tool_bar.show_item("distance", not f.through)
 
         def done(f):
             win._last_extrude = f.value
-            scope.end()
             self._say_slivers(title, before)
 
-        win._begin_session(title, items, f, new, apply, done, validate, review)
-        if win._session is not None and scope.offered:
-            win._session["pick"] = scope.click
+        win._begin_session(title, items, f, new, apply, done, review=self._cuts_something(f, before), scoped=True)
+
+    def _cuts_something(self, f: Feature, before):
+        """For a session's `review`: a cut that takes nothing away is said, not kept."""
+        def review():
+            if not f.cut or f.new_body or before is None:
+                return None
+            after = self.win.doc.step_shapes(self.win._step_position(f, False))[1]
+            if after is not None and abs(kernel._volume(before) - kernel._volume(after)) >= 1e-6:
+                return None
+            return "Nothing to cut there" + ("" if f.kind != "extrude" else ": Flip it" if f.through
+                                             else ": go further, or Flip it")
+        return review
+
+    def _keep_to_selected(self, f: Feature) -> None:
+        """Bodies selected before the tool started are the only ones it joins or cuts."""
+        part = self.win.doc.part
+        solids, bodies = part.solids() if part is not None else [], self.win._selected_bodies() or []
+        if 0 < len(bodies) < len(solids):
+            f.ref_sigs = [refs.body_signature(solids[b]) for b in bodies]
+
+    def _shape_session(self, title: str, items: list, f: Feature, new: bool, apply, validate=None):
+        """The settings of a revolve, sweep or loft, with the bodies it joins or cuts."""
+        if new:
+            self._keep_to_selected(f)
+        before = self.win.doc.part_before(self.win._step_position(f, new))
+        self.win._begin_session(title, items, f, new, apply, validate=validate,
+                                review=self._cuts_something(f, before), scoped=True)
 
     def _revolve_session(self, f: Feature, title: str, new: bool):
         steps = [(f"ref:{i}", name) for i, name in self.win.axis_steps(self.win._step_position(f, new))]
@@ -335,7 +344,7 @@ class ModelTools:
             else:
                 f.axis, f.datum_ref = v["axis"], -1
 
-        self.win._begin_session(title, items, f, new, apply)
+        self._shape_session(title, items, f, new, apply)
 
     MOVE_COPY = [("move", "Move"), ("copy", "Copy")]
     ROT_AXES = [("x", "X axis"), ("y", "Y axis"), ("z", "Z axis")]
@@ -620,7 +629,7 @@ class ModelTools:
         def apply(f, v):
             f.path_ref, f.cut = int(v["path"]), v["op"] == "cut"
 
-        self.win._begin_session(title, items, f, new, apply)
+        self._shape_session(title, items, f, new, apply)
 
     def loft_sections(self, before: int) -> list[tuple[int, str]]:
         """(step, name) of the sketches before `before` with one closed profile (loft sections)."""
@@ -665,7 +674,7 @@ class ModelTools:
         def apply(f, v):
             f.section_refs, f.cut = picked(v), v["op"] == "cut"
 
-        self.win._begin_session(title, items, f, new, apply, validate=validate)
+        self._shape_session(title, items, f, new, apply, validate)
 
     def hole(self):
         """A screw hole in the selected planar face, where it was clicked (else its middle)."""
