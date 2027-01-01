@@ -183,7 +183,8 @@ def _look_alike(found: list, what: str, error: RefError):
     raise error
 
 
-def edge_signature(topo: Topology, edge) -> dict:
+def edge_signature(topo: Topology, edge, quick: bool = False) -> dict:
+    """`quick`: without what tells it from its look-alikes, which takes a while on a part of thousands of faces."""
     mid = edge @ 0.5
     d = _line_dir(edge)
     sig = {"kind": "edge", "type": edge.geom_type.name, "mid": _vec(mid).tolist(),
@@ -192,6 +193,8 @@ def edge_signature(topo: Topology, edge) -> dict:
     circle = _circle(edge)
     if circle is not None:
         sig["center"], sig["axis"], sig["radius"] = circle[0].tolist(), circle[1].tolist(), circle[2]
+    if quick:
+        return sig
     convex = _convex(topo, edge)
     if convex is not None:
         sig["convex"] = convex

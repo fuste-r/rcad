@@ -198,3 +198,4 @@ Interaction ideas taken from superGeometry.app's README (Nov 2026). Several of t
   cut leaves are pointed out.
 - [x] Settings, Variables, 2D drawing and the other windows in the same style (`windows.py`).
 - [x] Drawn icons under the view cube; dimension and constraint marks in the shared colours.
+- [x] Lines of the model that can be muted: picked ones, and those between nearly flat faces (`muted_lines.py`).

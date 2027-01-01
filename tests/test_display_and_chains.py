@@ -97,7 +97,7 @@ def test_the_display_menu(w):
     tab = lambda name: [a.text() for a in w.tool_line.groups[("model", name)].menu().actions()
                         if a.text() and not a.isSeparator()]
     assert tab("View") == ["⛶ Fit", "◧ Section"] + list(display.STYLES.values()) + [
-        "Smooth shading", "Variable tags", "📷 Save image…"]
+        "Smooth shading", "Mute flat lines", "Show all lines", "Variable tags", "📷 Save image…"]
     assert tab("Inspect")[-4:] == ["📐 Draft analysis…", "🖨 Overhang analysis…", "▥ Wall thickness…", "↔ Clearance…"]
     w.display_style_actions["hidden_lines"].trigger()
     assert v.style == "hidden_lines" and w.display_style_actions["hidden_lines"].isChecked()

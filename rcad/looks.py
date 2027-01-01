@@ -124,6 +124,36 @@ class LooksMixin:
         self.statusBar().showMessage(f"Saved {os.path.basename(path)} ({img.width()} × {img.height()}).", 5000)
         return True
 
+    def mute_lines(self, on: bool = True):
+        """Stop drawing the selected edges (or draw them again)."""
+        v = self.view
+        n = len(self.doc.mesh.edges) if self.doc.mesh is not None else 0
+        edges = {e for e in v.sel_edges if 0 <= e < n}
+        if not edges:
+            return
+        self._push_undo()
+        self.doc.mute_edges(edges, on)
+        self.mark_dirty()
+        v.sel_edges.clear()
+        v.hover_edge = None
+        self.refresh_looks()
+        self._update_regions()
+        lines = "1 line" if len(edges) == 1 else f"{len(edges)} lines"
+        self.statusBar().showMessage(f"Muted {lines}. View → Show all lines brings them back." if on
+                                     else f"Showing {lines} again.", 6000)
+
+    def show_all_lines(self):
+        """Every line of the model drawn again: the muted ones and the flat ones."""
+        if not self.doc.muted and not self.view.mute_flat:
+            self.statusBar().showMessage("No lines are muted.", 4000)
+            return
+        if self.doc.muted:
+            self._push_undo()
+            self.doc.set_muted([])
+            self.mark_dirty()
+            self.refresh_looks()
+        self.set_display(mute_flat=False)
+
     def isolate_bodies(self):
         bodies = self._selected_bodies()
         if not bodies:
@@ -167,6 +197,7 @@ class LooksMixin:
             v.sel_edges = {e for e in v.sel_edges if m.edge_body[e] not in hidden}
         v.materials = self.doc.materials  # (the project's own, as the looks name them)
         v.set_looks(self.doc.body_looks(), hidden)
+        v.set_muted(self.doc.muted_edges())
         if hasattr(self, "items_tree"):
             self.refresh_items()
         mats = getattr(self, "materials_tool", None)

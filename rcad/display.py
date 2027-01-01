@@ -16,10 +16,13 @@ STYLES = {
 DEFAULT = "shaded_edges"
 
 
-def load() -> tuple[str, bool]:
+def load() -> tuple[str, bool, bool]:
+    """(the style, smooth shading, flat lines muted)"""
     s = QSettings("rcad", "rcad")
     style = str(s.value("display/style", DEFAULT))
-    return (style if style in STYLES else DEFAULT), str(s.value("display/smooth", "true")).lower() in ("true", "1")
+    def on(key, default):
+        return str(s.value(key, default)).lower() in ("true", "1")
+    return (style if style in STYLES else DEFAULT), on("display/smooth", "true"), on("display/mute_flat", "false")
 
 
 def smooth_normals(verts: np.ndarray, tris: np.ndarray, tri_normals: np.ndarray, tri_face=None) -> np.ndarray:
@@ -57,6 +60,14 @@ class DisplayMixin:
         self.smooth_action = QAction("Smooth shading", self, checkable=True)
         self.smooth_action.setToolTip("Shade curved faces smoothly (off: show their facets)")
         self.smooth_action.triggered.connect(lambda on: self.set_display(smooth=on))
+        self.flat_lines_action = QAction("Mute flat lines", self, checkable=True)
+        self.flat_lines_action.setToolTip("Don't draw the lines where the surface hardly bends: the ones all over an "
+                                          "imported mesh, and where a fillet runs into a face")
+        self.flat_lines_action.triggered.connect(lambda on: self.set_display(mute_flat=on))
+        self.show_lines_action = QAction("Show all lines", self)
+        self.show_lines_action.setToolTip("Draw every line again: the ones you muted (select edges, then ⋯ → Mute lines) "
+                                          "and the flat ones")
+        self.show_lines_action.triggered.connect(lambda: self.show_all_lines())
         self.var_tags_action = QAction("Variable tags", self, checkable=True, checked=True)
         self.var_tags_action.setToolTip("Show a tag wherever a variable acts on the model (click it to type a "
                                         "value, drag it sideways to change it)")
@@ -81,7 +92,7 @@ class DisplayMixin:
         self.clearance_action.setToolTip("Colour the faces facing another across a gap narrower than you need "
                                          "(between bodies, or in a slot), and say how narrow the narrowest is")
         self.clearance_action.triggered.connect(lambda: self.analyse("clearance"))
-        out += [None, self.smooth_action, self.var_tags_action, None, self.draft_action, self.overhang_action,
+        out += [None, self.smooth_action, self.flat_lines_action, self.show_lines_action, self.var_tags_action, None, self.draft_action, self.overhang_action,
                 self.thickness_action, self.clearance_action, None, self.save_image_action]
         self._sync_display_menu()
         return out
@@ -92,16 +103,19 @@ class DisplayMixin:
         for key, a in self.display_style_actions.items():
             a.setChecked(self.view.style == key)
         self.smooth_action.setChecked(self.view.smooth)
+        self.flat_lines_action.setChecked(self.view.mute_flat)
 
     def set_variable_tags(self, on: bool):
         self.show_variable_tags = bool(on)
         self._var_key = None
         self.view.update()
 
-    def set_display(self, style: str | None = None, smooth: bool | None = None, save: bool = True):
-        self.view.set_display(style, smooth)
+    def set_display(self, style: str | None = None, smooth: bool | None = None, save: bool = True,
+                    mute_flat: bool | None = None):
+        self.view.set_display(style, smooth, mute_flat)
         if save:
             s = QSettings("rcad", "rcad")
             s.setValue("display/style", self.view.style)
             s.setValue("display/smooth", self.view.smooth)
+            s.setValue("display/mute_flat", self.view.mute_flat)
         self._sync_display_menu()

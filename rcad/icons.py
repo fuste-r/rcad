@@ -76,6 +76,7 @@ ICONS: dict[str, str] = {
     "flat": _p("M5 3h10l4 4v14H5z") + _p("M8 12h8M8 16h8", 'fill="none" stroke="A" stroke-width="1.6" stroke-dasharray="2 1.6"'),
     # changing the model
     "pushpull": _p(BOX) + _p("M12 13V2M9 5l3-3 3 3", _A) + _p("M12 13l8-4", _A),
+    "mute_lines": _p("M4 7l8-4 8 4v10l-8 4-8-4z") + '<path d="M4 7l8 4 8-4M12 11v10" stroke-dasharray="1.5 3" ' + _A + "/>",
     "hole": _p(BOX) + f'<ellipse cx="12" cy="11.5" rx="3" ry="1.6" {_AF}/>' + _p("M9 11.5v4M15 11.5v4", _A),
     "shell": _p("M4 15l8 4 8-4V9l-8-4-8 4z") + _p("M7 10.5l5-2.5 5 2.5v3.5l-5 2.5-5-2.5z", _AF),
     "pattern": _p("M3 3h7v7H3z", _AF) + _p("M14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"),
@@ -225,6 +226,7 @@ BY_TEXT = {
     "◧ Section": "section", "🐍 Console": "console", "⌨ Keys": "keys", "🔍 Find a tool": "search", "🎓 Tutorial": "tutorial", "🎓 Tutorials…": "tutorial",
     "Shaded with edges": "shaded_edges", "Shaded": "shaded", "Hidden lines (edges behind dashed)": "hidden_lines",
     "Wireframe": "wireframe", "Rendered (materials, lights and a shadow)": "rendered", "Smooth shading": "smooth",
+    "Mute flat lines": "mute_lines", "Mute lines": "mute_lines", "Show all lines": "shaded_edges", "Show lines": "shaded_edges",
     "Variable tags": "var_tags", "📷 Save image…": "save_image", "📐 Draft analysis…": "draft",
     "🖨 Overhang analysis…": "overhang", "▥ Wall thickness…": "thickness", "↔ Clearance…": "clearance",
     "⌖ Select": "select", "╱ Line": "line", "⬜ Rectangle": "rect", "◯ Circle": "circle", "⬡ Polygon": "polygon",

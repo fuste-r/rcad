@@ -11,7 +11,7 @@ from PySide6.QtGui import QColor, QFont, QGuiApplication, QImage, QPainter
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QRubberBand, QToolButton, QWidget
 
-from . import datum, display, gimbal, icons, navigation, viewcube
+from . import datum, display, gimbal, icons, muted_lines, navigation, viewcube
 from .style import CARD, CARD_LINE, CARD_TEXT, DARK_UI, WARNING, ui
 from .camera import between, Camera, FOV_TAN, point_segment_dist, ray_plane, ray_triangles
 from .kernel import MeshData
@@ -214,7 +214,9 @@ class Viewport(TouchMixin, QOpenGLWidget):
         self.pivot = None  # a world point orbits turn about instead of the target (set with O)
         self.cog = None  # a centre of gravity to mark (⚖ Mass), or None
         self.analysis = None  # (m, 3) RGB per triangle colouring the faces (draft or overhang), or None
-        self.style, self.smooth = display.load()  # how the model is drawn (see display.STYLES)
+        self.muted_edges: set[int] = set()  # edges picked not to be drawn
+        self._quiet = None  # (key, every edge not drawn) last worked out
+        self.style, self.smooth, self.mute_flat = display.load()  # how the model is drawn (see display.STYLES)
         self.capturing = False  # drawing for a saved image: no view cube, axes or pivot
         self.gpu = Buffers()  # the model on the graphics card (see gl_buffers)
         self.use_gpu = os.environ.get("RCAD_NO_GPU_BUFFERS", "") == ""  # (set it to draw the old way)
@@ -310,6 +312,19 @@ class Viewport(TouchMixin, QOpenGLWidget):
         self.body_looks, self.hidden_bodies = dict(looks), set(hidden)
         self._set_bodies()
         self.update()
+
+    def set_muted(self, edges: set):
+        """The edges picked not to be drawn (Document.muted_edges)."""
+        self.muted_edges, self._quiet = set(edges), None
+        self.update()
+
+    def quiet_edges(self) -> set[int]:
+        """The edges not drawn: the muted ones and, when those are muted too, the flat ones."""
+        key = self.mesh_serial, self.mute_flat
+        if self._quiet is None or self._quiet[0] != key:
+            flat = muted_lines.flat_edges(self.mesh) if self.mute_flat else set()
+            self._quiet = key, self.muted_edges | flat
+        return self._quiet[1]
 
     def _set_bodies(self):
         """Work out which triangles, edge pieces and corners can be picked (not hidden ones)."""
@@ -779,7 +794,7 @@ class Viewport(TouchMixin, QOpenGLWidget):
         tf = self.mesh.tri_face
         return int(np.searchsorted(tf, face, "left")), int(np.searchsorted(tf, face, "right"))
 
-    def set_display(self, style: str | None = None, smooth: bool | None = None):
+    def set_display(self, style: str | None = None, smooth: bool | None = None, mute_flat: bool | None = None):
         """Draw the model in another style (display.STYLES) or with smooth or flat shading."""
         if style is not None:
             if style not in display.STYLES:
@@ -788,6 +803,8 @@ class Viewport(TouchMixin, QOpenGLWidget):
         if smooth is not None:
             self.smooth = bool(smooth)
             self._norms = self._smooth_norms if self.smooth else self._flat_norms
+        if mute_flat is not None:
+            self.mute_flat = bool(mute_flat)
         self.update()
 
     def _draw_model(self):
@@ -884,12 +901,12 @@ class Viewport(TouchMixin, QOpenGLWidget):
                         if self.hidden_bodies else set())
 
         def lines(which=None):
-            """All the shown edges, or just edges `which`, in the current colour and width."""
+            """All the shown edges (but the muted ones), or just edges `which`, in the current colour and width."""
             if gpu:
                 self.gpu.draw_edges(self, which)
                 return
             for i in (range(len(self.mesh.edges)) if which is None else which):
-                if i in hidden_edges:
+                if i in hidden_edges or (which is None and i in self.quiet_edges()):
                     continue
                 GL.glBegin(GL.GL_LINE_STRIP)
                 for p in self.mesh.edges[i].polyline:

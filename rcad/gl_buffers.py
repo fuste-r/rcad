@@ -170,10 +170,11 @@ class Buffers:
 
     # -- edges
     def draw_edges(self, view, which=None):
-        """All the edges (but those of hidden bodies), or just edges `which`, as lines in the current
+        """All the edges (but the muted ones and those of hidden bodies), or just edges `which`, as lines in the current
         colour and width: one line strip per edge, all in one call."""
         if which is None:
-            which = range(len(self.edge_first))
+            quiet = view.quiet_edges()
+            which = [i for i in range(len(self.edge_first)) if i not in quiet]
             if view.hidden_bodies:
                 edge_body = np.asarray(view.mesh.edge_body, int)
                 which = [i for i in which if not (i < len(edge_body) and edge_body[i] in view.hidden_bodies)]

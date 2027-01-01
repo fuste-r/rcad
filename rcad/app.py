@@ -702,7 +702,8 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
             act("◧ Section", self.section_view, "Cut the model open on screen along a plane (the selected plane "
                 "or flat face, or XY, XZ, YZ); display only"),
             "Style", *styles,
-            "Show", self.smooth_action, self.var_tags_action, self.save_image_action,
+            "Show", self.smooth_action, self.flat_lines_action, self.show_lines_action, self.var_tags_action,
+            self.save_image_action,
         ])
         line.add_group("model", "Tools", [
             act("🐍 Console", lambda: self.open_console(), "Python with the model at hand, and the project's "
@@ -1083,6 +1084,7 @@ class MainWindow(SectionMixin, SketchTransformMixin, FilesMixin,
         self.doc.set_variants(d.get("variants"), d.get("variant"))
         self.doc.set_materials(d.get("materials"))
         self.doc.looks = [dict(lk) for lk in d.get("looks", [])]
+        self.doc.set_muted(d.get("muted_lines"))
         self.doc.set_rollback(d.get("rollback"))
         self.doc.set_folders(d.get("folders"))
         self.doc.views, self.doc.drawings, self.doc.macros = views, drawings, macros

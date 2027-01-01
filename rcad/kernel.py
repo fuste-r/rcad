@@ -22,7 +22,7 @@ from OCP.GeomAbs import GeomAbs_Intersection
 from OCP.BRepOffsetAPI import BRepOffsetAPI_DraftAngle
 from OCP.gp import gp_Dir, gp_Pln, gp_Pnt
 
-from . import construction, holes, imports, patterns, projection, refs, ribs, script_step, shape_cache, sketch_face, threads
+from . import construction, holes, imports, muted_lines, patterns, projection, refs, ribs, script_step, shape_cache, sketch_face, threads
 from .sketch import Sketch, SketchPlane
 from .units import MM, UNITS, Unit
 
@@ -953,6 +953,8 @@ class Document:
     _dirty_from: int = 0  # index from which to recompute; 0 = full rebuild
     _last_versions: list[int] = field(default_factory=list, repr=False)  # feature version at last rebuild
     looks: list[dict] = field(default_factory=list)  # body colours: {"sig": body signature, "color", "alpha"}
+    muted: list[dict] = field(default_factory=list)  # lines not drawn: their edge signatures (see muted_lines)
+    _muted_for: tuple = field(default=(None, None), repr=False)  # (part, the muted edges) last worked out
     _looks_for: tuple = field(default=(None, None), repr=False)  # (part, {body: look}) last worked out
     # history folders: {id: {"name", "open"}}; a folder's steps (Feature.folder == id) are always in a row
     folders: dict = field(default_factory=dict)
@@ -1487,6 +1489,23 @@ class Document:
                                **({"name": look["name"]} if look["name"] else {}),
                                **({"density": float(look["density"])} if look["density"] else {})})
         self._looks_for = (None, None)
+
+    def muted_edges(self) -> set[int]:
+        """The edges of the current part picked to be muted (indices, as in mesh.edges)."""
+        if self._muted_for[0] is not self.part or self._muted_for[1] is None:
+            self._muted_for = (self.part, set().union(*muted_lines.find(self.part, self.muted)))
+        return self._muted_for[1]
+
+    def set_muted(self, sigs) -> None:
+        """The muted lines as a file (or undo) has them."""
+        self.muted = [copy.deepcopy(s) for s in sigs if isinstance(s, dict) and {"mid", "length"} <= set(s)] \
+            if isinstance(sigs, list) else []
+        self._muted_for = (None, None)
+
+    def mute_edges(self, edges, on: bool = True) -> None:
+        """Don't draw these edges, or draw them again."""
+        self.muted = muted_lines.change(self.part, self.muted, set(edges), on)
+        self._muted_for = (None, None)
 
     def step_inputs(self, i: int) -> dict:
         """What step i was picked on, found on the shape before it: {"lines": polylines (world points
@@ -2825,6 +2844,7 @@ class Document:
                 "variables": self.variables, "rollback": self.rollback,
                 **({"folders": {k: dict(v) for k, v in self.folders.items()}} if self.folders else {}),
                 **({"looks": [dict(lk) for lk in self.looks]} if self.looks else {}),
+                **({"muted_lines": copy.deepcopy(self.muted)} if self.muted else {}),
                 **({"views": {k: dict(v) for k, v in self.views.items()}} if self.views else {}),
                 **({"drawings": [dict(s) for s in self.drawings]} if self.drawings else {}),
                 **({"macros": dict(self.macros)} if self.macros else {}),
@@ -2853,6 +2873,7 @@ class Document:
             raise ValueError(f"unknown units {doc.units!r}")
         doc.variables = d.get("variables", {})
         doc.looks = [dict(lk) for lk in d.get("looks", []) if isinstance(lk, dict) and "sig" in lk]
+        doc.set_muted(d.get("muted_lines"))
         views = d.get("views", {})
         doc.views = {str(k): dict(v) for k, v in views.items()
                      if isinstance(v, dict) and {"target", "dist", "right", "up", "back"} <= set(v)} \

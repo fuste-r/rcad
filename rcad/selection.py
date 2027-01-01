@@ -186,6 +186,11 @@ class Selection:
             more += [("⤳ Tangent chain", self.select_tangent_chain, "Add the edges joined smoothly to these "
                       "(double-click an edge does this too)"),
                      ("◯ Loop", self.select_loop, "Add the rest of the loop round the face facing you")]
+            if set(edges) <= self.win.doc.muted_edges():
+                more.append(("Show lines", lambda: self.win.mute_lines(False), "Draw these lines again"))
+            else:
+                more.append(("Mute lines", self.win.mute_lines, "Stop drawing these lines (saved with the project; they "
+                             "still light up under the pointer). View → Show all lines brings them back"))
             return ("edges", tuple(edges)), np.asarray(mesh.edges[edges[0]].mid, float), tools, more, delete
         shell = [("◫ Shell", self.win.shell, "Hollow the body out, leaving the selected faces open"),
                  ("⇡ Thicken", self.win.thicken, "Grow the selected faces outward (or inward) by a thickness"),
